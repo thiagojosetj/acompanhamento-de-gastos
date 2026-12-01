@@ -1,6 +1,6 @@
 # Decisões propostas (ADRs)
 
-Todas pendentes de aprovação do plano; verificar versões e preços antes de implementação.
+Direção geral aprovada em 2026-12-01; escolhas específicas e versões ainda devem ser verificadas antes de cada implementação ou contratação.
 
 ## ADR-0001 — Interface multiplataforma
 **Contexto:** celular principal e computador; uso parcial offline. **Decisão:** PWA responsiva React/TypeScript. **Por quê:** uma interface e instalação simples. **Consequências:** offline limitado e impossibilidade de ler notificações de outros apps pela web. **Alternativas:** Android nativo mais web (mais integração e custo); desktop local (menos acesso entre aparelhos).

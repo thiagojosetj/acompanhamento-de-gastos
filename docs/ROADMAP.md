@@ -1,6 +1,6 @@
 # Roadmap proposto
 
-Cada fase exige critérios de aceite, testes e revisão; fases podem ser divididas em commits pequenos. Nenhuma estimativa de prazo ou custo é garantia. Implementação somente após aprovação do plano.
+Cada fase exige critérios de aceite, testes e revisão; fases podem ser divididas em commits pequenos. Nenhuma estimativa de prazo ou custo é garantia. Plano fundacional aprovado em 2026-12-01. O primeiro incremento é um núcleo parcial, não uma fase completa.
 
 ## Fase 0 — Viabilidade e fundação
 Verificar Java, Node, PostgreSQL, versions LTS, hospedagem gratuita e limites, termos e conectores de instituições; definir comandos do portão, CI, dependências, autenticação e ameaças. Provar migração em banco vazio e existente, dados fictícios e isolamento. **Externo:** preços e elegibilidade; nenhuma conta real conectada até consentimento e configuração segura.

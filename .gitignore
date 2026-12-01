@@ -1,0 +1,9 @@
+/backend/target/
+.env
+.env.*
+!.env.example
+*.ofx
+*.csv
+*.pdf
+*.log
+.superpowers/
