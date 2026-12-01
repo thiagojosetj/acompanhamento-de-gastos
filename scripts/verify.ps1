@@ -1,0 +1,32 @@
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$name = 'codex-gastos-test-' + [guid]::NewGuid().ToString('N')
+try {
+    $env:POSTGRES_USER = 'synthetic'
+    $env:POSTGRES_PASSWORD = 'synthetic-only-password'
+    $env:POSTGRES_DB = 'gastos_test'
+    docker run -d --name $name -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB -p 127.0.0.1::5432 postgres:17-alpine | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not start isolated PostgreSQL test container.' }
+    $portInfo = docker port $name 5432/tcp
+    if ($LASTEXITCODE -ne 0 -or $portInfo -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Could not determine test database port.' }
+    $env:TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:' + $Matches[1] + '/gastos_test'
+    $env:TEST_DB_USERNAME = $env:POSTGRES_USER
+    $env:TEST_DB_PASSWORD = $env:POSTGRES_PASSWORD
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        docker exec $name pg_isready -q -U synthetic -d gastos_test
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $ready) { throw 'Test database did not become ready.' }
+    & mvn -B -f (Join-Path $repo 'backend/pom.xml') clean verify
+    if ($LASTEXITCODE -ne 0) { throw 'Maven verification failed.' }
+    & node --check (Join-Path $repo 'backend/src/main/resources/static/app.js')
+    if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
+    & node --test (Join-Path $repo 'backend/src/test/js/amount.test.cjs')
+    if ($LASTEXITCODE -ne 0) { throw 'JavaScript tests failed.' }
+    & mvn -B -f (Join-Path $repo 'backend/pom.xml') org.pitest:pitest-maven:mutationCoverage
+    if ($LASTEXITCODE -ne 0) { throw 'Mutation analysis failed.' }
+} finally {
+    docker rm -f -v $name 2>$null | Out-Null
+}

@@ -17,3 +17,6 @@ Tombstones `deleted_at` para registros sincronizáveis; remoção lógica preser
 
 ## Migrações
 Ferramenta proposta Flyway: scripts versionados imutáveis, checksum, ordenação e transação quando suportada. Testar banco vazio e atualização da versão anterior com dados sintéticos, integridade, concorrência e restauração de backup. Mudanças destrutivas exigem plano expandir/migrar/contrair, backup testado e janela de recuperação; sem reset automático. Corrigir migração já aplicada com nova versão. Testar no mesmo motor e versão principal de produção.
+
+## Esquema implementado no protótipo local
+As migrações V1–V3 criam `manual_transactions` com UUID, `owner_id` do principal autenticado, data, descrição, centavos BIGINT, tipo, data de criação, `deleted_at` e `request_id`; índice único parcial por proprietário e pedido. `owner_id` é o nome de usuário configurado, não o modelo futuro de usuários por UUID; não alterar o nome sem migração planejada. Não há contas, cartões, fontes ou usuários em tabelas nesta versão. A exclusão é lógica; ainda não há função de restauração nem política de eliminação definitiva.

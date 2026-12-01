@@ -1,0 +1,211 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const loginView = byId("login-view");
+const appView = byId("app-view");
+const loginForm = byId("login-form");
+const entryForm = byId("transaction-form");
+const globalMessage = byId("global-message");
+const kinds = {
+  EXPENSE: "Despesa",
+  INCOME: "Receita",
+  CARD_PURCHASE: "Compra no cartão",
+  OWN_TRANSFER: "Transferência própria",
+  INVOICE_PAYMENT: "Pagamento de fatura",
+  INVESTMENT_MOVEMENT: "Movimento de investimento"
+};
+let requestVersion = 0;
+let authenticated = false;
+let pendingSubmission = null;
+
+function localDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+// Parse text directly into centavos; never round a floating-point monetary value.
+function parseCents(raw) {
+  const value = raw.trim();
+  if (!/^\d+(?:[,.]\d{1,2})?$/.test(value)) throw new Error("Informe um valor positivo, como 25,90.");
+  const [whole, fraction = ""] = value.split(/[,.]/);
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  if (cents <= 0n || cents > 99999999999n) throw new Error("Informe um valor positivo dentro do limite permitido.");
+  return Number(cents);
+}
+
+function formatCents(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Valor recebido inválido.");
+  const cents = BigInt(value);
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `R$ ${whole},${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+function showLogin() {
+  requestVersion++;
+  authenticated = false;
+  appView.hidden = true;
+  loginView.hidden = false;
+  byId("transaction-list").replaceChildren();
+  byId("expenses").textContent = "—";
+  byId("income").textContent = "—";
+  byId("count").textContent = "—";
+  byId("empty").hidden = true;
+  byId("loading").hidden = true;
+  globalMessage.hidden = true;
+  loginForm.reset();
+  entryForm.reset();
+  pendingSubmission = null;
+}
+
+function showApp() {
+  authenticated = true;
+  loginView.hidden = true;
+  appView.hidden = false;
+  byId("password").value = "";
+  if (!byId("date").value) byId("date").value = localDate();
+}
+
+function showError(message) {
+  globalMessage.textContent = message;
+  globalMessage.hidden = false;
+}
+
+async function csrf() {
+  const response = await fetch("/api/csrf", {cache: "no-store"});
+  if (!response.ok) throw new Error("Não foi possível iniciar uma operação segura. Tente novamente.");
+  const value = await response.json();
+  if (typeof value.headerName !== "string" || typeof value.token !== "string") throw new Error("Não foi possível iniciar uma operação segura.");
+  return {[value.headerName]: value.token};
+}
+
+async function send(url, method, body, contentType, extraHeaders = {}) {
+  const headers = {...await csrf(), ...extraHeaders};
+  if (contentType) headers["Content-Type"] = contentType;
+  return fetch(url, {method, headers, body, cache: "no-store"});
+}
+
+function renderTransactions(items) {
+  if (!Array.isArray(items)) throw new Error("Resposta de lançamentos inválida.");
+  const list = byId("transaction-list");
+  const nodes = items.map((item) => {
+    if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
+    if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED") throw new Error("Dados de lançamento inválidos.");
+    const row = document.createElement("li");
+    row.className = "transaction-item";
+    const icon = document.createElement("span"); icon.className = "transaction-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.kind === "INCOME" ? "↙" : "↗";
+    const details = document.createElement("div");
+    const name = document.createElement("div"); name.className = "transaction-name"; name.textContent = item.description;
+    const meta = document.createElement("div"); meta.className = "transaction-meta"; const [year, month, day] = item.date.split("-"); meta.textContent = `${day}/${month}/${year} · ${kinds[item.kind]} · Manual`;
+    details.append(name, meta);
+    const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
+    const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
+    remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
+    row.append(icon, details, amount, remove);
+    return row;
+  });
+  list.replaceChildren(...nodes);
+  byId("empty").hidden = items.length !== 0;
+  byId("count").textContent = `${items.length} ${items.length === 1 ? "item" : "itens"}`;
+}
+
+async function loadMonth() {
+  const version = ++requestVersion;
+  const month = byId("month").value;
+  globalMessage.hidden = true;
+  byId("loading").hidden = false;
+  byId("empty").hidden = true;
+  byId("transaction-list").replaceChildren();
+  byId("expenses").textContent = "—";
+  byId("income").textContent = "—";
+  byId("count").textContent = "—";
+  try {
+    const response = await fetch(`/api/transactions?month=${encodeURIComponent(month)}`, {cache: "no-store"});
+    if (version !== requestVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível carregar os lançamentos. Tente novamente.");
+    const data = await response.json();
+    if (version !== requestVersion) return;
+    if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
+    const expenses = formatCents(data.expensesMinor);
+    const income = formatCents(data.incomeMinor);
+    renderTransactions(data.transactions);
+    byId("expenses").textContent = expenses;
+    byId("income").textContent = income;
+    showApp();
+  } catch (error) {
+    if (version === requestVersion) {
+      if (authenticated) showError(error.message || "Falha ao carregar os dados.");
+      else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
+    }
+  } finally {
+    if (version === requestVersion) byId("loading").hidden = true;
+  }
+}
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = loginForm.querySelector("button");
+  const message = byId("login-message");
+  message.textContent = "";
+  button.disabled = true;
+  try {
+    const body = new URLSearchParams({username: byId("username").value, password: byId("password").value});
+    const response = await send("/login", "POST", body, "application/x-www-form-urlencoded;charset=UTF-8");
+    if (response.status === 401) throw new Error("Usuário ou senha inválidos.");
+    if (!response.ok) throw new Error("Não foi possível entrar. Tente novamente.");
+    byId("password").value = "";
+    showApp();
+    await loadMonth();
+  } catch (error) { message.textContent = error.message || "Não foi possível entrar. Tente novamente."; }
+  finally { button.disabled = false; }
+});
+
+byId("logout").addEventListener("click", async () => {
+  try {
+    const response = await send("/logout", "POST");
+    if (!response.ok && response.status !== 401) throw new Error("Não foi possível sair. Tente novamente.");
+    showLogin();
+  } catch (error) { showError(error.message || "Não foi possível sair. Tente novamente."); }
+});
+
+entryForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = entryForm.querySelector("button");
+  const message = byId("form-message");
+  message.textContent = "";
+  button.disabled = true;
+  try {
+    const description = byId("description").value.trim();
+    if (!description) throw new Error("Informe uma descrição.");
+    const date = byId("date").value;
+    const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
+    const serialized = JSON.stringify(payload);
+    if (!pendingSubmission || pendingSubmission.body !== serialized) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
+    const response = await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
+    pendingSubmission = null;
+    entryForm.reset();
+    byId("date").value = localDate();
+    byId("month").value = date.slice(0, 7);
+    await loadMonth();
+  } catch (error) { message.textContent = "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."; }
+  finally { button.disabled = false; }
+});
+
+async function deleteEntry(id, button) {
+  if (!window.confirm("Excluir este lançamento?")) return;
+  button.disabled = true;
+  try {
+    const response = await send(`/api/transactions/${encodeURIComponent(id)}`, "DELETE");
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível excluir o lançamento. Tente novamente.");
+    await loadMonth();
+  } catch (error) { showError(error.message || "Não foi possível excluir o lançamento."); }
+  finally { button.disabled = false; }
+}
+
+byId("month").value = localDate().slice(0, 7);
+byId("date").value = localDate();
+byId("month").addEventListener("change", loadMonth);
+loadMonth();

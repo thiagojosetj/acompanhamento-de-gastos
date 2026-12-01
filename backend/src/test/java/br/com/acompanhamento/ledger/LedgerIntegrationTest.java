@@ -1,0 +1,132 @@
+package br.com.acompanhamento.ledger;
+
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(properties = {"APP_USERNAME=test-owner", "APP_PASSWORD=test-only-password"})
+@AutoConfigureMockMvc
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+class LedgerIntegrationTest {
+    private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    private String alice;
+    private String bob;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> required("TEST_DB_URL")
+                + (required("TEST_DB_URL").contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
+        registry.add("spring.flyway.schemas", () -> SCHEMA);
+        registry.add("spring.flyway.default-schema", () -> SCHEMA);
+        registry.add("spring.datasource.username", () -> required("TEST_DB_USERNAME"));
+        registry.add("spring.datasource.password", () -> required("TEST_DB_PASSWORD"));
+    }
+
+    private static String required(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) throw new IllegalStateException("Missing test database setting: " + name);
+        return value;
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void useUniqueSyntheticOwners() {
+        org.junit.jupiter.api.Assertions.assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
+        alice = "alice-" + UUID.randomUUID();
+        bob = "bob-" + UUID.randomUUID();
+    }
+
+    @Test
+    void requiresAuthenticationAndCsrfForWrites() throws Exception {
+        mvc.perform(get("/api/transactions").param("month", "2026-12")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/transactions").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 100))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void storesAndSummarizesOnlyOwnersEntriesAndDeletesOnlyOwn() throws Exception {
+        String id = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 1250)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String uuid = com.jayway.jsonpath.JsonPath.read(id, "$.id");
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("OWN_TRANSFER", 5000))).andExpect(status().isCreated());
+        mvc.perform(post("/api/transactions").with(user(bob)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("INCOME", 9000))).andExpect(status().isCreated());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expensesMinor").value(1250)).andExpect(jsonPath("$.incomeMinor").value(0)).andExpect(jsonPath("$.transactions.length()").value(2)).andExpect(jsonPath("$.transactions[0].status").value("CONFIRMED"));
+        mvc.perform(delete("/api/transactions/" + uuid).with(user(bob)).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/transactions/" + uuid).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12")).andExpect(jsonPath("$.expensesMinor").value(0));
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("select count(*) from manual_transactions where id = ? and deleted_at is not null", Integer.class, UUID.fromString(uuid)));
+    }
+
+    @Test
+    void rejectsInvalidValuesAndInvalidMonth() throws Exception {
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 0))).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", -1))).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 100000000000L))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "not-a-month")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void retriesAreIdempotentPerOwnerAndChangedPayloadIsRejected() throws Exception {
+        String key = UUID.randomUUID().toString();
+        var first = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 250)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        var retry = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 250)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(first, retry);
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 251))).andExpect(status().isConflict());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12")).andExpect(jsonPath("$.expensesMinor").value(250)).andExpect(jsonPath("$.transactions.length()").value(1));
+        mvc.perform(post("/api/transactions").with(user(bob)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 250))).andExpect(status().isCreated());
+        String id = com.jayway.jsonpath.JsonPath.read(first, "$.id");
+        mvc.perform(delete("/api/transactions/" + id).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 250))).andExpect(status().isConflict());
+    }
+
+    @Test
+    void rejectsFractionalAmountInsteadOfRounding() throws Exception {
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"date\":\"2026-12-10\",\"description\":\"fixture\",\"amountMinor\":1.5,\"kind\":\"EXPENSE\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void malformedFinancialInputIsNotWrittenToLogs(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
+        String marker = "SYNTHETIC_SECRET_74291";
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"date\":\"2026-12-10\",\"description\":\"fixture\",\"amountMinor\":100,\"kind\":\"" + marker + "\"}"))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertFalse(output.getAll().contains(marker));
+    }
+
+    @Test
+    void acceptsBoundaryValuesAndRejectsUnsupportedYears() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String min = "{\"date\":\"0001-01-01\",\"description\":\"" + "x".repeat(120) + "\",\"amountMinor\":1,\"kind\":\"EXPENSE\"}";
+        String max = "{\"date\":\"9998-12-31\",\"description\":\"fixture\",\"amountMinor\":99999999999,\"kind\":\"INCOME\"}";
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(min)).andExpect(status().isCreated());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(max)).andExpect(status().isCreated());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "0001-01")).andExpect(status().isOk()).andExpect(jsonPath("$.expensesMinor").value(1));
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "9998-12")).andExpect(status().isOk()).andExpect(jsonPath("$.incomeMinor").value(99999999999L));
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "0000-01")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "9999-01")).andExpect(status().isBadRequest());
+    }
+
+    private static String entry(String kind, long amount) {
+        return "{\"date\":\"2026-12-10\",\"description\":\"Compra de teste\",\"amountMinor\":" + amount + ",\"kind\":\"" + kind + "\"}";
+    }
+}

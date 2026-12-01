@@ -19,3 +19,6 @@ Direção geral aprovada em 2026-12-01; escolhas específicas e versões ainda d
 
 ## ADR-0006 — Evolução de dados
 **Contexto:** dados financeiros precisam sobreviver a mudanças. **Decisão:** migrações explícitas versionadas e testadas, tombstones e backups verificáveis. **Por quê:** evolução rastreável e recuperável. **Consequências:** manutenção de histórico e planejamento de exclusão. **Alternativas:** recriar esquema ou migração automática implícita, descartadas por risco de perda.
+
+## ADR-0007 — Primeira versão local e identidade
+**Contexto:** necessidade de ter algo utilizável sem decidir hospedagem ou gastar e sem abrir dados na internet. **Decisão:** Spring Boot com interface estática responsiva, conta única provisionada por ambiente e PostgreSQL local. **Por quê:** reduz dependências para uma primeira fatia verificável. **Consequências:** somente no mesmo computador, sem TLS remoto, cadastro, recuperação ou 2FA; nome de usuário é proprietário estável e deve ser migrado com cuidado. **Alternativas:** hospedar imediatamente (custos e configuração de segurança pendentes) ou usar conta puramente local sem servidor (menor alinhamento à arquitetura). React/PWA continuam planejamento futuro, não implementados.
