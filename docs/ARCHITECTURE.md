@@ -17,3 +17,6 @@ Cache offline deve evitar dados sensíveis por padrão até modelo de ameaça ap
 
 ## Implementação local atual
 A aplicação escuta apenas 127.0.0.1; não possui TLS nem autorização para publicação. Segurança via Spring Security, sessão, CSRF, cookie HttpOnly/SameSite, credenciais configuradas externamente e bcrypt em memória. Toda consulta de lançamentos filtra pelo principal autenticado. PostgreSQL persiste somente registros manuais; UUID por tentativa e índice único por proprietário evitam repetição do mesmo envio, inclusive após perda de resposta enquanto a página mantiver a chave. Nenhum conector foi implementado.
+
+## Preparação de proteção e provedor
+O perfil remote usa cookie de sessão Secure enquanto Spring segue em localhost; um proxy privado HTTPS Tailscale Serve é opcional e requer ativação e validação no ambiente real. Backup cifrado em arquivo fora do Git pode ser restaurado para banco novo; política, senha, cópia externa e testes reais são responsabilidade operacional, ver BACKUP.md. O cliente Pluggy é limitado ao sandbox e isolado da aplicação e persistência; ver PLUGGY.md antes de qualquer ativação futura.

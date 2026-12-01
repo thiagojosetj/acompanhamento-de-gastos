@@ -7,3 +7,13 @@
 *.pdf
 *.log
 .superpowers/
+
+# Private financial archives must never enter version control
+*.dump
+*.pgdump
+*.backup
+*.enc
+/backups/
+*.gastosbackup
+__pycache__/
+*.pyc

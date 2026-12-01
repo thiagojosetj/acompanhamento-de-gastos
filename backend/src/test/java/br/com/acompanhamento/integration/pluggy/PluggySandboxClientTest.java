@@ -1,0 +1,206 @@
+package br.com.acompanhamento.integration.pluggy;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class PluggySandboxClientTest {
+    private static final UUID ITEM = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private static final UUID ACCOUNT = UUID.fromString("22222222-2222-2222-2222-222222222222");
+    private HttpServer server;
+    private String itemStatus;
+    private String transactionResponse;
+    private int calls;
+    private boolean stallBody;
+    private boolean blankApiKey;
+    private boolean multiAccount;
+    private boolean invalidZeroPages;
+    private boolean zeroTotalMultiPage;
+    private boolean authorizationHeaderSeen;
+
+    @BeforeEach
+    void setup() throws IOException {
+        itemStatus = "{\"id\":\"" + ITEM + "\",\"connector\":{\"isSandbox\":true},\"status\":\"UPDATED\",\"executionStatus\":\"SUCCESS\",\"lastUpdatedAt\":\"2026-12-01T12:00:00Z\"}";
+        transactionResponse = "{\"results\":[{\"id\":\"33333333-3333-3333-3333-333333333333\",\"accountId\":\"" + ACCOUNT + "\",\"amount\":-12.34,\"currencyCode\":\"BRL\"}],\"next\":null}";
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/", this::handle);
+        server.start();
+    }
+
+    @AfterEach
+    void cleanup() { server.stop(0); }
+
+    @Test
+    void readsOnlySandboxRecordsWithExactMoneyAndExplicitUnknowns() {
+        var result = client().fetch(ITEM, "synthetic-id", "synthetic-secret");
+        assertEquals(1, result.accounts().size());
+        assertEquals(-1234L, result.accounts().getFirst().transactions().getFirst().amountMinor().orElseThrow());
+        assertTrue(result.accounts().getFirst().balanceMinor().isEmpty());
+        assertEquals("2026-12-01T12:00:00Z", result.lastUpdatedAt().toString());
+        assertFalse(result.toString().contains("2026"));
+        assertFalse(result.accounts().getFirst().toString().contains(ACCOUNT.toString()));
+        assertFalse(result.accounts().getFirst().transactions().getFirst().toString().contains("1234"));
+        assertEquals(4, calls);
+        assertTrue(authorizationHeaderSeen);
+    }
+
+    @Test
+    void followsOpaqueCursorWithoutUsingAProviderSuppliedHost() {
+        transactionResponse = "{\"results\":[],\"next\":\"?accountId=" + ACCOUNT + "&after=cursor1\"}";
+        var result = client().fetch(ITEM, "synthetic-id", "synthetic-secret");
+        assertEquals(1, result.accounts().getFirst().transactions().size());
+        assertEquals(5, calls);
+    }
+
+    @Test
+    void followsAccountPaginationAndKeepsAccountsSeparate() {
+        multiAccount = true;
+        var result = client().fetch(ITEM, "synthetic-id", "synthetic-secret");
+        assertEquals(2, result.accounts().size());
+        assertEquals(6, calls);
+    }
+
+    @Test
+    void rejectsZeroPagesWithNonzeroTotal() {
+        invalidZeroPages = true;
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void rejectsMultiplePagesWithZeroTotal() {
+        zeroTotalMultiPage = true;
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void refusesOversizedProviderResponse() {
+        itemStatus = itemStatus.substring(0, itemStatus.length() - 1)
+                + ",\"padding\":\"" + "x".repeat(1_048_576) + "\"}";
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(2, calls);
+    }
+
+    @Test
+    void rejectsBlankApiKeyBeforeAnyFinancialRead() {
+        blankApiKey = true;
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(1, calls);
+    }
+
+    @Test
+    void rejectsMissingProviderCursorInsteadOfTreatingItAsComplete() {
+        transactionResponse = "{\"results\":[]}";
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void rejectsRealOrIncompleteItemBeforeReadingFinancialData() {
+        itemStatus = itemStatus.replace("true", "false");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(2, calls);
+    }
+
+    @Test
+    void preservesLiteralSlashInOpaqueCursor() {
+        transactionResponse = "{\"results\":[],\"next\":\"?accountId=" + ACCOUNT + "&after=opaque/cursor\"}";
+        var result = client().fetch(ITEM, "synthetic-id", "synthetic-secret");
+        assertEquals(1, result.accounts().getFirst().transactions().size());
+    }
+
+    @Test
+    void rejectsUntrustedCursorAndNeverLeaksCredentialsInError() {
+        transactionResponse = "{\"results\":[],\"next\":\"https://attacker.invalid/steal\"}";
+        var ex = assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertFalse(ex.toString().contains("synthetic-secret"));
+        assertEquals(4, calls);
+    }
+
+    @Test
+    void rejectsFractionalCentsRatherThanRounding() {
+        transactionResponse = transactionResponse.replace("-12.34", "1.001");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void rejectsAmountsWithoutExplicitBrlCurrency() {
+        transactionResponse = transactionResponse.replace("BRL", "USD");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        transactionResponse = transactionResponse.replace("\"currencyCode\":\"USD\"", "\"currencyCode\":null");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void boundsRequestsAndItemsForEntireFetch() {
+        URI endpoint = URI.create("http://localhost:" + server.getAddress().getPort());
+        var itemLimited = PluggySandboxClient.forLoopbackTest(endpoint, java.time.Duration.ofSeconds(5), 1, 100);
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> itemLimited.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        var requestLimited = PluggySandboxClient.forLoopbackTest(endpoint, java.time.Duration.ofSeconds(5), 100, 3);
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> requestLimited.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+    }
+
+    @Test
+    void timesOutWhenHeadersArriveButResponseBodyStalls() {
+        stallBody = true;
+        var shortTimeout = PluggySandboxClient.forLoopbackTest(URI.create("http://localhost:" + server.getAddress().getPort()), java.time.Duration.ofMillis(300));
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () ->
+                assertThrows(PluggySandboxClient.PluggyException.class, () -> shortTimeout.fetch(ITEM, "synthetic-id", "synthetic-secret")));
+    }
+
+    private PluggySandboxClient client() {
+        return PluggySandboxClient.forLoopbackTest(URI.create("http://localhost:" + server.getAddress().getPort()));
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        calls++;
+        String path = exchange.getRequestURI().getPath();
+        if (!path.equals("/auth")) authorizationHeaderSeen |= "synthetic-token".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"));
+        String body;
+        if (path.equals("/auth") && exchange.getRequestMethod().equals("POST")) {
+            if (stallBody) {
+                exchange.sendResponseHeaders(200, 100);
+                try { Thread.sleep(3000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                exchange.close();
+                return;
+            }
+            body = blankApiKey ? "{\"apiKey\":\"\"}" : "{\"apiKey\":\"synthetic-token\"}";
+        } else if (path.equals("/items/" + ITEM) && exchange.getRequestMethod().equals("GET")) {
+            body = itemStatus;
+        } else if (path.equals("/accounts") && exchange.getRequestMethod().equals("GET")) {
+            boolean second = exchange.getRequestURI().getRawQuery().contains("page=2");
+            UUID account = second ? UUID.fromString("55555555-5555-5555-5555-555555555555") : ACCOUNT;
+            int page = second ? 2 : 1;
+            int total = multiAccount ? 2 : 1;
+            int pages = invalidZeroPages ? 0 : (zeroTotalMultiPage ? 2 : total);
+            if (zeroTotalMultiPage) {
+                body = "{\"page\":" + page + ",\"total\":0,\"totalPages\":" + pages + ",\"results\":[]}";
+            } else {
+                body = "{\"page\":" + page + ",\"total\":" + total + ",\"totalPages\":" + pages + ",\"results\":[{\"id\":\"" + account + "\",\"itemId\":\"" + ITEM + "\",\"balance\":null,\"currencyCode\":null}]}";
+            }
+        } else if (path.equals("/v2/transactions") && exchange.getRequestMethod().equals("GET")) {
+            if (exchange.getRequestURI().getRawQuery().contains("55555555-5555-5555-5555-555555555555")) {
+                body = "{\"results\":[],\"next\":null}";
+            } else body = (exchange.getRequestURI().getRawQuery().contains("after=cursor1") || exchange.getRequestURI().getRawQuery().contains("after=opaque/cursor"))
+                    ? "{\"results\":[{\"id\":\"44444444-4444-4444-4444-444444444444\",\"accountId\":\"" + ACCOUNT + "\",\"amount\":1,\"currencyCode\":\"BRL\"}],\"next\":null}"
+                    : transactionResponse;
+        } else {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+            return;
+        }
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+}

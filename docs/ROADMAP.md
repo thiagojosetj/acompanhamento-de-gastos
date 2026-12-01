@@ -22,3 +22,6 @@ Investimentos mais completos, autenticação reforçada e 2FA opcional, múltipl
 
 ## Incremento local implementado
 Login de usuário único, sessões e CSRF, registros manuais com exclusão lógica e totais por mês, persistência PostgreSQL e migrações. Ainda faltam edição, categorias, saldo, faturas, hospedagem segura, PWA, sincronização e autenticação de múltiplos usuários. Revisar política de recuperação, backups, retenção e segurança antes de dados reais ou exposição externa. Pesquisa de cobertura e condições em [INTEGRACOES.md](INTEGRACOES.md); nenhuma conexão foi testada em conta real.
+
+## Preparação de proteção e integração
+Backup criptografado com teste de restauração sintético; acesso privado Tailscale Serve preparado, não instalado nem validado em dispositivo real; cliente Pluggy experimental em sandbox, ainda sem integração na aplicação. Não interpretar esses preparativos como backup real agendado, hospedagem na nuvem, acesso remoto já operacional ou integração bancária de produção. Ver docs/BACKUP.md, ACESSO_REMOTO.md e PLUGGY.md.

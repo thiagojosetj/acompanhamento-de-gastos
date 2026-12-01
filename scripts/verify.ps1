@@ -25,6 +25,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
     & node --test (Join-Path $repo 'backend/src/test/js/amount.test.cjs')
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript tests failed.' }
+    & pwsh -NoProfile -File (Join-Path $repo 'scripts/remote/readiness.Tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Remote readiness tests failed.' }
+    & python (Join-Path $repo 'scripts/backup/test_backup.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Backup tests failed.' }
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') org.pitest:pitest-maven:mutationCoverage
     if ($LASTEXITCODE -ne 0) { throw 'Mutation analysis failed.' }
 } finally {

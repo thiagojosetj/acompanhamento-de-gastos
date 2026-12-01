@@ -22,3 +22,13 @@ Direção geral aprovada em 2026-12-01; escolhas específicas e versões ainda d
 
 ## ADR-0007 — Primeira versão local e identidade
 **Contexto:** necessidade de ter algo utilizável sem decidir hospedagem ou gastar e sem abrir dados na internet. **Decisão:** Spring Boot com interface estática responsiva, conta única provisionada por ambiente e PostgreSQL local. **Por quê:** reduz dependências para uma primeira fatia verificável. **Consequências:** somente no mesmo computador, sem TLS remoto, cadastro, recuperação ou 2FA; nome de usuário é proprietário estável e deve ser migrado com cuidado. **Alternativas:** hospedar imediatamente (custos e configuração de segurança pendentes) ou usar conta puramente local sem servidor (menor alinhamento à arquitetura). React/PWA continuam planejamento futuro, não implementados.
+
+
+## ADR-0008 — Acesso remoto privado preparado
+**Contexto:** acesso pelo celular sem orçamento de hospedagem definido e sem tornar serviço financeiro público. **Decisão:** manter bind localhost e preparar Tailscale Serve com HTTPS privado e cookie Secure. **Por quê:** dispositivo e política da rede formam uma camada adicional ao login. **Consequências:** requer instalação, tailnet/HTTPS configurados e computador ligado; não é nuvem e não foi testado em telefone. **Alternativas:** publicar proxy na internet, descartado nesta etapa sem operação e proteção suficientes; VPN própria, com maior manutenção.
+
+## ADR-0009 — Backup autenticado para restauração separada
+**Contexto:** risco de perda de dados locais e de vazamento em repositório público. **Decisão:** arquivo cifrado autenticado fora do repositório e restauração exclusivamente em banco novo. **Por quê:** reduz exposição e evita sobrescrever um banco existente. **Consequências:** senha precisa ser preservada, limite de 64 MiB e formato ainda sem auditoria externa; armazenamento externo e testes de recuperação devem ser preparados. **Alternativas:** dump sem criptografia, descartado por exposição; soluções gerenciadas, dependentes de provedor ainda não escolhido.
+
+## ADR-0010 — Cliente Pluggy restrito a sandbox
+**Contexto:** automação bancária desejada e credenciais reais ainda não autorizadas/configuradas. **Decisão:** adaptador interno somente leitura que recusa itens não sandbox; não ligado à interface nem banco. **Por quê:** permite testar protocolo e proteção sem importar dados reais ou duplicados. **Consequências:** nenhum banco real conectado; autorização, credenciais seguras, conciliação e validação por instituição permanecem necessárias. **Alternativas:** integração direta real sem reconciliação, descartada por risco de dados incorretos e privacidade; aguardar toda infraestrutura, que adiaria a verificação técnica.

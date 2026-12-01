@@ -1,0 +1,105 @@
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+TOOL = ROOT / "scripts" / "backup" / "FinanceBackup.java"
+
+
+class BackupIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.container = "codex-backup-test-" + uuid.uuid4().hex
+        cls.directory = pathlib.Path(tempfile.mkdtemp(prefix="codex-backup-test-"))
+        cls.env = os.environ.copy()
+        cls.env.update({"PGPASSWORD": "synthetic-db-password", "GASTOS_BACKUP_PASSWORD": "synthetic-backup-password", "POSTGRES_USER": "synthetic", "POSTGRES_PASSWORD": "synthetic-db-password", "POSTGRES_DB": "gastos_test"})
+        cls.addClassCleanup(cls.cleanup)
+        subprocess.run(["docker", "run", "-d", "--name", cls.container, "-e", "POSTGRES_USER", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB", "postgres:17-alpine"], env=cls.env, check=True, stdout=subprocess.DEVNULL)
+        import time
+        for _ in range(30):
+            try:
+                cls.sql("gastos_test", "CREATE TABLE evidence (id integer PRIMARY KEY, message text); INSERT INTO evidence VALUES (1, 'only-synthetic-fixture');")
+                break
+            except subprocess.CalledProcessError:
+                time.sleep(1)
+        else:
+            raise RuntimeError("synthetic database did not become ready")
+
+    @classmethod
+    def cleanup(cls):
+        subprocess.run(["docker", "rm", "-f", "-v", cls.container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for p in cls.directory.iterdir():
+            if p.is_file():
+                p.unlink()
+        cls.directory.rmdir()
+
+    @classmethod
+    def sql(cls, database, statement):
+        return subprocess.run(["docker", "exec", "-e", "PGPASSWORD", cls.container, "psql", "-U", "synthetic", "-d", database, "-tAc", statement], env=cls.env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
+
+    def call(self, *arguments, env=None, cwd=ROOT):
+        return subprocess.run(["java", str(TOOL), *arguments], cwd=cwd, env=env or self.env, capture_output=True, text=True, timeout=35)
+
+    def test_encrypted_roundtrip_wrong_password_tamper_and_existing_destination(self):
+        archive = self.directory / "sample.gastosbackup"
+        common = ["--container", self.container, "--db-user", "synthetic"]
+        result = self.call("backup", *common, "--source-db", "gastos_test", "--output", str(archive))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"only-synthetic-fixture", archive.read_bytes())
+        result = self.call("backup", *common, "--source-db", "gastos_test", "--output", str(archive))
+        self.assertNotEqual(result.returncode, 0, "must not overwrite existing backup")
+        wrong = self.env.copy(); wrong["GASTOS_BACKUP_PASSWORD"] = "wrong-password-for-test"
+        result = self.call("restore", *common, "--target-db", "wrong_password_db", "--input", str(archive), env=wrong)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sql("gastos_test", "SELECT count(*) FROM pg_database WHERE datname='wrong_password_db'"), "0")
+        damaged = self.directory / "tampered.gastosbackup"
+        content = bytearray(archive.read_bytes()); content[-1] ^= 1; damaged.write_bytes(content)
+        result = self.call("restore", *common, "--target-db", "tampered_db", "--input", str(damaged))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sql("gastos_test", "SELECT count(*) FROM pg_database WHERE datname='tampered_db'"), "0")
+        result = self.call("restore", *common, "--target-db", "restored_db", "--input", str(archive))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
+        result = self.call("restore", *common, "--target-db", "gastos_test", "--input", str(archive))
+        self.assertNotEqual(result.returncode, 0, "must not modify existing database")
+        self.assertEqual(self.sql("gastos_test", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
+        result = self.call("backup", *common, "--source-db", "gastos_test", "--output", str(ROOT / "should-not-exist.gastosbackup"))
+        self.assertNotEqual(result.returncode, 0, "must reject output under repository")
+        self.assertFalse((ROOT / "should-not-exist.gastosbackup").exists())
+
+    def test_other_git_working_directory_cannot_target_actual_project(self):
+        other = self.directory / "other-repository"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        accidental = ROOT / ("synthetic-forbidden-" + uuid.uuid4().hex + ".gastosbackup")
+        try:
+            result = self.call("backup", "--container", self.container, "--db-user", "synthetic", "--source-db", "gastos_test", "--output", str(accidental), cwd=other)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(accidental.exists())
+        finally:
+            if accidental.exists(): accidental.unlink()
+            if not other.resolve().is_relative_to(self.directory.resolve()): raise RuntimeError("Invalid test cleanup path")
+            shutil.rmtree(other)
+
+    def test_watchdog_stops_really_blocking_process(self):
+        classes = self.directory / "probe-classes"
+        classes.mkdir()
+        try:
+            probe = pathlib.Path(__file__).parent / "TimeoutProbe.java"
+            subprocess.run(["javac", "-d", str(classes), str(TOOL), str(probe)], cwd=ROOT, check=True, capture_output=True, text=True, timeout=30)
+            environment = self.env.copy(); environment["GASTOS_BACKUP_TIMEOUT_SECONDS"] = "2"
+            result = subprocess.run(["java", "-cp", str(classes), "TimeoutProbe"], cwd=ROOT, env=environment, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("watchdog stopped a blocking process", result.stdout)
+        finally:
+            if not classes.resolve().is_relative_to(self.directory.resolve()): raise RuntimeError("Invalid test cleanup path")
+            for file in classes.iterdir(): file.unlink()
+            classes.rmdir()
+
+
+if __name__ == "__main__":
+    unittest.main()
