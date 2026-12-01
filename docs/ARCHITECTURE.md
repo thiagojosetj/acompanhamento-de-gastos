@@ -1,0 +1,16 @@
+# Arquitetura proposta
+
+## Alternativas e escolha
+A) Web responsiva instalável (PWA) + API Java: uma interface para celular e desktop, acesso offline limitado e entrega rápida; não lê notificações de outros apps. B) Android nativo + web + API: integração com notificações do Android, porém duas interfaces e maior custo. C) Aplicativo local: menos infraestrutura, mas sincronização e múltiplos usuários ficam difíceis. Proposta A como base e B como extensão quando validação mostrar necessidade; C não atende bem hospedagem e acesso futuro. Decisão sujeita à aprovação.
+
+Interface PWA em TypeScript/React, API Java/Spring Boot e PostgreSQL, inicialmente modular em um serviço. Versões LTS, migrações e pipeline definidos na fase 0; não escolher fornecedor de hospedagem sem verificar limites e orçamento. Segurança e isolamento desde o início mesmo com um usuário. Nenhum código foi criado.
+
+## Fluxo de dados
+Conector -> captura bruta minimizada e protegida -> normalização -> validação -> candidatos de conciliação -> revisão se ambíguo -> registro canônico -> relatórios. ID do provedor, conta e identificador externo garantem idempotência quando disponíveis; sem ID confiável, comparação por conta, valor, moeda, data e descrição gera sugestão, nunca prova automática. Alterações de fonte e múltiplos candidatos são auditáveis e reversíveis. Notificações e email podem não representar transação liquidada; nunca somar em duplicidade. Importações registram lote, resultados e erros sem vazar conteúdo.
+
+Saldo do banco é instantâneo com data, fonte e cobertura; cálculo derivado só pode usar ponto inicial e eventos completos, com sinalização. Transações de cartão, transferências e investimentos têm semântica própria. API usa inteiros para centavos e datas com fuso explícito.
+
+## Segurança e operação
+TLS; autenticação segura, autorização por proprietário no servidor em toda consulta e operação; segredos em gestor de ambiente, criptografia em repouso quando suportada e backups protegidos/testados. Tokens somente no backend, criptografados com chave separada, escopo mínimo, rotação e revogação; não registrar tokens, corpo de extrato ou identificadores pessoais em logs. Logs estruturados com códigos e identificadores aleatórios; métricas de sincronização e falha sem valores financeiros. Política de retenção, exclusão, restauração, gestão de incidentes e revisão antes de uso público.
+
+Cache offline deve evitar dados sensíveis por padrão até modelo de ameaça aprovado; fila durável, criptografia e conflitos exigem desenho e testes específicos, incluindo perda de sessão e aparelho compartilhado. Service worker nunca armazena resposta financeira em cache compartilhado. Biometria via capacidades seguras do dispositivo/navegador, sem guardar biometria; avaliar WebAuthn e recuperação de conta.

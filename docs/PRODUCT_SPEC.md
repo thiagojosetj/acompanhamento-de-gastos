@@ -1,0 +1,21 @@
+# Especificação funcional proposta
+
+## Objetivo e usuários
+Aplicação pessoal de finanças com foco em celular e uso também em computador, em português e BRL; preparar isolamento de usuários antes de abertura a terceiros. Priorizar clareza do gasto mensal, origem dos valores e mínima revisão diária. A primeira versão não inicia pagamentos ou movimenta dinheiro.
+
+## Entidades e visões
+- Contas e carteiras identificadas por instituição; cartões vinculados quando conhecido. Painel destaca saldo conhecido com data/fonte e fatura atual com período e vencimento; indicar parcial, desconhecido ou desatualizado. Total entre contas somente com cobertura e moeda explícitas; não somar posições de investimento ao saldo disponível silenciosamente.
+- Lançamentos: despesa, receita, transferência própria, compra de cartão, pagamento de fatura, ajuste, estorno, saque e movimento de investimento. Rótulos e vínculo explícito quando identificados; transações incertas aguardam revisão. Saldo inicial informado ou obtido de fonte confiável, jamais presumido zero.
+- Relatórios por mês da compra e por vencimento da fatura, categoria/subcategoria, meio, conta, estabelecimento e evolução temporal. Sem dupla contagem entre compra e pagamento da fatura ou entre lados da transferência. Compra parcelada: total e parcelas com número, meses, valor e status; parcelas futuras são projeções, não débitos já confirmados. Falta de dados fica explícita.
+- Categorias editáveis, hierárquicas, com opção 'não categorizado'; sugestão com indicação de incerteza, confirmação e correção. Categorias iniciais amplas, expansíveis; nunca alegar certeza inexistente.
+- Gastos recorrentes têm regra e previsão identificadas como tal; confirmar ocorrência por fonte ou usuário. Orçamentos por mês e categoria, metas e alertas configuráveis; projeções não se misturam com realizados. Notificações priorizam falhas, revisão, limites e vencimentos; consentimento, fuso e controle de frequência.
+- Cancelamentos e estornos preservam rastreabilidade e vínculo ao original quando possível; ajustar saldo e relatórios conforme evidência e data, sem excluir histórico. Saques são saída da conta e entrada em dinheiro quando registrados, sem presumir consumo; transferências próprias são neutras para gasto consolidado. Não inferir correspondência incerta automaticamente.
+
+## Captura e confiança
+Prioridade de pesquisa: Open Finance para uso pessoal, importação de arquivo e lançamento manual; depois avaliar Android/notificações e email. Cada captura registra origem, instante, identificador externo e estado; conciliação deve evitar duplicidade entre fontes e permitir revisão e desfazer vínculo. Falha ou ausência de atualização gera aviso e ação, nunca um resultado completo falso. Nenhum método garante entrega de todas as movimentações.
+
+## Experiência e limites
+Layout responsivo, acessível, navegação simples, busca e filtros, revisão rápida. Offline parcial: consultar dados previamente disponibilizados e, se viável de forma segura, guardar alterações em fila com estados explícitos; nunca prometer sincronização ou privacidade offline antes de testes. Senha e opções de biometria onde suportadas; 2FA opcional, não obrigatório. Não armazenar credenciais bancárias no produto. Português e reais primeiro; acessibilidade, moedas e outras plataformas evoluem por fases.
+
+## Aceite inicial
+Com dados sintéticos, registrar/editar movimentações e categorias, exibir totais consistentes e transparência de fonte e data, distinguir transferências e cartão, e informar indisponibilidade. Integração real e recursos avançados só são declarados entregues após teste real documentado. Nenhum histórico prévio é necessário.
