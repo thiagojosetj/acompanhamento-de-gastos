@@ -41,8 +41,13 @@ public class LedgerRepository {
                 owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public boolean delete(UUID id, String owner) {
-        return jdbc.update("UPDATE manual_transactions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ? AND deleted_at IS NULL", id, owner) == 1;
+        int updated = jdbc.update("UPDATE manual_transactions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ? AND deleted_at IS NULL", id, owner);
+        if (updated == 0) return false;
+        jdbc.update("UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp()) "
+                + "WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL", owner, id);
+        return true;
     }
 
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status) { }

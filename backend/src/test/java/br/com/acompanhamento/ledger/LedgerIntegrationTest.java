@@ -26,6 +26,8 @@ class LedgerIntegrationTest {
     private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ReconciliationRepository reconciliation;
+    @Autowired LedgerRepository ledger;
     private String alice;
     private String bob;
 
@@ -124,6 +126,45 @@ class LedgerIntegrationTest {
         mvc.perform(get("/api/transactions").with(user(alice)).param("month", "9998-12")).andExpect(status().isOk()).andExpect(jsonPath("$.incomeMinor").value(99999999999L));
         mvc.perform(get("/api/transactions").with(user(alice)).param("month", "0000-01")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/transactions").with(user(alice)).param("month", "9999-01")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void reviewedLinkRequiresSameOwnerAndLiveEntryAndCanBeReversed() {
+        UUID source = UUID.randomUUID();
+        UUID capture = UUID.randomUUID();
+        UUID manual = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, alice, source);
+        ledger.insert(manual, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 123, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        org.junit.jupiter.api.Assertions.assertFalse(reconciliation.link(bob, UUID.randomUUID(), capture, manual));
+        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.link(alice, UUID.randomUUID(), capture, manual));
+        org.junit.jupiter.api.Assertions.assertFalse(reconciliation.link(alice, UUID.randomUUID(), capture, manual));
+        org.junit.jupiter.api.Assertions.assertFalse(reconciliation.unlink(bob, capture));
+        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.unlink(alice, capture));
+        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.link(alice, UUID.randomUUID(), capture, manual));
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(manual, alice));
+        org.junit.jupiter.api.Assertions.assertFalse(reconciliation.link(alice, UUID.randomUUID(), capture, manual));
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL", Integer.class, alice, capture));
+        org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NOT NULL", Integer.class, alice, capture));
+    }
+
+    @Test
+    void concurrentLinkAndDeletionNeverLeaveAnActiveLinkToDeletedEntry() throws Exception {
+        UUID source = UUID.randomUUID();
+        UUID capture = UUID.randomUUID();
+        UUID manual = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, alice, source);
+        ledger.insert(manual, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 123, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var link = pool.submit(() -> { start.await(); return reconciliation.link(alice, UUID.randomUUID(), capture, manual); });
+            var delete = pool.submit(() -> { start.await(); return ledger.delete(manual, alice); });
+            start.countDown();
+            link.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue(delete.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL", Integer.class, alice, capture));
     }
 
     private static String entry(String kind, long amount) {
