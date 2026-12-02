@@ -22,3 +22,7 @@ Testes `PluggySandboxClientTest` utilizam somente HTTP loopback e fixtures sint�
 ## Preparação de consentimento
 
 A política interna descrita em [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md) avalia evidências sintéticas de três camadas, mas não está ligada ao cliente nem constitui autorização operacional. Credenciais protegidas, reconciliação e revogação efetiva permanecem pendentes.
+
+## Ensaio de composição local
+
+Os testes montam manualmente uma leitura HTTP loopback fictícia, guarda sintética e lote transacional; não existe ligação automática entre o cliente e a persistência. A resposta vazia continua inconclusiva, e os testes não validam escopo real de IDs, datas ou estados da Pluggy. Ver [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md).

@@ -17,6 +17,7 @@ import org.springframework.test.context.DynamicPropertySource;
 class RemoteSessionIntegrationTest {
     private static final String SCHEMA = "remote_test_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private TestRestTemplate client;
+    @Autowired private org.springframework.context.ApplicationContext context;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -27,6 +28,12 @@ class RemoteSessionIntegrationTest {
         registry.add("spring.datasource.password", () -> System.getenv("TEST_DB_PASSWORD"));
         registry.add("spring.flyway.schemas", () -> SCHEMA);
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
+    }
+
+    @Test
+    void remoteProfileDoesNotEnableSyntheticBatchService() {
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.beans.factory.NoSuchBeanDefinitionException.class,
+                () -> context.getBean(br.com.acompanhamento.ledger.SyntheticBatchService.class));
     }
 
     @Test

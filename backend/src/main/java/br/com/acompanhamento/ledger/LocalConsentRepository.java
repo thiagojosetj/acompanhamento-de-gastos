@@ -28,6 +28,15 @@ public class LocalConsentRepository {
                 + "local_consent_revision = local_consent_revision + 1 WHERE owner_id = ? AND id = ?", owner, source) == 1;
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockForBatch(String owner, UUID source, long expectedRevision) {
+        if (owner == null || owner.isBlank() || source == null || expectedRevision < 0) return false;
+        return !jdbc.query("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? "
+                + "AND local_consent_revision = ? AND local_consent_active "
+                + "AND local_consent_expires_at > clock_timestamp() FOR UPDATE",
+                (rs, row) -> rs.getObject(1, UUID.class), owner, source, expectedRevision).isEmpty();
+    }
+
     @Transactional
     public boolean saveCapture(String owner, UUID source, long expectedRevision, UUID capture) {
         var allowed = jdbc.query("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? "

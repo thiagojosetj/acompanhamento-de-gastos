@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = {"APP_USERNAME=test-owner", "APP_PASSWORD=test-only-password"})
 @AutoConfigureMockMvc
+@org.springframework.test.context.ActiveProfiles("synthetic-integration")
 @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class LedgerIntegrationTest {
     private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
@@ -32,8 +33,12 @@ class LedgerIntegrationTest {
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
     @Autowired CredentialVaultRepository credentialVault;
+    @Autowired SyntheticBatchService batches;
     private String alice;
     private String bob;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearBatchSecurityContext() { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -527,6 +532,76 @@ class LedgerIntegrationTest {
             org.junit.jupiter.api.Assertions.assertTrue(pending.get(10, java.util.concurrent.TimeUnit.SECONDS));
         }
         org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, 1, 1, key).isEmpty());
+    }
+
+    @Test
+    void syntheticBatchReportsUnknownEmptyAndRetainsConflictsForReview() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        var first = new IdempotentCaptureRepository.Data("account", "one", -100L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var second = new IdempotentCaptureRepository.Data("account", "two", null, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 0, java.util.List.of()));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(alice, null, java.util.List.of()));
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 0, java.util.List.of()));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 1, java.util.List.of(first)));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(alice, null, java.util.List.of()));
+        org.junit.jupiter.api.Assertions.assertEquals(SyntheticBatchService.Status.EMPTY_UNCONFIRMED, batches.ingest(alice, source, 1, java.util.List.of()).status());
+        var stored = batches.ingest(alice, source, 1, java.util.List.of(first, second));
+        org.junit.jupiter.api.Assertions.assertEquals(SyntheticBatchService.Status.STORED_UNVERIFIED, stored.status());
+        org.junit.jupiter.api.Assertions.assertEquals(2, stored.created());
+        var repeat = batches.ingest(alice, source, 1, java.util.List.of(first, second));
+        org.junit.jupiter.api.Assertions.assertEquals(2, repeat.repeated());
+        var noId = new IdempotentCaptureRepository.Data(null, null, null, null, null, IdempotentCaptureRepository.State.UNKNOWN);
+        var unidentified = batches.ingest(alice, source, 1, java.util.List.of(noId));
+        org.junit.jupiter.api.Assertions.assertEquals(1, unidentified.unidentified());
+        org.junit.jupiter.api.Assertions.assertEquals(1, batches.ingest(alice, source, 1, java.util.List.of(noId)).created());
+        var changed = new IdempotentCaptureRepository.Data("account", "two", 0L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var review = batches.ingest(alice, source, 1, java.util.List.of(first, changed));
+        org.junit.jupiter.api.Assertions.assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, review.status());
+        org.junit.jupiter.api.Assertions.assertEquals(1, review.conflicts());
+        org.junit.jupiter.api.Assertions.assertEquals(1, conflictReviews.findOpen(alice).size());
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 1, java.util.Collections.nCopies(1001, first)));
+        java.util.List<IdempotentCaptureRepository.Data> inconsistent = new java.util.AbstractList<>() {
+            @Override public int size() { return 1; }
+            @Override public IdempotentCaptureRepository.Data get(int index) { return first; }
+            @Override public java.util.Iterator<IdempotentCaptureRepository.Data> iterator() {
+                return java.util.Collections.nCopies(1001, first).iterator();
+            }
+        };
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 1, inconsistent));
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(bob, source, 1, java.util.List.of(first)));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.revoke(alice, source));
+        org.junit.jupiter.api.Assertions.assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(alice, source, 1, java.util.List.of(first)));
+    }
+
+    @Test
+    void syntheticBatchRollsBackEveryCaptureWhenLaterInsertFails() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(alice, null, java.util.List.of()));
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var first = new IdempotentCaptureRepository.Data("account", "synthetic-ok", 1L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var fail = new IdempotentCaptureRepository.Data("account", "synthetic-fail", 2L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        jdbc.execute("CREATE FUNCTION synthetic_batch_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.external_record_key = 'synthetic-fail' THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER synthetic_batch_failure BEFORE INSERT ON reconciliation_captures FOR EACH ROW EXECUTE FUNCTION synthetic_batch_failure()");
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> batches.ingest(alice, source, 1, java.util.List.of(first, fail)));
+            org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, alice, source));
+            batches.ingest(alice, source, 1, java.util.List.of(first));
+            var changed = new IdempotentCaptureRepository.Data("account", "synthetic-ok", 99L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> batches.ingest(alice, source, 1, java.util.List.of(changed, fail)));
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, alice, source));
+            org.junit.jupiter.api.Assertions.assertEquals(0, conflictReviews.findOpen(alice).size());
+        } finally {
+            jdbc.execute("DROP TRIGGER synthetic_batch_failure ON reconciliation_captures");
+            jdbc.execute("DROP FUNCTION synthetic_batch_failure()");
+        }
     }
 
     private static String entry(String kind, long amount) {
