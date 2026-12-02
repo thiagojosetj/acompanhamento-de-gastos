@@ -18,3 +18,7 @@ Testes `PluggySandboxClientTest` utilizam somente HTTP loopback e fixtures sint�
 - [Paginação e migração para transações v2](https://docs.pluggy.ai/en/reference/basic-concepts): novas aplicações usam `/v2/transactions`; não usar endpoint antigo.
 - [Detalhes do item e indicador sandbox](https://docs.pluggy.ai/en/reference/items/items-retrieve)
 - [Uso pessoal Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use)
+
+## Preparação de consentimento
+
+A política interna descrita em [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md) avalia evidências sintéticas de três camadas, mas não está ligada ao cliente nem constitui autorização operacional. Credenciais protegidas, reconciliação e revogação efetiva permanecem pendentes.
