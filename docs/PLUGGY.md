@@ -26,3 +26,8 @@ A política interna descrita em [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md) ava
 ## Ensaio de composição local
 
 Os testes montam manualmente uma leitura HTTP loopback fictícia, guarda sintética e lote transacional; não existe ligação automática entre o cliente e a persistência. A resposta vazia continua inconclusiva, e os testes não validam escopo real de IDs, datas ou estados da Pluggy. Ver [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md).
+
+
+## Ensaio interno com vínculo V9
+
+Um serviço restrito ao perfil sintético sem `remote` integra o leitor a servidor fictício em `127.0.0.1` e ao lote interno. A associação proprietário/fonte/item fica na tabela sintética V9 e é revalidada antes de gravar, junto ao consentimento local e à revisão da credencial. Não há rota nem integração com sandbox real; o perfil e o loopback não garantem que uma credencial fornecida seja fictícia. Ver [INTEGRACAO_SEGURA.md](INTEGRACAO_SEGURA.md) para corridas e requisitos pendentes.

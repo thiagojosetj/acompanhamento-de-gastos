@@ -41,6 +41,7 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind)
             VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE');
             INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a');
+            INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('20000000-0000-0000-0000-000000000002', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING');
@@ -86,6 +87,7 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_source_bindings WHERE owner_id='owner-a'"), "1")
         restored_envelope = self.sql("restored_db", "SELECT encode(envelope, 'hex') FROM credential_envelopes WHERE owner_id='owner-a'")
         verified = subprocess.run(["java", "-cp", self.probe_classes.name, "CredentialBackupProbe", "verify"], input=restored_envelope, capture_output=True, text=True, timeout=15)
         self.assertEqual(verified.returncode, 0, "synthetic envelope recovery failed")

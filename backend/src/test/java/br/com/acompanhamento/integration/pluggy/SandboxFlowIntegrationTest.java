@@ -41,11 +41,15 @@ class SandboxFlowIntegrationTest {
     private final AtomicBoolean pauseItem = new AtomicBoolean();
     private final AtomicBoolean changed = new AtomicBoolean();
     private final AtomicBoolean failTransactions = new AtomicBoolean();
+    private final AtomicBoolean nonSandbox = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
     @Autowired JdbcTemplate jdbc;
     @Autowired LocalConsentRepository consent;
     @Autowired CredentialVaultRepository vault;
     @Autowired SyntheticBatchService batches;
+    @Autowired SyntheticLoopbackFlow flow;
     @Autowired ConflictReviewRepository reviews;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private HttpServer server;
     private String owner;
     private UUID source;
@@ -74,6 +78,7 @@ class SandboxFlowIntegrationTest {
         jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, owner);
         assertTrue(consent.activate(owner, source, 0, Instant.now().plusSeconds(3600)));
         assertTrue(vault.create(owner, source, 1, 1, key, "synthetic-secret".getBytes(StandardCharsets.UTF_8)));
+        assertTrue(flow.bind(owner, source, 1, ITEM));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle);
         server.start();
@@ -84,13 +89,12 @@ class SandboxFlowIntegrationTest {
 
     @Test
     void syntheticLoopbackReadCanBeReplayedAndConflictsRemainReviewable() {
-        var first = fetch();
-        var stored = batches.ingest(owner, source, 1, convert(first));
+        var stored = runFlow();
         assertEquals(SyntheticBatchService.Status.STORED_UNVERIFIED, stored.status());
         assertEquals(1, stored.created());
-        assertEquals(1, batches.ingest(owner, source, 1, convert(fetch())).repeated());
+        assertEquals(1, runFlow().repeated());
         changed.set(true);
-        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, batches.ingest(owner, source, 1, convert(fetch())).status());
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, runFlow().status());
         assertEquals(1, reviews.findOpen(owner).size());
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
         assertEquals("UNKNOWN", jdbc.queryForObject("SELECT capture_state FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", String.class, owner, source));
@@ -100,7 +104,7 @@ class SandboxFlowIntegrationTest {
     @Test
     void providerFailureAfterAccountResponseDoesNotWritePartialData() {
         failTransactions.set(true);
-        assertThrows(PluggySandboxClient.PluggyException.class, this::fetch);
+        assertThrows(PluggySandboxClient.PluggyException.class, this::runFlow);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
     }
 
@@ -109,12 +113,16 @@ class SandboxFlowIntegrationTest {
         pauseItem.set(true);
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             try {
-                var pending = pool.submit(this::fetch);
+                var pending = pool.submit(() -> {
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                            org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
+                    try { return runFlow(); } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
                 assertTrue(itemRequested.await(5, TimeUnit.SECONDS));
                 assertTrue(consent.revoke(owner, source));
                 releaseItem.countDown();
-                var snapshot = pending.get(10, TimeUnit.SECONDS);
-                assertThrows(SyntheticBatchService.BatchException.class, () -> batches.ingest(owner, source, 1, convert(snapshot)));
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
             } finally {
                 releaseItem.countDown();
@@ -122,24 +130,91 @@ class SandboxFlowIntegrationTest {
         }
     }
 
-    private PluggySandboxClient.Snapshot fetch() {
-        byte[] secret = vault.load(owner, source, 1, 1, key).orElseThrow();
-        try {
-            var client = PluggySandboxClient.forLoopbackTest(URI.create("http://localhost:" + server.getAddress().getPort()));
-            return client.fetch(ITEM, "synthetic-id", new String(secret, StandardCharsets.UTF_8));
-        } finally {
-            java.util.Arrays.fill(secret, (byte) 0);
+    @Test
+    void disablingCredentialDuringReadPreventsBatchWrite() throws Exception {
+        pauseItem.set(true);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            try {
+                var pending = pool.submit(() -> {
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                            org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
+                    try { return runFlow(); } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                assertTrue(itemRequested.await(5, TimeUnit.SECONDS));
+                assertTrue(vault.disable(owner, source, 1));
+                releaseItem.countDown();
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+            } finally { releaseItem.countDown(); }
         }
     }
 
-    private static List<IdempotentCaptureRepository.Data> convert(PluggySandboxClient.Snapshot snapshot) {
-        return snapshot.accounts().stream().flatMap(account -> account.transactions().stream().map(movement ->
-                new IdempotentCaptureRepository.Data(account.id().toString(), movement.id().toString(),
-                        movement.amountMinor().orElse(null), movement.currency().orElse(null), null,
-                        IdempotentCaptureRepository.State.UNKNOWN))).toList();
+    @Test
+    void bindingIsImmutableAndAuthenticationPrecedesAccess() {
+        assertTrue(flow.bind(owner, source, 1, ITEM));
+        assertFalse(flow.bind(owner, source, 1, UUID.randomUUID()));
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("another-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
+        assertEquals(0, requests.get());
+    }
+
+    @Test
+    void nonSandboxItemCannotCreateCaptures() {
+        nonSandbox.set(true);
+        assertThrows(PluggySandboxClient.PluggyException.class, this::runFlow);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+    }
+
+    @Test
+    void rotatingCredentialDuringReadPreventsBatchWrite() throws Exception {
+        pauseItem.set(true);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            try {
+                var pending = pool.submit(() -> {
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                            org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
+                    try { return runFlow(); } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                assertTrue(itemRequested.await(5, TimeUnit.SECONDS));
+                byte[] nextBytes = new byte[32];
+                nextBytes[0] = 1;
+                assertTrue(vault.rotate(owner, source, 1, 1, 1, key, 2, new SecretKeySpec(nextBytes, "AES")));
+                releaseItem.countDown();
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+            } finally { releaseItem.countDown(); }
+        }
+    }
+
+    @Test
+    void externalTransactionAndNonLiteralEndpointAreRejectedBeforeNetwork() {
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> tx.execute(status -> runFlow()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> flow.read(owner, source, 1, 1, key,
+                URI.create("http://localhost:" + server.getAddress().getPort()), "synthetic-id"));
+        assertEquals(0, requests.get());
+    }
+
+    @Test
+    void disabledCredentialAndForeignSourcePreventFetch() {
+        assertTrue(vault.disable(owner, source, 1));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> flow.read(owner, UUID.randomUUID(), 1, 1, key,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "synthetic-id"));
+    }
+
+    private SyntheticBatchService.Result runFlow() {
+        return flow.read(owner, source, 1, 1, key,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "synthetic-id");
     }
 
     private void handle(HttpExchange exchange) throws IOException {
+        requests.incrementAndGet();
         String path = exchange.getRequestURI().getPath();
         String body;
         if (path.equals("/auth")) {
@@ -163,7 +238,7 @@ class SandboxFlowIntegrationTest {
                     return;
                 }
             }
-            body = "{\"id\":\"" + ITEM + "\",\"connector\":{\"isSandbox\":true},\"status\":\"UPDATED\",\"executionStatus\":\"SUCCESS\",\"lastUpdatedAt\":\"2026-12-01T12:00:00Z\"}";
+            body = "{\"id\":\"" + ITEM + "\",\"connector\":{\"isSandbox\":" + !nonSandbox.get() + "},\"status\":\"UPDATED\",\"executionStatus\":\"SUCCESS\",\"lastUpdatedAt\":\"2026-12-01T12:00:00Z\"}";
         } else if (path.equals("/accounts")) {
             body = "{\"page\":1,\"totalPages\":1,\"total\":1,\"results\":[{\"id\":\"" + ACCOUNT + "\",\"itemId\":\"" + ITEM + "\"}]}";
         } else if (path.equals("/v2/transactions")) {

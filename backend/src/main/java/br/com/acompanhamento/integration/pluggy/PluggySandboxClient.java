@@ -41,8 +41,10 @@ public final class PluggySandboxClient {
         this.requestTimeout = requestTimeout;
         this.itemLimit = itemLimit;
         this.requestLimit = requestLimit;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
+        var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER);
+        if ("http".equals(base.getScheme())) builder.proxy(java.net.ProxySelector.of(null));
+        this.http = builder.build();
     }
 
     public static PluggySandboxClient create() {
@@ -57,9 +59,10 @@ public final class PluggySandboxClient {
         return forLoopbackTest(base, timeout, MAX_ITEMS, MAX_REQUESTS);
     }
 
+    @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Literal loopback avoids DNS ambiguity in synthetic tests.
     static PluggySandboxClient forLoopbackTest(URI base, Duration timeout, int itemLimit, int requestLimit) {
-        if (!"http".equals(base.getScheme()) || !"localhost".equals(base.getHost())
-                || base.getPort() < 1 || !base.getPath().isEmpty() || base.getQuery() != null || base.getFragment() != null
+        if (!"http".equals(base.getScheme()) || !("localhost".equals(base.getHost()) || "127.0.0.1".equals(base.getHost()))
+                || base.getPort() < 1 || base.getUserInfo() != null || !base.getPath().isEmpty() || base.getQuery() != null || base.getFragment() != null
                 || timeout == null || timeout.isZero() || timeout.isNegative() || itemLimit < 1 || itemLimit > MAX_ITEMS
                 || requestLimit < 1 || requestLimit > MAX_REQUESTS) {
             throw new IllegalArgumentException("Test server must be a loopback origin");

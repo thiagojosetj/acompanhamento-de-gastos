@@ -177,4 +177,32 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void upgradesVersionEightWithoutBindingExistingSources() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "binding_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("8").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT count(*) FROM reconciliation_sources), (SELECT count(*) FROM synthetic_source_bindings)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(1, result.getInt(1));
+                assertEquals(0, result.getInt(2));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO synthetic_source_bindings VALUES ('owner-b', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')"));
+            sql.executeUpdate("INSERT INTO synthetic_source_bindings VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO synthetic_source_bindings VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002')"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }

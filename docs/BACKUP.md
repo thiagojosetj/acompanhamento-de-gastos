@@ -35,3 +35,6 @@ O backup não inclui variáveis de ambiente, senhas, chaves externas, configura�
 `python scripts/backup/test_backup.py` cria um contêiner PostgreSQL temporário e testa arquivo cifrado, senha errada, violação de integridade, restauração, recusa de sobrescrever arquivo ou banco existente, proteção do repositório e timeout. Não usa dados reais. O teste exige Docker, Python, Git e Java 21. O coordenador deve incluir esse comando no portão geral e relatar seu resultado real.
 
 Referências: [PostgreSQL: pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html), [PostgreSQL: pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html), [OWASP: armazenamento criptográfico](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
+
+
+O ensaio automatizado de backup inclui restauração de um vínculo V9 sintético, além dos dados anteriores. Essa verificação não é uma cópia ou recuperação de dados reais e não verifica uma chave real fora da máquina.
