@@ -28,6 +28,16 @@ class BackupIntegration(unittest.TestCase):
                 time.sleep(1)
         else:
             raise RuntimeError("synthetic database did not become ready")
+        migrations = ROOT / "backend" / "src" / "main" / "resources" / "db" / "migration"
+        for migration in sorted(migrations.glob("V*.sql")):
+            cls.sql("gastos_test", migration.read_text(encoding="utf-8-sig"))
+        cls.sql("gastos_test", """
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind)
+            VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE');
+            INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a');
+            INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
+            INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
+        """)
 
     @classmethod
     def cleanup(cls):
@@ -64,6 +74,9 @@ class BackupIntegration(unittest.TestCase):
         result = self.call("restore", *common, "--target-db", "restored_db", "--input", str(archive))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.sql("restored_db", "INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')")
         result = self.call("restore", *common, "--target-db", "gastos_test", "--input", str(archive))
         self.assertNotEqual(result.returncode, 0, "must not modify existing database")
         self.assertEqual(self.sql("gastos_test", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")

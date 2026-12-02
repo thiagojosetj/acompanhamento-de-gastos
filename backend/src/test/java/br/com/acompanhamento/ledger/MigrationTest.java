@@ -33,4 +33,39 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void reconciliationConstraintsPreserveOwnershipAndAllowReversal() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated gastos_test database");
+        String schema = "reconcile_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("3").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE'), "
+                    + "('00000000-0000-0000-0000-000000000002', 'owner-b', '2026-12-01', 'synthetic', 456, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT count(*) FROM manual_transactions")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(2, result.getInt(1));
+            }
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-b', '10000000-0000-0000-0000-000000000001')"));
+            sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002')"));
+            sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')"));
+            sql.executeUpdate("UPDATE reconciliation_links SET unlinked_at = CURRENT_TIMESTAMP WHERE id = '30000000-0000-0000-0000-000000000001'");
+            sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')");
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }
