@@ -40,3 +40,9 @@ Esse escopo de identidade é uma hipótese para testes sintéticos, não uma gar
 V7 acrescenta divergências e decisões de revisão com chaves estrangeiras por proprietário. Uma divergência guarda os campos recebidos que diferem de uma captura, enquanto a captura original permanece inalterada. O índice trata valores nulos como iguais para registrar uma única divergência por combinação de campos recebidos e captura. A mesma divergência repetida continua retornando conflito, mas não é reaberta automaticamente depois de marcada como vista.
 
 A decisão interna usa geração e estado esperados; marcar como vista ou reabrir altera o estado e acrescenta evento na mesma transação. Marcar como vista não aceita, aplica ou reconcilia a mudança. Não há rota, usuário autenticado, retenção nem proteção contra alteração direta de tabelas por um administrador; o histórico não é imutável contra acesso direto ao banco. Os dados são armazenados sem criptografia específica e não devem receber dados reais nesta fase.
+
+## Envelopes de credenciais V8
+
+V8 prepara uma linha de envelope cifrado por proprietário e fonte, com versão de chave, revisão e desativação lógica. A chave não é gravada no banco. Uma coluna gerada extrai o nonce do envelope e uma chave estrangeira exige reserva para a mesma versão, proprietário e fonte; o registro histórico de nonces não é removido ao substituir o envelope. A reserva pode permanecer mesmo se o prazo vencer antes da gravação, o que é conservador quanto à reutilização. A atualização V7–V8 não altera dados anteriores.
+
+Essas tabelas são apenas preparação sintética: não são cofre operacional. O histórico no mesmo banco não resiste a rollback ou restauração de backup antigo; a unicidade por número de versão não impede reutilizar a mesma chave em outra versão ou sistema. Não guardar credenciais reais enquanto não houver gestão e recuperação de chaves separadas, política de uso, proteção contra rollback, autorização e validação externa.

@@ -31,6 +31,12 @@ class BackupIntegration(unittest.TestCase):
         migrations = ROOT / "backend" / "src" / "main" / "resources" / "db" / "migration"
         for migration in sorted(migrations.glob("V*.sql")):
             cls.sql("gastos_test", migration.read_text(encoding="utf-8-sig"))
+        cls.probe_classes = tempfile.TemporaryDirectory(prefix="gastos-credential-probe-")
+        cls.addClassCleanup(cls.probe_classes.cleanup)
+        cipher_source = ROOT / "backend" / "src" / "main" / "java" / "br" / "com" / "acompanhamento" / "integration" / "credentials" / "CredentialCipher.java"
+        probe_source = ROOT / "scripts" / "backup" / "CredentialBackupProbe.java"
+        subprocess.run(["javac", "-d", cls.probe_classes.name, str(cipher_source), str(probe_source)], check=True, capture_output=True, text=True, timeout=30)
+        fixture = subprocess.run(["java", "-cp", cls.probe_classes.name, "CredentialBackupProbe", "encrypt"], check=True, capture_output=True, text=True, timeout=15).stdout
         cls.sql("gastos_test", """
             INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind)
             VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE');
@@ -41,6 +47,8 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_amount_minor, incoming_currency, incoming_state, review_state, revision) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000002', -124, 'BRL', 'PENDING', 'ACKNOWLEDGED', 1);
             INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('50000000-0000-0000-0000-000000000001', 'owner-a', '40000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE');
         """)
+        cls.sql("gastos_test", "INSERT INTO credential_nonce_registry (owner_id, source_id, key_version, nonce) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 42, substring(decode('" + fixture + "','hex') from 2 for 12)); "
+                + "INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 42, 1, decode('" + fixture + "','hex'))")
 
     @classmethod
     def cleanup(cls):
@@ -78,6 +86,11 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
+        restored_envelope = self.sql("restored_db", "SELECT encode(envelope, 'hex') FROM credential_envelopes WHERE owner_id='owner-a'")
+        verified = subprocess.run(["java", "-cp", self.probe_classes.name, "CredentialBackupProbe", "verify"], input=restored_envelope, capture_output=True, text=True, timeout=15)
+        self.assertEqual(verified.returncode, 0, "synthetic envelope recovery failed")
+        self.assertEqual(verified.stdout, "ok")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM credential_nonce_registry WHERE key_version=42"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_conflict_reviews WHERE action='ACKNOWLEDGE'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT review_state || ':' || revision::text FROM reconciliation_conflicts WHERE owner_id='owner-a'"), "ACKNOWLEDGED:1")
         self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text || ':' || currency || ':' || capture_state FROM reconciliation_captures WHERE external_record_key='synthetic-record'"), "-123:BRL:PENDING")

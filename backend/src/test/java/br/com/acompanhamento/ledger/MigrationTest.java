@@ -147,4 +147,34 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void upgradesExistingSourcesAndProtectsCredentialOwnershipAndNonceHistory() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated gastos_test database");
+        String schema = "vault_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("7").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT count(*) FROM reconciliation_sources")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(1, result.getInt(1));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-b', '10000000-0000-0000-0000-000000000001', 1, 1, decode(repeat('01',30),'hex'))"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 1, 1, decode(repeat('01',30),'hex'))"));
+            sql.executeUpdate("INSERT INTO credential_nonce_registry (owner_id, source_id, key_version, nonce) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 1, decode(repeat('01',12),'hex'))");
+            sql.executeUpdate("INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 1, 1, decode(repeat('01',30),'hex'))");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO credential_nonce_registry (owner_id, source_id, key_version, nonce) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', 1, decode(repeat('01',12),'hex'))"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }

@@ -31,6 +31,7 @@ class LedgerIntegrationTest {
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
+    @Autowired CredentialVaultRepository credentialVault;
     private String alice;
     private String bob;
 
@@ -200,9 +201,9 @@ class LedgerIntegrationTest {
         UUID capture = UUID.randomUUID();
         jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
         org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
-        try (var connection = java.sql.DriverManager.getConnection(required("TEST_DB_URL") + "?currentSchema=" + SCHEMA,
-                required("TEST_DB_USERNAME"), required("TEST_DB_PASSWORD"));
-             var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+             var connection = java.sql.DriverManager.getConnection(required("TEST_DB_URL") + "?currentSchema=" + SCHEMA,
+                required("TEST_DB_USERNAME"), required("TEST_DB_PASSWORD"))) {
             connection.setAutoCommit(false);
             try (var update = connection.prepareStatement("UPDATE reconciliation_sources SET local_consent_active = false, local_consent_revision = local_consent_revision + 1 WHERE owner_id = ? AND id = ?")) {
                 update.setString(1, alice);
@@ -369,6 +370,163 @@ class LedgerIntegrationTest {
             org.junit.jupiter.api.Assertions.assertNotEquals(a.get(10, java.util.concurrent.TimeUnit.SECONDS), b.get(10, java.util.concurrent.TimeUnit.SECONDS));
         }
         org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reconciliation_conflict_reviews WHERE owner_id = ? AND conflict_id = ?", Integer.class, alice, id));
+    }
+
+    @Test
+    void encryptedCredentialsAreOwnerScopedRotatableAndDisabledAfterRevocation() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        byte[] firstBytes = new byte[32]; firstBytes[0] = 11;
+        byte[] secondBytes = new byte[32]; secondBytes[0] = 22;
+        var firstKey = new javax.crypto.spec.SecretKeySpec(firstBytes, "AES");
+        var secondKey = new javax.crypto.spec.SecretKeySpec(secondBytes, "AES");
+        byte[] secret = "synthetic-provider-credential".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.create(null, source, 0, 1, firstKey, secret));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, -1, 1, firstKey).isEmpty());
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.rotate(alice, source, 0, 1, 1, null, 2, secondKey));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.disable(null, source, 1));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.create(alice, source, 0, 1, firstKey, secret));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.create(bob, source, 1, 1, firstKey, secret));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.create(alice, source, 1, 1, firstKey, secret));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.create(alice, source, 1, 1, firstKey, secret));
+        byte[] envelope = jdbc.queryForObject("SELECT envelope FROM credential_envelopes WHERE owner_id = ? AND source_id = ?", byte[].class, alice, source);
+        org.junit.jupiter.api.Assertions.assertFalse(new String(envelope, java.nio.charset.StandardCharsets.ISO_8859_1).contains("synthetic-provider-credential"));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(bob, source, 1, 1, firstKey).isEmpty());
+        UUID otherSource = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", otherSource, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, otherSource, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, otherSource, 1, 1, firstKey).isEmpty());
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () ->
+                jdbc.update("INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) "
+                        + "SELECT owner_id, ?, key_version, revision, envelope FROM credential_envelopes WHERE owner_id = ? AND source_id = ?",
+                        otherSource, alice, source));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(secret, credentialVault.load(alice, source, 1, 1, firstKey).orElseThrow());
+        org.junit.jupiter.api.Assertions.assertThrows(br.com.acompanhamento.integration.credentials.CredentialCipher.CredentialException.class,
+                () -> credentialVault.load(alice, source, 1, 1, secondKey));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.rotate(alice, source, 1, 0, 1, firstKey, 2, secondKey));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.rotate(alice, source, 1, 1, 1, firstKey, 2, firstKey));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.rotate(alice, source, 1, 1, 1, firstKey, 2, secondKey));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, 1, 1, firstKey).isEmpty());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(secret, credentialVault.load(alice, source, 1, 2, secondKey).orElseThrow());
+        org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM credential_nonce_registry WHERE owner_id = ? AND source_id = ?", Integer.class, alice, source));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.revoke(alice, source));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, 1, 2, secondKey).isEmpty());
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.disable(bob, source, 2));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.disable(alice, source, 2));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.disable(alice, source, 2));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 2, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, 3, 2, secondKey).isEmpty());
+        byte[] thirdBytes = new byte[32]; thirdBytes[0] = 33;
+        var thirdKey = new javax.crypto.spec.SecretKeySpec(thirdBytes, "AES");
+        byte[] replacement = "synthetic-replacement".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.replaceDisabled(alice, source, 1, 3, 3, thirdKey, replacement));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.replaceDisabled(alice, source, 3, 2, 3, thirdKey, replacement));
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.replaceDisabled(alice, source, 3, 3, 2, thirdKey, replacement));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.replaceDisabled(alice, source, 3, 3, 3, thirdKey, replacement));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(replacement, credentialVault.load(alice, source, 3, 3, thirdKey).orElseThrow());
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.replaceDisabled(alice, source, 3, 4, 4, thirdKey, replacement));
+    }
+
+    @Test
+    void competingCredentialRotationsCannotBothWin() throws Exception {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        byte[] a = new byte[32]; a[0] = 31;
+        byte[] b = new byte[32]; b[0] = 32;
+        var keyA = new javax.crypto.spec.SecretKeySpec(a, "AES");
+        var keyB = new javax.crypto.spec.SecretKeySpec(b, "AES");
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.create(alice, source, 1, 1, keyA, new byte[]{42}));
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var one = pool.submit(() -> { start.await(); return credentialVault.rotate(alice, source, 1, 1, 1, keyA, 2, keyB); });
+            var two = pool.submit(() -> { start.await(); return credentialVault.rotate(alice, source, 1, 1, 1, keyA, 2, keyB); });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertNotEquals(one.get(10, java.util.concurrent.TimeUnit.SECONDS), two.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{42}, credentialVault.load(alice, source, 1, 2, keyB).orElseThrow());
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.disable(alice, source, 2));
+        byte[] c = new byte[32]; c[0] = 33;
+        var keyC = new javax.crypto.spec.SecretKeySpec(c, "AES");
+        org.junit.jupiter.api.Assertions.assertFalse(credentialVault.replaceDisabled(alice, source, 1, 3, 3, keyC, new byte[]{43}));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 1, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.replaceDisabled(alice, source, 2, 3, 3, keyC, new byte[]{43}));
+    }
+
+    @Test
+    void corruptedEnvelopeAndWrongRotationKeyFailWithoutReplacingCredential(org.springframework.boot.test.system.CapturedOutput output) {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        byte[] keyBytes = new byte[32]; keyBytes[0] = 44;
+        byte[] wrongBytes = new byte[32]; wrongBytes[0] = 45;
+        var key = new javax.crypto.spec.SecretKeySpec(keyBytes, "AES");
+        var wrong = new javax.crypto.spec.SecretKeySpec(wrongBytes, "AES");
+        byte[] secret = "SYNTHETIC_VAULT_MARKER_5832".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.create(alice, source, 1, 1, key, secret));
+        org.junit.jupiter.api.Assertions.assertThrows(br.com.acompanhamento.integration.credentials.CredentialCipher.CredentialException.class,
+                () -> credentialVault.rotate(alice, source, 1, 1, 1, wrong, 2, key));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(secret, credentialVault.load(alice, source, 1, 1, key).orElseThrow());
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credential_nonce_registry WHERE owner_id = ? AND source_id = ?", Integer.class, alice, source));
+        jdbc.update("UPDATE credential_envelopes SET envelope = set_byte(envelope, octet_length(envelope) - 1, get_byte(envelope, octet_length(envelope) - 1) # 1) WHERE owner_id = ? AND source_id = ?", alice, source);
+        org.junit.jupiter.api.Assertions.assertThrows(br.com.acompanhamento.integration.credentials.CredentialCipher.CredentialException.class,
+                () -> credentialVault.load(alice, source, 1, 1, key));
+        org.junit.jupiter.api.Assertions.assertFalse(output.getAll().contains("SYNTHETIC_VAULT_MARKER_5832"));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.disable(alice, source, 1));
+    }
+
+    @Test
+    void credentialReadWaitingForCommittedRevocationIsDenied() throws Exception {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        var key = new javax.crypto.spec.SecretKeySpec(new byte[32], "AES");
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.create(alice, source, 1, 1, key, new byte[]{42}));
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+             var connection = java.sql.DriverManager.getConnection(required("TEST_DB_URL") + "?currentSchema=" + SCHEMA,
+                required("TEST_DB_USERNAME"), required("TEST_DB_PASSWORD"))) {
+            connection.setAutoCommit(false);
+            try (var update = connection.prepareStatement("UPDATE reconciliation_sources SET local_consent_active = false, local_consent_revision = local_consent_revision + 1 WHERE owner_id = ? AND id = ?")) {
+                update.setString(1, alice);
+                update.setObject(2, source);
+                org.junit.jupiter.api.Assertions.assertEquals(1, update.executeUpdate());
+            }
+            var started = new java.util.concurrent.CountDownLatch(1);
+            var pending = pool.submit(() -> { started.countDown(); return credentialVault.load(alice, source, 1, 1, key); });
+            org.junit.jupiter.api.Assertions.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> pending.get(500, java.util.concurrent.TimeUnit.MILLISECONDS));
+            connection.commit();
+            org.junit.jupiter.api.Assertions.assertTrue(pending.get(10, java.util.concurrent.TimeUnit.SECONDS).isEmpty());
+        }
+    }
+
+    @Test
+    void credentialDisableWaitsForSourceLock() throws Exception {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        var key = new javax.crypto.spec.SecretKeySpec(new byte[32], "AES");
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.create(alice, source, 1, 1, key, new byte[]{42}));
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+             var connection = java.sql.DriverManager.getConnection(required("TEST_DB_URL") + "?currentSchema=" + SCHEMA,
+                required("TEST_DB_USERNAME"), required("TEST_DB_PASSWORD"))) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? FOR UPDATE")) {
+                lock.setString(1, alice);
+                lock.setObject(2, source);
+                try (var result = lock.executeQuery()) { org.junit.jupiter.api.Assertions.assertTrue(result.next()); }
+            }
+            var started = new java.util.concurrent.CountDownLatch(1);
+            var pending = pool.submit(() -> { started.countDown(); return credentialVault.disable(alice, source, 1); });
+            org.junit.jupiter.api.Assertions.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> pending.get(500, java.util.concurrent.TimeUnit.MILLISECONDS));
+            connection.commit();
+            org.junit.jupiter.api.Assertions.assertTrue(pending.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(credentialVault.load(alice, source, 1, 1, key).isEmpty());
     }
 
     private static String entry(String kind, long amount) {
