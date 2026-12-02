@@ -33,7 +33,8 @@ public final class PluggySandboxClient {
     private final Duration requestTimeout;
     private final int itemLimit;
     private final int requestLimit;
-    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
 
     private PluggySandboxClient(URI base, Duration requestTimeout, int itemLimit, int requestLimit) {
         this.base = base;

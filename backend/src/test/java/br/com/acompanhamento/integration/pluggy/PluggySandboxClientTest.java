@@ -104,6 +104,13 @@ class PluggySandboxClientTest {
     }
 
     @Test
+    void rejectsAmbiguousDuplicateSandboxFlagBeforeReadingFinancialData() {
+        itemStatus = itemStatus.replace("\"isSandbox\":true", "\"isSandbox\":false,\"isSandbox\":true");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(2, calls);
+    }
+
+    @Test
     void rejectsRealOrIncompleteItemBeforeReadingFinancialData() {
         itemStatus = itemStatus.replace("true", "false");
         assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
