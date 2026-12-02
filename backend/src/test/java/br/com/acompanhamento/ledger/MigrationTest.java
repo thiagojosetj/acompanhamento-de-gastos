@@ -119,4 +119,32 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void upgradesExistingCaptureAndRestrictsConflictOwnership() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated gastos_test database");
+        String schema = "review_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("6").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a')");
+            sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id, amount_minor, currency) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001', 123, 'BRL')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT amount_minor FROM reconciliation_captures")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(123, result.getLong(1));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_state) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-b', '20000000-0000-0000-0000-000000000001', 'UNKNOWN')"));
+            sql.executeUpdate("INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_state) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', 'UNKNOWN')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-b', '30000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE')"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }

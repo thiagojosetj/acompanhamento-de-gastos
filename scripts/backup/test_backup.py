@@ -38,6 +38,8 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('20000000-0000-0000-0000-000000000002', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING');
+            INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_amount_minor, incoming_currency, incoming_state, review_state, revision) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000002', -124, 'BRL', 'PENDING', 'ACKNOWLEDGED', 1);
+            INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('50000000-0000-0000-0000-000000000001', 'owner-a', '40000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE');
         """)
 
     @classmethod
@@ -76,6 +78,8 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_conflict_reviews WHERE action='ACKNOWLEDGE'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT review_state || ':' || revision::text FROM reconciliation_conflicts WHERE owner_id='owner-a'"), "ACKNOWLEDGED:1")
         self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text || ':' || currency || ':' || capture_state FROM reconciliation_captures WHERE external_record_key='synthetic-record'"), "-123:BRL:PENDING")
         with self.assertRaises(subprocess.CalledProcessError):
             self.sql("restored_db", "INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, capture_state) VALUES ('20000000-0000-0000-0000-000000000003', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', 'PENDING')")

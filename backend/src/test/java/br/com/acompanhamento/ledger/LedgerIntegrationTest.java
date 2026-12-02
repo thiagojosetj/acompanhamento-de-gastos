@@ -30,6 +30,7 @@ class LedgerIntegrationTest {
     @Autowired LedgerRepository ledger;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
+    @Autowired ConflictReviewRepository conflictReviews;
     private String alice;
     private String bob;
 
@@ -291,6 +292,83 @@ class LedgerIntegrationTest {
             org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(IdempotentCaptureRepository.Outcome.CREATED, IdempotentCaptureRepository.Outcome.REPEATED), java.util.Set.of(one.outcome(), two.outcome()));
             org.junit.jupiter.api.Assertions.assertEquals(one.captureId(), two.captureId());
         }
+    }
+
+    @Test
+    void conflictsAreRecordedOnceAndReviewDecisionsAreOwnerScopedAndReversible() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var original = new IdempotentCaptureRepository.Data("account", "record", 100L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        var altered = new IdempotentCaptureRepository.Data("account", "record", 101L, "BRL", null, IdempotentCaptureRepository.State.CONFIRMED);
+        UUID capture = UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, source, 1, capture, original).outcome());
+        var conflict = captures.save(alice, source, 1, UUID.randomUUID(), altered);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, conflict.outcome());
+        org.junit.jupiter.api.Assertions.assertNotNull(conflict.conflictId());
+        var repeated = captures.save(alice, source, 1, UUID.randomUUID(), altered);
+        org.junit.jupiter.api.Assertions.assertEquals(conflict.conflictId(), repeated.conflictId());
+        org.junit.jupiter.api.Assertions.assertEquals(1, conflictReviews.findOpen(alice).size());
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.findOpen(bob).isEmpty());
+        var item = conflictReviews.findOpen(alice).getFirst();
+        org.junit.jupiter.api.Assertions.assertEquals(capture, item.captureId());
+        org.junit.jupiter.api.Assertions.assertEquals(101L, item.incomingAmountMinor());
+        org.junit.jupiter.api.Assertions.assertFalse(item.toString().contains("101"));
+        UUID review = UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertFalse(conflictReviews.decide(bob, conflict.conflictId(), 0, ConflictReviewRepository.Action.ACKNOWLEDGE, review));
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.decide(alice, conflict.conflictId(), 0, ConflictReviewRepository.Action.ACKNOWLEDGE, review));
+        org.junit.jupiter.api.Assertions.assertFalse(conflictReviews.decide(alice, conflict.conflictId(), 0, ConflictReviewRepository.Action.REOPEN, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.findOpen(alice).isEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(conflict.conflictId(), captures.save(alice, source, 1, UUID.randomUUID(), altered).conflictId());
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.findOpen(alice).isEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(conflict.conflictId(), conflictReviews.findAcknowledged(alice).getFirst().id());
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.findAcknowledged(bob).isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.decide(alice, conflict.conflictId(), 1, ConflictReviewRepository.Action.REOPEN, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertEquals(1, conflictReviews.findOpen(alice).size());
+        org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM reconciliation_conflict_reviews WHERE owner_id = ? AND conflict_id = ?", Integer.class, alice, conflict.conflictId()));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(ConflictReviewRepository.Action.ACKNOWLEDGE, ConflictReviewRepository.Action.REOPEN),
+                conflictReviews.history(alice, conflict.conflictId()).stream().map(ConflictReviewRepository.Review::action).toList());
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.history(bob, conflict.conflictId()).isEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(100L, jdbc.queryForObject("SELECT amount_minor FROM reconciliation_captures WHERE id = ?", Long.class, capture));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.revoke(alice, source));
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.DENIED, captures.save(alice, source, 1, UUID.randomUUID(), altered).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reconciliation_conflicts WHERE owner_id = ? AND capture_id = ?", Integer.class, alice, capture));
+    }
+
+    @Test
+    void failedReviewEventInsertRollsBackTheStateChange() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var first = new IdempotentCaptureRepository.Data("account", "record", 1L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        var changed = new IdempotentCaptureRepository.Data("account", "record", 2L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        captures.save(alice, source, 1, UUID.randomUUID(), first);
+        UUID id = captures.save(alice, source, 1, UUID.randomUUID(), changed).conflictId();
+        UUID event = UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.decide(alice, id, 0, ConflictReviewRepository.Action.ACKNOWLEDGE, event));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> conflictReviews.decide(alice, id, 1, ConflictReviewRepository.Action.REOPEN, event));
+        org.junit.jupiter.api.Assertions.assertTrue(conflictReviews.findOpen(alice).isEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT revision FROM reconciliation_conflicts WHERE id = ?", Long.class, id));
+    }
+
+    @Test
+    void concurrentReviewsAtSameRevisionProduceOnlyOneDecision() throws Exception {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var first = new IdempotentCaptureRepository.Data("account", "record", 1L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        var changed = new IdempotentCaptureRepository.Data("account", "record", 2L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        captures.save(alice, source, 1, UUID.randomUUID(), first);
+        UUID id = captures.save(alice, source, 1, UUID.randomUUID(), changed).conflictId();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> { start.await(); return conflictReviews.decide(alice, id, 0, ConflictReviewRepository.Action.ACKNOWLEDGE, UUID.randomUUID()); });
+            var b = pool.submit(() -> { start.await(); return conflictReviews.decide(alice, id, 0, ConflictReviewRepository.Action.ACKNOWLEDGE, UUID.randomUUID()); });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertNotEquals(a.get(10, java.util.concurrent.TimeUnit.SECONDS), b.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reconciliation_conflict_reviews WHERE owner_id = ? AND conflict_id = ?", Integer.class, alice, id));
     }
 
     private static String entry(String kind, long amount) {
