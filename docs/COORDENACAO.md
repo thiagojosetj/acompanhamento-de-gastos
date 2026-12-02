@@ -7,5 +7,11 @@ Objetivo e resultado observável; arquivos e limites; requisitos e casos de erro
 
 Relatório de agente é alegação, não prova: coordenador inspeciona diff, reproduz testes, lint e build, e executa mutações relevantes. Revisar em três lentes: domínio versus especificação; dados, segurança e privacidade; interface, experiência, build e documentação versus código. Para cada achado, reproduzir ou justificar sua rejeição; corrigir e repetir verificações afetadas. Registrar pendências reais.
 
+## Preferências de trabalho
+
+O usuário pediu que o coordenador mantenha os arquivos Markdown pertinentes atualizados quando identificar uma preferência de trabalho. Registrar apenas preferências úteis para o projeto, com base clara na conversa ou em padrão recorrente; identificar o que for inferência, evitar dados pessoais e revisar o registro quando o usuário corrigir a preferência. Não tratar uma inferência como nova autorização de publicação ou acesso a dados.
+
+Após cada implementação e portão aplicável, além de relatar resultado e pendências, oferecer um bloco de prompt para o próximo chat que peça leitura de AGENTS.md e ESTADO.md e conferência do Git. Distinguir trabalho já autorizado de proposta ainda não aprovada; quando houver trabalho incompleto, informar o estado e os impedimentos sem chamá-lo de concluído.
+
 ## Troca de chat
 Atualizar ESTADO com branch, commit, portão e evidências, trabalho em andamento, próximo passo, bloqueios e armadilhas; conferir ausência de dados sensíveis; commit e push na branch de trabalho se o portão aplicável estiver verde. Avisar o usuário para abrir novo chat com PROMPT_COORDENADOR. Não atribuir aprovação a um chat anterior sem evidência documentada.

@@ -68,4 +68,27 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void upgradesExistingSourceWithConsentDeniedByDefault() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated gastos_test database");
+        String schema = "consent_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("4").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.executeUpdate("INSERT INTO " + schema + ".reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'synthetic')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT local_consent_active, local_consent_revision, local_consent_expires_at FROM " + schema + ".reconciliation_sources")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                org.junit.jupiter.api.Assertions.assertFalse(result.getBoolean(1));
+                assertEquals(0, result.getLong(2));
+                org.junit.jupiter.api.Assertions.assertNull(result.getTimestamp(3));
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }

@@ -28,6 +28,7 @@ class LedgerIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
+    @Autowired LocalConsentRepository consent;
     private String alice;
     private String bob;
 
@@ -165,6 +166,56 @@ class LedgerIntegrationTest {
             org.junit.jupiter.api.Assertions.assertTrue(delete.get(10, java.util.concurrent.TimeUnit.SECONDS));
         }
         org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL", Integer.class, alice, capture));
+    }
+
+    @Test
+    void localConsentDefaultsDeniedAndOldJobsStayDeniedAfterRegrant() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        var future = java.time.Instant.now().plusSeconds(3600);
+        org.junit.jupiter.api.Assertions.assertFalse(consent.activate(alice, source, 0, null));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.activate(alice, source, -1, future));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.saveCapture(alice, source, 0, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.activate(bob, source, 0, future));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, future));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.activate(alice, source, 0, future));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.saveCapture(bob, source, 1, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.saveCapture(alice, source, 1, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.revoke(bob, source));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.revoke(alice, source));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.saveCapture(alice, source, 1, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 2, future));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.saveCapture(alice, source, 1, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertTrue(consent.saveCapture(alice, source, 3, UUID.randomUUID()));
+        org.junit.jupiter.api.Assertions.assertFalse(consent.activate(alice, source, 3, java.time.Instant.now().minusSeconds(1)));
+        jdbc.update("UPDATE reconciliation_sources SET local_consent_granted_at = now() - interval '2 hours', local_consent_expires_at = now() - interval '1 hour' WHERE owner_id = ? AND id = ?", alice, source);
+        org.junit.jupiter.api.Assertions.assertFalse(consent.saveCapture(alice, source, 3, UUID.randomUUID()));
+    }
+
+    @Test
+    void captureWaitingForCommittedRevocationIsRejected() throws Exception {
+        UUID source = UUID.randomUUID();
+        UUID capture = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        try (var connection = java.sql.DriverManager.getConnection(required("TEST_DB_URL") + "?currentSchema=" + SCHEMA,
+                required("TEST_DB_USERNAME"), required("TEST_DB_PASSWORD"));
+             var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            connection.setAutoCommit(false);
+            try (var update = connection.prepareStatement("UPDATE reconciliation_sources SET local_consent_active = false, local_consent_revision = local_consent_revision + 1 WHERE owner_id = ? AND id = ?")) {
+                update.setString(1, alice);
+                update.setObject(2, source);
+                org.junit.jupiter.api.Assertions.assertEquals(1, update.executeUpdate());
+            }
+            var started = new java.util.concurrent.CountDownLatch(1);
+            var pending = pool.submit(() -> { started.countDown(); return consent.saveCapture(alice, source, 1, capture); });
+            org.junit.jupiter.api.Assertions.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> pending.get(500, java.util.concurrent.TimeUnit.MILLISECONDS));
+            connection.commit();
+            org.junit.jupiter.api.Assertions.assertFalse(pending.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE id = ?", Integer.class, capture));
     }
 
     private static String entry(String kind, long amount) {
