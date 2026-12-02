@@ -29,6 +29,7 @@ class LedgerIntegrationTest {
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
     @Autowired LocalConsentRepository consent;
+    @Autowired IdempotentCaptureRepository captures;
     private String alice;
     private String bob;
 
@@ -216,6 +217,80 @@ class LedgerIntegrationTest {
             org.junit.jupiter.api.Assertions.assertFalse(pending.get(10, java.util.concurrent.TimeUnit.SECONDS));
         }
         org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE id = ?", Integer.class, capture));
+    }
+
+    @Test
+    void capturesAreIdempotentWithinSourceAndAccountAndRejectChangedPayload() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var data = new IdempotentCaptureRepository.Data("account-synthetic", "record-synthetic", -123L, "BRL", java.time.LocalDate.of(2026, 12, 1), IdempotentCaptureRepository.State.CONFIRMED);
+        UUID first = UUID.randomUUID();
+        var created = captures.save(alice, source, 1, first, data);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, created.outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(first, created.captureId());
+        org.junit.jupiter.api.Assertions.assertFalse(created.toString().contains(first.toString()));
+        var retry = captures.save(alice, source, 1, UUID.randomUUID(), data);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.REPEATED, retry.outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(first, retry.captureId());
+        var changed = new IdempotentCaptureRepository.Data("account-synthetic", "record-synthetic", -124L, "BRL", java.time.LocalDate.of(2026, 12, 1), IdempotentCaptureRepository.State.CONFIRMED);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, UUID.randomUUID(), changed).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(-123L, jdbc.queryForObject("SELECT amount_minor FROM reconciliation_captures WHERE id = ?", Long.class, first));
+        var changedState = new IdempotentCaptureRepository.Data("account-synthetic", "record-synthetic", -123L, "BRL", java.time.LocalDate.of(2026, 12, 1), IdempotentCaptureRepository.State.PENDING);
+        var missingAmount = new IdempotentCaptureRepository.Data("account-synthetic", "record-synthetic", null, "BRL", java.time.LocalDate.of(2026, 12, 1), IdempotentCaptureRepository.State.CONFIRMED);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, UUID.randomUUID(), changedState).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, UUID.randomUUID(), missingAmount).outcome());
+        UUID secondSource = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", secondSource, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, secondSource, 0, java.time.Instant.now().plusSeconds(3600)));
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, secondSource, 1, UUID.randomUUID(), data).outcome());
+        var otherAccount = new IdempotentCaptureRepository.Data("other-synthetic", "record-synthetic", -123L, "BRL", java.time.LocalDate.of(2026, 12, 1), IdempotentCaptureRepository.State.CONFIRMED);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, first, otherAccount).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, source, 1, UUID.randomUUID(), otherAccount).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.DENIED, captures.save(bob, source, 1, UUID.randomUUID(), data).outcome());
+        org.junit.jupiter.api.Assertions.assertTrue(consent.revoke(alice, source));
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.DENIED, captures.save(alice, source, 1, UUID.randomUUID(), data).outcome());
+    }
+
+    @Test
+    void unidentifiedCapturesRemainDistinctAndInvalidValuesAreRejected() {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var unknown = new IdempotentCaptureRepository.Data(null, null, null, null, null, IdempotentCaptureRepository.State.UNKNOWN);
+        UUID firstUnknown = UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, source, 1, firstUnknown, unknown).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, firstUnknown, unknown).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, source, 1, UUID.randomUUID(), unknown).outcome());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new IdempotentCaptureRepository.Data("account", null, null, null, null, IdempotentCaptureRepository.State.UNKNOWN));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new IdempotentCaptureRepository.Data(" ", "record", null, null, null, IdempotentCaptureRepository.State.UNKNOWN));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new IdempotentCaptureRepository.Data("x".repeat(129), "record", null, null, null, IdempotentCaptureRepository.State.UNKNOWN));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new IdempotentCaptureRepository.Data(null, null, 1L, null, null, IdempotentCaptureRepository.State.UNKNOWN));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new IdempotentCaptureRepository.Data(null, null, 1L, "USD", null, IdempotentCaptureRepository.State.UNKNOWN));
+        org.junit.jupiter.api.Assertions.assertNotNull(new IdempotentCaptureRepository.Data("x".repeat(128), "record", null, null, null, IdempotentCaptureRepository.State.UNKNOWN));
+        var unknownAmount = new IdempotentCaptureRepository.Data("account", "missing-amount", null, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var zeroAmount = new IdempotentCaptureRepository.Data("account", "missing-amount", 0L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CREATED, captures.save(alice, source, 1, UUID.randomUUID(), unknownAmount).outcome());
+        org.junit.jupiter.api.Assertions.assertEquals(IdempotentCaptureRepository.Outcome.CONFLICT, captures.save(alice, source, 1, UUID.randomUUID(), zeroAmount).outcome());
+        org.junit.jupiter.api.Assertions.assertFalse(unknown.toString().contains("account"));
+    }
+
+    @Test
+    void concurrentIdenticalCapturesCreateOnlyOneRecord() throws Exception {
+        UUID source = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(consent.activate(alice, source, 0, java.time.Instant.now().plusSeconds(3600)));
+        var data = new IdempotentCaptureRepository.Data("account", "record", 100L, "BRL", null, IdempotentCaptureRepository.State.PENDING);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> { start.await(); return captures.save(alice, source, 1, UUID.randomUUID(), data); });
+            var b = pool.submit(() -> { start.await(); return captures.save(alice, source, 1, UUID.randomUUID(), data); });
+            start.countDown();
+            var one = a.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            var two = b.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(IdempotentCaptureRepository.Outcome.CREATED, IdempotentCaptureRepository.Outcome.REPEATED), java.util.Set.of(one.outcome(), two.outcome()));
+            org.junit.jupiter.api.Assertions.assertEquals(one.captureId(), two.captureId());
+        }
     }
 
     private static String entry(String kind, long amount) {

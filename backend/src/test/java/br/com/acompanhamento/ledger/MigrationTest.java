@@ -91,4 +91,32 @@ class MigrationTest {
             }
         }
     }
+    @Test
+    void upgradesExistingCapturesWithoutInventingFinancialDetails() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated gastos_test database");
+        String schema = "capture_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("5").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'synthetic')");
+            sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'synthetic', '10000000-0000-0000-0000-000000000001')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT amount_minor, currency, capture_state, external_record_key FROM reconciliation_captures")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                for (int i = 1; i <= 4; i++) org.junit.jupiter.api.Assertions.assertNull(result.getObject(i));
+                org.junit.jupiter.api.Assertions.assertFalse(result.next());
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_captures (id, owner_id, source_id, amount_minor) VALUES ('20000000-0000-0000-0000-000000000002', 'synthetic', '10000000-0000-0000-0000-000000000001', 10)"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key) VALUES ('20000000-0000-0000-0000-000000000002', 'synthetic', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record')"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
 }

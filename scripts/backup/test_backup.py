@@ -37,6 +37,7 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a');
             INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
+            INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('20000000-0000-0000-0000-000000000002', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING');
         """)
 
     @classmethod
@@ -75,6 +76,9 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text || ':' || currency || ':' || capture_state FROM reconciliation_captures WHERE external_record_key='synthetic-record'"), "-123:BRL:PENDING")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.sql("restored_db", "INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, capture_state) VALUES ('20000000-0000-0000-0000-000000000003', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', 'PENDING')")
         self.assertEqual(self.sql("restored_db", "SELECT local_consent_active::text || ':' || local_consent_revision::text FROM reconciliation_sources WHERE owner_id='owner-a'"), "false:0")
         with self.assertRaises(subprocess.CalledProcessError):
             self.sql("restored_db", "INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')")
