@@ -100,3 +100,9 @@ Portão final `pwsh -NoProfile -File scripts/verify.ps1`: 85 testes Java, 3 Java
 ## Continuidade entre chats em 2026-12-02
 
 A pedido do usuário, as instruções de coordenação agora exigem prompt específico ao concluir o objetivo do chat, informação explícita de trabalho restante quando incompleto e consulta/arquivamento do chat anterior quando for possível identificá-lo com segurança e ele estiver sem trabalho ativo. O contexto deve ser preservado na documentação, sem dados sensíveis; arquivamento depende das ferramentas disponíveis. Alteração somente documental: revisão das instruções e `git diff --check`; sem novo teste de aplicação, build ou mutação nesta etapa. O portão de código anterior permanece o registrado acima.
+
+## Revalidação de continuidade em 2026-12-03
+
+O chat anterior foi identificado pelo conteúdo e diretório do projeto, consultado e arquivado após confirmação de estado inativo. Suas prioridades de backup, acesso privado e integração sintética permanecem refletidas neste documento. A árvore estava limpa na branch `docs/fundacao`, no commit `93b72aa`.
+
+`python scripts/backup/test_backup.py` passou 3 testes sintéticos; `pwsh -NoProfile -File scripts/remote/readiness.Tests.ps1` passou 15 verificações locais. Não se repetiu o portão completo nem PIT, e não houve alteração de código ou esquema. A recuperação real, cópia externa e validação de acesso HTTPS pelo celular continuam pendentes. Próximo passo autorizado: aprofundar a preparação sintética de segurança, consentimento e reconciliação; executar backup e recuperação reais somente com os recursos e a participação necessários, fora do repositório.
