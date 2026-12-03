@@ -48,6 +48,7 @@ class SandboxFlowIntegrationTest {
     @Autowired CredentialVaultRepository vault;
     @Autowired SyntheticBatchService batches;
     @Autowired SyntheticLoopbackFlow flow;
+    @Autowired SyntheticBoundBatch boundBatch;
     @Autowired ConflictReviewRepository reviews;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private HttpServer server;
@@ -189,6 +190,20 @@ class SandboxFlowIntegrationTest {
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
             } finally { releaseItem.countDown(); }
         }
+    }
+
+    @Test
+    void batchRejectsDisabledCredentialEvenWhenRevisionMatches() {
+        assertEquals(1, jdbc.update("UPDATE credential_envelopes SET disabled_at = now(), disabled_consent_revision = 1 WHERE owner_id = ? AND source_id = ?", owner, source));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> boundBatch.store(owner, source, 1, ITEM, 1, 1, List.of()));
+    }
+
+    @Test
+    void batchRejectsChangedCredentialRevisionEvenWhenActiveAndVersionMatches() {
+        assertEquals(1, jdbc.update("UPDATE credential_envelopes SET revision = revision + 1 WHERE owner_id = ? AND source_id = ?", owner, source));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> boundBatch.store(owner, source, 1, ITEM, 1, 1, List.of()));
     }
 
     @Test
