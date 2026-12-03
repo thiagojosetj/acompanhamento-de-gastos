@@ -114,3 +114,15 @@ Dois testes sintéticos verificam separadamente que a gravação vinculada recus
 O primeiro portão falhou porque o teste de desativação não preenchia `disabled_consent_revision`, exigida pela restrição da V8; após corrigir o arranjo, `pwsh -NoProfile -File scripts/verify.ps1` passou com 87 testes Java, 3 JavaScript, 15 verificações remotas e 3 testes sintéticos de backup, PMD e build. PIT gerou 474 mutações: 400 KILLED, 3 TIMED_OUT, 54 SURVIVED e 17 NO_COVERAGE; o resumo inclui os timeouts entre as 403 detectadas. Em cópias isoladas, remover somente a condição de credencial ativa e remover somente a comparação de revisão produziram, respectivamente, falha de asserção nos novos testes. PIT não altera SQL. A revisão adversarial foi realizada pelo coordenador, sem revisor independente; os testes não provam segurança operacional nem garantem o instante de expiração do consentimento.
 
 Para backup real, continuam necessários destino privado fora do repositório, senha preservada separadamente, cópia externa e restauração em banco novo com conferência privada. Acesso pelo celular depende da instalação e configuração do Tailscale pelo titular, revisão das permissões, HTTPS e teste em dispositivo; nenhuma dessas ações foi realizada. Consulte BACKUP.md e ACESSO_REMOTO.md antes de operar.
+
+## Continuidade e preferência de interface em 2026-12-03
+
+O chat anterior “Avance o próximo passo autorizado” foi lido e seu resultado confere com o commit 276a731 e com este estado. O usuário solicitou uma opção clicável para criar um chat com a mensagem no mesmo projeto quando for recomendada a troca. A preferência foi registrada em AGENTS.md; a disponibilidade do botão depende da interface, não do Markdown. A ferramenta de criação de chat aceita projeto e prompt, mediante pedido explícito, mas não foi demonstrado botão com essa ação.
+
+O chat anterior foi arquivado após confirmação de que estava inativo.
+
+## Estados bancários na política sintética em 2026-12-03
+
+O teste da política preliminar agora verifica separadamente a recusa de evidência bancária revogada, pendente e desconhecida. A política continua isolada, não autentica evidências nem implementa consentimento operacional. Não houve alteração de produção ou esquema.
+
+`pwsh -NoProfile -File scripts/verify.ps1` passou: 87 testes Java, 3 JavaScript, 15 verificações remotas locais e 3 testes de backup sintético; PMD e build de produção concluídos. PIT: 474 mutações, 400 KILLED, 3 TIMED_OUT, 54 SURVIVED e 17 NO_COVERAGE; a política teve 17 KILLED e 1 SURVIVED. Os novos casos testam comportamento existente e não passaram por ciclo de falha anterior; PIT não distingue se cada estado adicional foi necessário para matar uma mutação. Revisão adversarial pelo coordenador, sem revisor independente: as evidências são fornecidas pelo chamador, não comprovam autorização externa, e os testes não verificam revogação operacional ou corridas. Backup e acesso reais continuam pendentes.

@@ -46,6 +46,7 @@ class ConsentReadPolicyTest {
             var denied = evidence(ConsentReadPolicy.Layer.LOCAL, OWNER, SOURCE, state, START, END);
             assertFalse(ConsentReadPolicy.permits(OWNER, SOURCE, denied, provider(), bank(), NOW));
             assertFalse(ConsentReadPolicy.permits(OWNER, SOURCE, local(), evidence(ConsentReadPolicy.Layer.PROVIDER, OWNER, SOURCE, state, START, END), bank(), NOW));
+            assertFalse(ConsentReadPolicy.permits(OWNER, SOURCE, local(), provider(), evidence(ConsentReadPolicy.Layer.BANK, OWNER, SOURCE, state, START, END), NOW));
         }
         assertFalse(ConsentReadPolicy.permits(OWNER, SOURCE, local(), local(), bank(), NOW));
         assertFalse(ConsentReadPolicy.permits(OWNER, SOURCE, provider(), local(), bank(), NOW));
