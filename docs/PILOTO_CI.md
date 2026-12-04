@@ -1,0 +1,26 @@
+# Primeiro PR manual de CI do Gastos
+
+O piloto prepara o check **Portão de qualidade** do workflow **CI Gastos**. A base remota confirmada em 2026-12-04 foi `docs/fundacao`. A evidência desta preparação está no [estado](ESTADO.md). A [fila](FILA_CODEX.json) começa vazia. O primeiro PR trata exclusivamente da infraestrutura de CI e de sua operação.
+
+## Iniciar no chat do próprio Gastos
+
+Cole a mensagem abaixo **quando decidir autorizar o primeiro commit, o envio da branch e o PR**. Abra o chat no projeto vinculado à pasta `acompanhamento-de-gastos`. Encontre a worktree existente com `git worktree list`.
+
+> Aprovo exclusivamente o primeiro PR manual de CI do Acompanhamento de Gastos. Leia AGENTS.md, docs/ESTADO.md e docs/PILOTO_CI.md na worktree codex/rodada-gastos. Reconfira a base remota, os PRs e o diff, repita o portão com dados sintéticos e revise as evidências. Se tudo conferir, faça um commit só dos arquivos do piloto, envie apenas essa branch e abra um único PR em rascunho para docs/fundacao. Acompanhe o check hospedado e registre o resultado. Pare para o merge humano. Esta autorização não ativa a fila, a publicação recorrente nem a agenda.
+
+## Executar depois da autorização
+
+1. Na worktree `codex/rodada-gastos`, confira `git status -sb`, `git remote -v`, `git rev-parse HEAD`, `gh repo view --json defaultBranchRef`, `gh api repos/thiagojosetj/acompanhamento-de-gastos/git/ref/heads/docs%2Ffundacao --jq .object.sha` e `gh pr list --state open --json number,headRefName,baseRefName,isDraft`. O SHA da preparação é `6f2eb9c`. Se a base avançou, avalie o diff sobre a base atual e revalide antes do envio. Se a branch padrão mudou, confirme o novo destino com o dono. Um PR existente da tarefa deve ser acompanhado em vez de duplicado.
+2. Confira o diff dos arquivos rastreados e leia também os novos em `git ls-files --others --exclude-standard`. Rode `git diff --check` e `pwsh -NoProfile -File scripts/verify.ps1` com JDK 21 e Docker local em modo Linux. O script escolhe porta de loopback e cria PostgreSQL 17 descartável. Confira contagens Java, JS, prontidão, backup e mutações PIT, incluindo pulos e timeouts. Se falhar, mantenha local e registre o bloqueio.
+3. Revise somente o workflow, o que mudou nas instruções e na documentação e a fila vazia. Prepare o índice por caminho explícito e leia `git diff --cached --check` e `git diff --cached` antes do commit. Título sugerido: `ci: verify the existing Gastos quality gate on pull requests`. Inclua no corpo o motivo, resultados, limitações e mutações. Envie **essa branch** com `git push -u origin HEAD:refs/heads/codex/rodada-gastos`. Reconfira se já há PR. Para o primeiro rascunho, salve objetivo, SHA testado, contagens, riscos e pendências em um arquivo temporário e use `gh pr create --draft --base docs/fundacao --head codex/rodada-gastos --title "ci: verify the Gastos quality gate" --body-file CAMINHO_DO_RESUMO`. Use somente o arquivo real no argumento.
+4. Confira `gh pr view NUMERO --json url,isDraft,baseRefName,headRefName,headRefOid` e `gh pr checks NUMERO --watch`. Registre o link do run e o resultado no SHA do PR. O job usa Ubuntu 24.04, Temurin 21, o mesmo script e a leitura de relatórios Surefire e PIT. Se o check faltar, falhar ou aguardar aprovação de workflow, registre exatamente esse estado. O dono decide a aprovação do workflow na interface. Para o Code Review do Codex, o dono pode solicitar a revisão no PR quando a integração estiver disponível. Registre a revisão recebida ou a pendência. O merge cabe ao dono.
+
+## Ativação posterior
+
+Depois da demonstração hospedada, o dono pode autorizar separadamente a exigência desse check na branch padrão, a aprovação do primeiro item de baixo risco e a ativação das rodadas. Antes de configurar qualquer agenda, teste uma rodada manual. A periodicidade inicial sugerida no protocolo é de seis horas. A rodada local depende do computador ligado e do app aberto. Para pausar, desative a agenda e preserve o estado da tarefa.
+
+Qualquer implantação posterior em infraestrutura hospedada exige orçamento e limite de execução definidos pelo dono. Separe a proposta da publicação, mantenha credenciais de escrita e do modelo fora do código testado, limite as permissões e use a fila aprovada como entrada. O piloto só usa `pull_request` com leitura de conteúdo.
+
+**Texto para a rodada programada, após ativação expressa**
+
+> Trabalhe só neste projeto. Leia o AGENTS.md, o estado e a fila locais. Confirme raiz, base, SHA, trabalho em curso e PRs. Retome primeiro o único item ou PR ativo cuja aprovação continue válida, tratando só feedback dentro do aceite. Sem trabalho em curso, selecione uma única tarefa de baixo risco expressamente aprovada pelo dono. Se a fila estiver vazia ou sem item elegível, encerre sem escrever. Implemente em worktree isolada, rode o portão do projeto com dados sintéticos, revise testes e diff e registre comandos, resultados e limites. Falha persistente ou risco exige pausa. Só com publicação expressamente habilitada e as aprovações locais exigidas, abra ou atualize um único PR em rascunho na branch da tarefa. Reconfira os PRs antes do envio. Merge humano. Preserve o estado e avise apenas em PR novo, mudança relevante, falha persistente ou decisão necessária.

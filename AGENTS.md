@@ -1,5 +1,7 @@
 # Contrato do projeto
 
+Para uma rodada contínua, comece pela [coordenação](docs/COORDENACAO.md#rodada-contínua) e pela [fila do dono](docs/FILA_CODEX.json). Só a aprovação expressa de um item específico e de baixo risco permite implementá-lo nessa modalidade. A publicação está desativada. A preferência histórica de push ao final de etapas manuais não se aplica à rodada nem ao piloto de CI.
+
 Leia `docs/ESTADO.md`, `PRODUCT_SPEC.md`, `ARCHITECTURE.md`, `DATABASE.md`, `DECISIONS.md`, `ROADMAP.md` e `COORDENACAO.md` antes de trabalhar. O plano fundacional foi aprovado pelo usuário em 2026-12-01. Consulte o estado para o escopo de cada incremento e não declare etapas futuras concluídas.
 
 ## Regras inegociáveis

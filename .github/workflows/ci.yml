@@ -1,0 +1,50 @@
+name: CI Gastos
+
+on:
+  pull_request:
+    branches: [docs/fundacao]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gastos-ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    name: Portão de qualidade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Executar o portão com PostgreSQL descartável
+        run: pwsh -NoProfile -File scripts/verify.ps1
+      - name: Conferir os relatórios Java e PIT
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from pathlib import Path
+
+          target = Path("backend/target")
+          suites = [ET.parse(p).getroot() for p in (target / "surefire-reports").glob("TEST-*.xml")]
+          totals = {key: sum(int(s.attrib[key]) for s in suites)
+                    for key in ("tests", "failures", "errors", "skipped")}
+          if not totals["tests"] or any(totals[key] for key in ("failures", "errors", "skipped")):
+              raise SystemExit(f"Verifique a execução dos testes Java: {totals}")
+
+          mutations = ET.parse(target / "pit-reports" / "mutations.xml").getroot()
+          statuses = Counter(m.attrib["status"] for m in mutations.findall("mutation"))
+          if not statuses:
+              raise SystemExit("O PIT não registrou mutações.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"Java: {totals['tests']} testes, 0 falhas, 0 erros, 0 pulados.", file=summary)
+              print("\nPIT: " + ", ".join(f"{n} {s}" for s, n in sorted(statuses.items())), file=summary)
