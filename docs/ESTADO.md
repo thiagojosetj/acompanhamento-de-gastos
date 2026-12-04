@@ -1,6 +1,6 @@
 # Estado vivo
 
-Atualizado em 2026-12-02. Branch `docs/fundacao`; consultar `git status -sb` e `git log -1` para commit e remoto.
+Atualizado em 2026-12-04. Branch `docs/fundacao`. Consulte `git status -sb` e `git log -1` para o estado atual.
 
 ## Pronto e verificado
 Aplicativo manual local de usuário único em Java 21/Spring Boot 3.5.16 e PostgreSQL 17, com login/sessão, CSRF, isolamento por proprietário e migrações V1–V9. O perfil `remote` mantém o bind localhost e marca cookie de sessão Secure, testado via servidor HTTP real com banco sintético; o perfil não ativa rede remota por si só.
@@ -99,7 +99,7 @@ Portão final `pwsh -NoProfile -File scripts/verify.ps1`: 85 testes Java, 3 Java
 
 ## Continuidade entre chats em 2026-12-02
 
-A pedido do usuário, as instruções de coordenação agora exigem prompt específico ao concluir o objetivo do chat, informação explícita de trabalho restante quando incompleto e consulta/arquivamento do chat anterior quando for possível identificá-lo com segurança e ele estiver sem trabalho ativo. O contexto deve ser preservado na documentação, sem dados sensíveis; arquivamento depende das ferramentas disponíveis. Alteração somente documental: revisão das instruções e `git diff --check`; sem novo teste de aplicação, build ou mutação nesta etapa. O portão de código anterior permanece o registrado acima.
+Naquela data, o usuário pediu um prompt específico ao concluir o objetivo, o registro das pendências e a consulta ao chat anterior. A regra então vigente permitia arquivar um antecessor identificado e inativo. Em 2026-12-04, o usuário restringiu esse arquivamento à troca confirmada no projeto correto, conforme [AGENTS.md](../AGENTS.md). A etapa de 2026-12-02 foi somente documental, com revisão das instruções e `git diff --check`.
 
 ## Revalidação de continuidade em 2026-12-03
 
@@ -138,3 +138,9 @@ O chat de origem foi arquivado após confirmação do estado inativo.
 Um teste sintético com PostgreSQL verifica que o lote rejeita um item diferente do vinculado à fonte, mesmo com credencial e consentimento locais válidos. Não houve alteração de produção ou esquema. O caso verifica comportamento existente, sem falha anterior demonstrada; usa lote vazio e não comprova todas as intercalações ou titularidade real. PIT não altera a condição SQL e não foi feita mutação manual dessa condição nesta etapa.
 
 `pwsh -NoProfile -File scripts/verify.ps1` passou: 88 testes Java, 3 JavaScript, 15 verificações locais de acesso remoto e 3 testes sintéticos de backup; PMD e build concluídos. PIT gerou 474 mutações: 399 KILLED, 4 TIMED_OUT, 54 SURVIVED e 17 NO_COVERAGE; o resumo inclui os timeouts entre 403 detectadas. Em SyntheticBoundBatch houve 4 KILLED e 1 SURVIVED. Revisão adversarial pelo coordenador, sem revisor independente: a exceção mostra a recusa deste caso, mas o teste não valida consentimento externo, dados reais ou segurança operacional. Backup e acesso reais continuam pendentes.
+
+## Regra de arquivamento em 2026-12-04
+
+A retomada começou com a árvore limpa no commit `128ce30` de `docs/fundacao`. O relato do chat anterior sobre o teste com lote vazio confere com esse commit. Por preferência explícita do usuário, só o sucessor criado pelo Codex mediante pedido de troca pode arquivar a origem inativa, após conferir a criação e o projeto dos dois chats. Nesta retomada, a consulta confirmou o projeto pelo cadastro e o trabalho anterior pelo histórico. Ambos os chats permaneceram abertos.
+
+Validação documental com revisão independente e `git diff --check`. Os 11 links locais nos quatro documentos revisados resolvem para arquivos existentes. Foram conferidos os cenários de retomada manual, origem ativa, projeto incorreto e criação pendente. A validação usou consultas ao cadastro e ao histórico, sem executar uma troca real.
