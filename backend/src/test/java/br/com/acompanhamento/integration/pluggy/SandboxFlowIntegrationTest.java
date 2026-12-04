@@ -207,6 +207,13 @@ class SandboxFlowIntegrationTest {
     }
 
     @Test
+    void batchRejectsItemNotBoundToSource() {
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> boundBatch.store(owner, source, 1, UUID.randomUUID(), 1, 1, List.of()));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+    }
+
+    @Test
     void externalTransactionAndNonLiteralEndpointAreRejectedBeforeNetwork() {
         var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> tx.execute(status -> runFlow()));

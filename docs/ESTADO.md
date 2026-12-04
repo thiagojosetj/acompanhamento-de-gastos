@@ -126,3 +126,15 @@ O chat anterior foi arquivado após confirmação de que estava inativo.
 O teste da política preliminar agora verifica separadamente a recusa de evidência bancária revogada, pendente e desconhecida. A política continua isolada, não autentica evidências nem implementa consentimento operacional. Não houve alteração de produção ou esquema.
 
 `pwsh -NoProfile -File scripts/verify.ps1` passou: 87 testes Java, 3 JavaScript, 15 verificações remotas locais e 3 testes de backup sintético; PMD e build de produção concluídos. PIT: 474 mutações, 400 KILLED, 3 TIMED_OUT, 54 SURVIVED e 17 NO_COVERAGE; a política teve 17 KILLED e 1 SURVIVED. Os novos casos testam comportamento existente e não passaram por ciclo de falha anterior; PIT não distingue se cada estado adicional foi necessário para matar uma mutação. Revisão adversarial pelo coordenador, sem revisor independente: as evidências são fornecidas pelo chamador, não comprovam autorização externa, e os testes não verificam revogação operacional ou corridas. Backup e acesso reais continuam pendentes.
+
+## Continuidade do coordenador em 2026-12-03
+
+O chat de origem “Coordenar próximo incremento” foi consultado e estava inativo. Seu resultado confere com o commit a707a5b e mantém autorizada a preparação sintética; backup e acesso reais continuam sujeitos aos recursos e verificações documentados.
+
+O chat de origem foi arquivado após confirmação do estado inativo.
+
+## Item não vinculado no lote sintético em 2026-12-03
+
+Um teste sintético com PostgreSQL verifica que o lote rejeita um item diferente do vinculado à fonte, mesmo com credencial e consentimento locais válidos. Não houve alteração de produção ou esquema. O caso verifica comportamento existente, sem falha anterior demonstrada; usa lote vazio e não comprova todas as intercalações ou titularidade real. PIT não altera a condição SQL e não foi feita mutação manual dessa condição nesta etapa.
+
+`pwsh -NoProfile -File scripts/verify.ps1` passou: 88 testes Java, 3 JavaScript, 15 verificações locais de acesso remoto e 3 testes sintéticos de backup; PMD e build concluídos. PIT gerou 474 mutações: 399 KILLED, 4 TIMED_OUT, 54 SURVIVED e 17 NO_COVERAGE; o resumo inclui os timeouts entre 403 detectadas. Em SyntheticBoundBatch houve 4 KILLED e 1 SURVIVED. Revisão adversarial pelo coordenador, sem revisor independente: a exceção mostra a recusa deste caso, mas o teste não valida consentimento externo, dados reais ou segurança operacional. Backup e acesso reais continuam pendentes.
