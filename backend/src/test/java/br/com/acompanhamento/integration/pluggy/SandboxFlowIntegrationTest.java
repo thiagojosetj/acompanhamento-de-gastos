@@ -75,11 +75,7 @@ class SandboxFlowIntegrationTest {
         owner = "synthetic-" + UUID.randomUUID();
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, java.util.List.of()));
-        source = UUID.randomUUID();
-        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, owner);
-        assertTrue(consent.activate(owner, source, 0, Instant.now().plusSeconds(3600)));
-        assertTrue(vault.create(owner, source, 1, 1, key, "synthetic-secret".getBytes(StandardCharsets.UTF_8)));
-        assertTrue(flow.bind(owner, source, 1, ITEM));
+        source = createBoundSource(ITEM);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle);
         server.start();
@@ -215,17 +211,33 @@ class SandboxFlowIntegrationTest {
 
     @Test
     void onlyTheBoundItemCanStoreTheSamePopulatedBatch() {
-        var records = List.of(new IdempotentCaptureRepository.Data(ACCOUNT.toString(), TRANSACTION.toString(),
-                -1234L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN));
-        String capturedAmounts = "SELECT amount_minor FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?";
+        var records = singleRecordBatch(TRANSACTION, -1234L);
 
         assertThrows(SyntheticLoopbackFlow.FlowException.class,
                 () -> boundBatch.store(owner, source, 1, UUID.randomUUID(), 1, 1, records));
-        assertTrue(jdbc.queryForList(capturedAmounts, Long.class, owner, source).isEmpty());
+        assertTrue(capturedAmounts(source).isEmpty());
 
         var accepted = boundBatch.store(owner, source, 1, ITEM, 1, 1, records);
         assertEquals(1, accepted.created());
-        assertEquals(List.of(-1234L), jdbc.queryForList(capturedAmounts, Long.class, owner, source));
+        assertEquals(List.of(-1234L), capturedAmounts(source));
+    }
+
+    @Test
+    void itemBoundToAnotherSourceOfTheSameOwnerCannotWriteHere() {
+        UUID secondItem = UUID.randomUUID();
+        UUID secondSource = createBoundSource(secondItem);
+        var firstBatch = singleRecordBatch(TRANSACTION, -1234L);
+        var secondBatch = singleRecordBatch(UUID.randomUUID(), -5678L);
+
+        assertEquals(1, boundBatch.store(owner, source, 1, ITEM, 1, 1, firstBatch).created());
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> boundBatch.store(owner, source, 1, secondItem, 1, 1, secondBatch));
+        assertEquals(List.of(-1234L), capturedAmounts(source));
+        assertTrue(capturedAmounts(secondSource).isEmpty());
+
+        assertEquals(1, boundBatch.store(owner, secondSource, 1, secondItem, 1, 1, secondBatch).created());
+        assertEquals(List.of(-1234L), capturedAmounts(source));
+        assertEquals(List.of(-5678L), capturedAmounts(secondSource));
     }
 
     @Test
@@ -243,6 +255,25 @@ class SandboxFlowIntegrationTest {
         assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> flow.read(owner, UUID.randomUUID(), 1, 1, key,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "synthetic-id"));
+    }
+
+    private UUID createBoundSource(UUID item) {
+        UUID sourceId = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", sourceId, owner);
+        assertTrue(consent.activate(owner, sourceId, 0, Instant.now().plusSeconds(3600)));
+        assertTrue(vault.create(owner, sourceId, 1, 1, key, "synthetic-secret".getBytes(StandardCharsets.UTF_8)));
+        assertTrue(flow.bind(owner, sourceId, 1, item));
+        return sourceId;
+    }
+
+    private static List<IdempotentCaptureRepository.Data> singleRecordBatch(UUID recordId, long amountMinor) {
+        return List.of(new IdempotentCaptureRepository.Data(ACCOUNT.toString(), recordId.toString(),
+                amountMinor, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN));
+    }
+
+    private List<Long> capturedAmounts(UUID sourceId) {
+        return jdbc.queryForList("SELECT amount_minor FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?",
+                Long.class, owner, sourceId);
     }
 
     private SyntheticBatchService.Result runFlow() {

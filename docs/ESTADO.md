@@ -160,3 +160,15 @@ A preparação sintética de consentimento e reconciliação continua autorizada
 Preferência explícita do usuário: todo novo chat criado a pedido para este repositório deve pertencer ao projeto **Projeto acompanhamento de gastos** no Codex. O guia, o prompt e o handover orientam confirmar pasta, host e vínculo. Se não houver cadastro inequívoco, o prompt deve ser oferecido para abertura dentro do projeto correto.
 
 Validação documental: `git diff --check`, revisão de referências e consulta ao cadastro e à listagem de chats. A pasta do repositório teve uma correspondência no host local, distinta do projeto da pasta pai, e o vínculo de um chat existente foi confirmado. A verificação do destino foi feita por consulta. A próxima retomada pode continuar a preparação sintética já autorizada conforme as limitações acima.
+
+## Item vinculado a outra fonte do mesmo usuário em 2026-12-04
+
+A etapa começou em `2375962`, com `docs/fundacao` sincronizada e a árvore limpa. O teste anterior cobria um item desconhecido. O novo teste usa dois itens vinculados a fontes distintas do mesmo proprietário, ambas ativas e com as mesmas revisões de consentimento local e credencial. A retomada ocorreu neste chat e preservou o anterior.
+
+Na preparação, a fonte A recebeu um registro fictício de −1234 centavos em BRL. A tentativa de enviar o lote do item de B para A foi recusada. Consultas ao PostgreSQL encontraram somente o registro original em A e nenhuma captura em B. Ao reenviar o mesmo lote para B, A conservou seu registro e B passou a ter exatamente uma captura de −5678 centavos em BRL. A revisão independente conferiu os vínculos, os controles positivos e as leituras por proprietário e fonte. O ensaio cobre chamadas sequenciais ao serviço interno com dados sintéticos. A mudança atingiu o teste e a documentação.
+
+O portão `pwsh -NoProfile -File scripts/verify.ps1` passou com 90 testes Java, 3 JavaScript, 15 verificações locais de acesso remoto, 3 testes sintéticos de backup, PMD e build de produção. O XML do PIT registrou 474 mutações, com 400 eliminadas, 3 encerradas por tempo, 54 sobreviventes e 17 sem cobertura. Em `SyntheticBoundBatch`, quatro foram eliminadas e uma sobreviveu ao mudar o valor de uma linha cuja existência é usada na checagem. O PIT atua no bytecode Java.
+
+Em uma cópia temporária, o coordenador acrescentou à consulta de vínculo uma condição SQL que exigia exatamente uma fonte vinculada por proprietário. Com PostgreSQL de teste, executou `mvn -o -B -f backend/pom.xml '-Dtest=SandboxFlowIntegrationTest#onlyTheBoundItemCanStoreTheSamePopulatedBatch+itemBoundToAnotherSourceOfTheSameOwnerCannotWriteHere' test`. O teste com uma fonte passou e o de duas fontes detectou a recusa indevida na primeira gravação legítima.
+
+A preparação sintética de reconciliação segue autorizada. Sugere-se testar a reimportação depois de gravar a mesma chave externa de conta e registro nas duas fontes. Repetir o valor original em A e enviar um valor alterado para B. Conferir a repetição em A, uma única divergência ligada à captura de B e os valores originais preservados nas duas fontes.
