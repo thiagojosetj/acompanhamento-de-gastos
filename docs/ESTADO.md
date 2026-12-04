@@ -144,3 +144,9 @@ Um teste sintético com PostgreSQL verifica que o lote rejeita um item diferente
 A retomada começou com a árvore limpa no commit `128ce30` de `docs/fundacao`. O relato do chat anterior sobre o teste com lote vazio confere com esse commit. Por preferência explícita do usuário, só o sucessor criado pelo Codex mediante pedido de troca pode arquivar a origem inativa, após conferir a criação e o projeto dos dois chats. Nesta retomada, a consulta confirmou o projeto pelo cadastro e o trabalho anterior pelo histórico. Ambos os chats permaneceram abertos.
 
 Validação documental com revisão independente e `git diff --check`. Os 11 links locais nos quatro documentos revisados resolvem para arquivos existentes. Foram conferidos os cenários de retomada manual, origem ativa, projeto incorreto e criação pendente. A validação usou consultas ao cadastro e ao histórico, sem executar uma troca real.
+
+## Novos chats no projeto correto em 2026-12-04
+
+Preferência explícita do usuário: todo novo chat criado a pedido para este repositório deve pertencer ao projeto **Projeto acompanhamento de gastos** no Codex. O guia, o prompt e o handover orientam confirmar pasta, host e vínculo. Se não houver cadastro inequívoco, o prompt deve ser oferecido para abertura dentro do projeto correto.
+
+Validação documental: `git diff --check`, revisão de referências e consulta ao cadastro e à listagem de chats. A pasta do repositório teve uma correspondência no host local, distinta do projeto da pasta pai, e o vínculo de um chat existente foi confirmado. A verificação do destino foi feita por consulta. A próxima retomada pode continuar a preparação sintética já autorizada conforme as limitações acima.

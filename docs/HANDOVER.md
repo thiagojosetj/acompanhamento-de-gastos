@@ -1,5 +1,9 @@
 # Handover e execução local
 
+## Retomar no Codex
+
+Abra o chat no projeto **Projeto acompanhamento de gastos**, vinculado à pasta deste repositório. Se pedir ao Codex que crie o chat, ele deve confirmar o projeto pela pasta e pelo host antes de enviar o [prompt de continuidade](PROMPT_COORDENADOR.md). Para execução e validação da aplicação, siga os passos abaixo.
+
 ## Antes de começar
 Instale JDK 21, Maven 3.9, Node.js e Docker Desktop com engine Linux iniciado. A versão atual é um protótipo local: não está hospedada, não possui hospedagem, backup automatizado, criptografia de disco própria, integração bancária real, recuperação de senha ou autenticação multifator. Há preparação para acesso privado por HTTPS, backup criptografado e conector experimental sandbox, ainda não ativados no ambiente real. Não exponha o servidor nem o banco à internet. Faça testes com dados fictícios até preparar backup, proteção do dispositivo e revisão de segurança.
 
