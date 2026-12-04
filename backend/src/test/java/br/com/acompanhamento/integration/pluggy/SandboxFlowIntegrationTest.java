@@ -214,6 +214,21 @@ class SandboxFlowIntegrationTest {
     }
 
     @Test
+    void onlyTheBoundItemCanStoreTheSamePopulatedBatch() {
+        var records = List.of(new IdempotentCaptureRepository.Data(ACCOUNT.toString(), TRANSACTION.toString(),
+                -1234L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN));
+        String capturedAmounts = "SELECT amount_minor FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?";
+
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> boundBatch.store(owner, source, 1, UUID.randomUUID(), 1, 1, records));
+        assertTrue(jdbc.queryForList(capturedAmounts, Long.class, owner, source).isEmpty());
+
+        var accepted = boundBatch.store(owner, source, 1, ITEM, 1, 1, records);
+        assertEquals(1, accepted.created());
+        assertEquals(List.of(-1234L), jdbc.queryForList(capturedAmounts, Long.class, owner, source));
+    }
+
+    @Test
     void externalTransactionAndNonLiteralEndpointAreRejectedBeforeNetwork() {
         var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> tx.execute(status -> runFlow()));

@@ -145,6 +145,16 @@ A retomada começou com a árvore limpa no commit `128ce30` de `docs/fundacao`. 
 
 Validação documental com revisão independente e `git diff --check`. Os 11 links locais nos quatro documentos revisados resolvem para arquivos existentes. Foram conferidos os cenários de retomada manual, origem ativa, projeto incorreto e criação pendente. A validação usou consultas ao cadastro e ao histórico, sem executar uma troca real.
 
+## Lote com registro sintético em 2026-12-04
+
+O teste anterior com lote vazio continua na suíte. O novo teste usa o mesmo registro fictício de −1234 centavos em BRL, com o mesmo proprietário, fonte e consentimento. A primeira chamada usa um item sem vínculo e deixa a fonte com zero capturas no PostgreSQL. A segunda usa o item vinculado e grava exatamente uma captura com o valor esperado. A mudança atingiu somente o teste e a documentação.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 89 testes Java, 3 JavaScript, 15 verificações locais de acesso remoto e 3 testes sintéticos de backup. O PMD e o build de produção passaram. Das 474 mutações do PIT, 400 foram eliminadas, 3 expiraram por tempo, 54 sobreviveram e 17 ficaram sem cobertura. Em `SyntheticBoundBatch`, 4 foram eliminadas e 1 sobreviveu ao alterar um valor de linha que o método usa apenas para conferir a existência do vínculo.
+
+Como o PIT não modifica SQL, o coordenador também executou os dois testes em uma cópia isolada com uma condição que recusava todos os itens. O teste de lote vazio passou. O teste novo detectou a alteração exatamente na tentativa de gravar com o item vinculado. A revisão independente confirmou o alcance do ensaio no banco sintético de uma única fonte.
+
+A preparação sintética de consentimento e reconciliação continua autorizada. Como próximo incremento, sugere-se testar um item já vinculado a outra fonte do mesmo proprietário e conferir as capturas das duas fontes. Backup real, acesso HTTPS no celular e conexão com um provedor continuam pendentes das condições documentadas.
+
 ## Novos chats no projeto correto em 2026-12-04
 
 Preferência explícita do usuário: todo novo chat criado a pedido para este repositório deve pertencer ao projeto **Projeto acompanhamento de gastos** no Codex. O guia, o prompt e o handover orientam confirmar pasta, host e vínculo. Se não houver cadastro inequívoco, o prompt deve ser oferecido para abertura dentro do projeto correto.
