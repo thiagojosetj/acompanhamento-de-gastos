@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Validação do lançamento manual
+
+O formulário apresenta a mensagem específica quando a descrição ou o valor falha na validação local. Quando o envio é iniciado e seu resultado não é confirmado, continua orientando a conferir a lista antes de alterar os dados, inclusive se uma validação local posterior falhar. A repetição do mesmo conteúdo conserva a chave de idempotência. Os testes de regressão do valor zero e do aviso anterior falharam antes das correções e passaram depois.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 90 testes Java sem falhas ou pulos, seis testes JS, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 474 mutações, com 400 eliminadas, quatro timeouts, 53 sobreviventes e 17 sem cobertura. A alteração JS foi ajustada durante a análise PIT e seus seis testes e a sintaxe foram repetidos após o ajuste. Uma revisão independente identificou a perda do aviso após falha de rede e o caso foi corrigido.
+
 Atualizado em 2026-12-04. A base do piloto é `docs/fundacao`. Consulte `git status -sb` e `git log -1` para o estado atual.
 
 ## Piloto de CI e retomada em 2026-12-04

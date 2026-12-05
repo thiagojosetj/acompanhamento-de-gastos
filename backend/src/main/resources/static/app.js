@@ -174,6 +174,7 @@ entryForm.addEventListener("submit", async (event) => {
   const message = byId("form-message");
   message.textContent = "";
   button.disabled = true;
+  let submissionStarted = false;
   try {
     const description = byId("description").value.trim();
     if (!description) throw new Error("Informe uma descrição.");
@@ -181,6 +182,7 @@ entryForm.addEventListener("submit", async (event) => {
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
     const serialized = JSON.stringify(payload);
     if (!pendingSubmission || pendingSubmission.body !== serialized) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
+    submissionStarted = true;
     const response = await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
     if (response.status === 401) { showLogin(); return; }
     if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
@@ -189,7 +191,14 @@ entryForm.addEventListener("submit", async (event) => {
     byId("date").value = localDate();
     byId("month").value = date.slice(0, 7);
     await loadMonth();
-  } catch (error) { message.textContent = "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."; }
+  } catch (error) {
+    message.textContent = submissionStarted
+      ? "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."
+      : error.message || "Não foi possível preparar o lançamento.";
+    if (!submissionStarted && pendingSubmission) {
+      message.textContent += " Não foi possível confirmar o salvamento anterior. Confira a lista antes de alterar ou reenviar os dados.";
+    }
+  }
   finally { button.disabled = false; }
 });
 

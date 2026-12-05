@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const elements = new Map();
 const document = {
   getElementById(id) {
-    if (!elements.has(id)) elements.set(id, {value: "", hidden: false, addEventListener() {}, replaceChildren() {}});
+    if (!elements.has(id)) elements.set(id, {value: "", hidden: false, listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren() {}, querySelector() { return {disabled: false}; }});
     return elements.get(id);
   }
 };
@@ -34,4 +34,73 @@ test("formats large integer cents in Brazilian notation and rejects unsafe value
   assert.equal(formatCents(1), "R$ 0,01");
   assert.throws(() => formatCents(Number.MAX_SAFE_INTEGER + 1));
   assert.throws(() => formatCents(-1));
+});
+
+test("local validation reports the invalid value before sending a transaction", async () => {
+  document.getElementById("description").value = "Teste sintético";
+  document.getElementById("date").value = "2026-12-01";
+  document.getElementById("amount").value = "0";
+  document.getElementById("kind").value = "EXPENSE";
+  await document.getElementById("transaction-form").listeners.submit({preventDefault() {}});
+  assert.equal(document.getElementById("form-message").textContent, "Informe um valor positivo dentro do limite permitido.");
+});
+
+test("an uncertain submission retains its idempotency key on retry", async () => {
+  const controls = new Map();
+  const postKeys = [];
+  const fakeDocument = {getElementById(id) {
+    if (!controls.has(id)) controls.set(id, {
+      value: "", hidden: false, listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren() {}, querySelector() { return {disabled: false}; }, reset() {}
+    });
+    return controls.get(id);
+  }};
+  const fakeFetch = async (url, options = {}) => {
+    if (url.startsWith("/api/transactions?")) return new Promise(() => {});
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    postKeys.push(options.headers["Idempotency-Key"]);
+    throw new Error("synthetic network failure");
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}, URLSearchParams});
+  vm.runInContext(source, isolated);
+  fakeDocument.getElementById("description").value = "Teste sintético";
+  fakeDocument.getElementById("date").value = "2026-12-01";
+  fakeDocument.getElementById("amount").value = "1";
+  fakeDocument.getElementById("kind").value = "EXPENSE";
+  const submit = fakeDocument.getElementById("transaction-form").listeners.submit;
+  await submit({preventDefault() {}});
+  assert.match(fakeDocument.getElementById("form-message").textContent, /confirmar o salvamento/);
+  fakeDocument.getElementById("amount").value = "0";
+  await submit({preventDefault() {}});
+  assert.match(fakeDocument.getElementById("form-message").textContent, /Informe um valor positivo/);
+  assert.match(fakeDocument.getElementById("form-message").textContent, /confirmar o salvamento anterior/);
+  assert.deepEqual(postKeys, ["synthetic-key"]);
+  fakeDocument.getElementById("amount").value = "1";
+  await submit({preventDefault() {}});
+  assert.deepEqual(postKeys, ["synthetic-key", "synthetic-key"]);
+});
+
+test("an expired session returns the user to login", async () => {
+  const controls = new Map();
+  const fakeDocument = {getElementById(id) {
+    if (!controls.has(id)) controls.set(id, {
+      value: "", hidden: false, listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren() {}, querySelector() { return {disabled: false}; }, reset() {}
+    });
+    return controls.get(id);
+  }};
+  const fakeFetch = async (url) => {
+    if (url.startsWith("/api/transactions?")) return new Promise(() => {});
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    return {ok: false, status: 401};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}, URLSearchParams});
+  vm.runInContext(source, isolated);
+  fakeDocument.getElementById("description").value = "Teste sintético";
+  fakeDocument.getElementById("date").value = "2026-12-01";
+  fakeDocument.getElementById("amount").value = "1";
+  fakeDocument.getElementById("kind").value = "EXPENSE";
+  await fakeDocument.getElementById("transaction-form").listeners.submit({preventDefault() {}});
+  assert.equal(fakeDocument.getElementById("login-view").hidden, false);
+  assert.equal(fakeDocument.getElementById("app-view").hidden, true);
 });
