@@ -10,7 +10,7 @@ function testContext(values) {
   if (values.fetch && !values.customAccountCommitment) {
     const originalFetch = values.fetch;
     values.fetch = async (url, options = {}) => {
-      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?"))) {
+      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?") || url.includes("/goal-commitment?"))) {
         const digest = createHmac("sha256", "synthetic-test-key").update(url.split("-commitment?")[0]).update(options.body || "").digest("hex");
         return {ok: true, json: async () => ({commitment: "0".repeat(32) + digest})};
       }
@@ -2083,4 +2083,80 @@ test("submitting the evolution form prevents navigation and validates the period
   await document.getElementById("evolution-form").listeners.submit({preventDefault() { prevented = true; }});
   assert.equal(prevented, true);
   assert.match(document.getElementById("evolution-status").textContent, /período em ordem/);
+});
+
+
+test("goal cents preserve exact values above Number and distinguish zero", () => {
+  const parse = vm.runInContext("goalCents", context);
+  assert.equal(parse("90071992547409,93", false), "9007199254740993");
+  assert.equal(parse("0", true), "0");
+  assert.throws(() => parse("0", false));
+  assert.throws(() => parse("92233720368547758,08", false));
+  assert.throws(() => parse("1,001", true));
+});
+
+test("late goal response after logout cannot show the previous owner's goals", async () => {
+  const controls = new Map(); let finish;
+  function element() { return {value:"", hidden:false, textContent:"", children:[], listeners:{}, addEventListener(t,h){this.listeners[t]=h;}, replaceChildren(...c){this.children=c;}, append(...c){this.children.push(...c);}, setAttribute(){}, focus(){}, reset(){}, querySelector(){return {disabled:false};}}; }
+  const document = {getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);}, createElement(){return element();}};
+  const fetch = url => url === "/api/goals" ? new Promise(resolve => {finish=resolve;}) : new Promise(() => {});
+  const isolated = testContext({document, fetch, console, URLSearchParams});
+  const app = vm.runInContext(source + "\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099'; ({load:loadGoals, logout:showLogin})", isolated);
+  const pending = app.load(); app.logout(); finish({ok:true,json:async()=>[{id:"a",name:"synthetic",currency:"BRL",targetMinor:"1",progressMinor:null,revision:"0"}]}); await pending;
+  assert.equal(document.getElementById("goal-list").children.length, 0);
+});
+
+test("goal editing preserves unsaved fields when another edit or archive is requested", async () => {
+  const controls = new Map();
+  function element() { return {value:"", hidden:false, textContent:"", children:[], listeners:{}, addEventListener(t,h){this.listeners[t]=h;}, replaceChildren(...c){this.children=c;}, append(...c){this.children.push(...c);}, setAttribute(){}, focus(){}, reset(){}, querySelector(){return {disabled:false};}}; }
+  const document = {getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);}, createElement(){return element();}};
+  const item = id => ({id,name:id,currency:"BRL",targetMinor:"100",deadline:null,progressMinor:null,progressDate:null,archived:false,revision:"0"});
+  const fetch = async url => url === "/api/goals" ? {ok:true,json:async()=>[item("a"),item("b")]} : new Promise(() => {});
+  const isolated = testContext({document, fetch, console, URLSearchParams});
+  const app = vm.runInContext(source + "\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099'; ({load:loadGoals, confirmed:()=>{goalCreateReady=false;}, ready:()=>goalCreateReady})", isolated);
+  await app.load(); const rows=document.getElementById("goal-list").children;
+  for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) {
+    for (const event of ["input", "change"]) {
+      app.confirmed(); const field=document.getElementById(id); field.value="rascunho"; field.listeners[event]();
+      assert.equal(app.ready(),true,`${id} ${event} marca alteração`);
+      rows[0].children[1].listeners.click(); assert.equal(field.value,"rascunho",`${id} preservado`); field.value="";
+    }
+  }
+  document.getElementById("goal-name").value="novo rascunho"; rows[0].children[1].listeners.click();
+  assert.equal(document.getElementById("goal-name").value,"novo rascunho");
+  document.getElementById("goal-name").value="";
+  rows[0].children[1].listeners.click(); document.getElementById("goal-name").value="texto não salvo";
+  rows[1].children[1].listeners.click(); rows[1].children[2].listeners.click();
+  assert.equal(document.getElementById("goal-name").value,"texto não salvo");
+  assert.match(document.getElementById("goal-status").textContent,/edição em andamento/);
+});
+
+test("pending goal edit exposes only explicitly unconfirmed candidates for retry", async () => {
+  const controls = new Map(), storage = new Map(), owner="00000000-0000-4000-8000-000000000099";
+  function element() { return {value:"", hidden:false, textContent:"", children:[], listeners:{}, addEventListener(t,h){this.listeners[t]=h;}, replaceChildren(...c){this.children=c;}, append(...c){this.children.push(...c);}, setAttribute(){}, focus(){}, reset(){}, querySelector(){return {disabled:false};}}; }
+  const document = {getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);}, createElement(){return element();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  storage.set(`gastos-ledger-operation:${owner}`,`GOAL_UPDATE:00000000-0000-4000-8000-000000000001:${"a".repeat(96)}`);
+  const fetch=async url=>url === "/api/goals" ? ({ok:true,json:async()=>[{id:"a",name:"sintetica",currency:"BRL",targetMinor:"100",deadline:null,progressMinor:null,progressDate:null,archived:false,revision:"0"}]}) : new Promise(()=>{});
+  const isolated=testContext({document,localStorage,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+`\n;ledgerOwnerToken='${owner}'; ({load:loadGoals})`,isolated);
+  await app.load(true);
+  assert.equal(document.getElementById("goal-list").children.length,1, document.getElementById("goal-status").textContent);
+  assert.match(document.getElementById("goal-status").textContent,/não confirmados/);
+});
+
+test("lost goal create retains authenticated commitment and refuses a changed amount", async () => {
+  const controls=new Map(), storage=new Map(); let writes=0;
+  function element(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);},createElement(){return element();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const fetch=async(url,options={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(options.method==="PUT"){writes++;throw new Error("lost");} return new Promise(()=>{});};
+  const owner="00000000-0000-4000-8000-000000000099";
+  const isolated=testContext({document,localStorage,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+`\n;ledgerOwnerToken='${owner}'; ({write:writeLedgerOperation})`,isolated);
+  const body={action:"GOAL_CREATE",name:"synthetic",targetMinor:"100",deadline:null,progressMinor:null,progressDate:null,archived:false};
+  await app.write("GOAL_CREATE",body);
+  assert.match([...storage.values()][0],/^GOAL_CREATE:[0-9a-f-]{36}:[0-9a-f]{96}$/);
+  await assert.rejects(app.write("GOAL_CREATE",{...body,targetMinor:"200"}),/mesmos dados/);
+  assert.equal(writes,1);
 });

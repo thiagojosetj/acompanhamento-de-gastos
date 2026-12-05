@@ -35,4 +35,12 @@ public class AccountCommitmentController {
             return new Commitment(service.refundCommitment(principal.getName(), id, bytes, createKey));
         } catch (IOException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
     }
+    @PutMapping(value = "/api/ledger-operations/{id}/goal-commitment", consumes = "application/json")
+    public Commitment goalCommitment(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean createKey, HttpServletRequest request, Principal principal) {
+        try {
+            byte[] body = GoalController.read(request);
+            GoalController.parse(body);
+            return new Commitment(service.goalCommitment(principal.getName(), id, body, createKey));
+        } catch (IOException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
+    }
 }

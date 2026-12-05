@@ -72,6 +72,21 @@
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
         <ul id="budget-list" class="category-list"></ul>
       </section>
+      <section class="panel category-report" aria-labelledby="goal-heading">
+        <h2 id="goal-heading">Metas financeiras manuais</h2>
+        <p>Alvo e progresso são informados manualmente em BRL, sem vínculo com contas ou saldos. Um prazo vencido não significa que a meta foi atingida. Progresso vazio é desconhecido, diferente de zero.</p>
+        <form id="goal-form" class="report-controls">
+          <label for="goal-name">Nome</label><input id="goal-name" maxlength="120" required>
+          <label for="goal-target">Alvo (R$)</label><input id="goal-target" inputmode="decimal" required>
+          <label for="goal-deadline">Prazo opcional</label><input id="goal-deadline" type="date" min="0001-01-01" max="9998-12-31">
+          <label for="goal-progress">Progresso manual (R$, opcional)</label><input id="goal-progress" inputmode="decimal">
+          <label for="goal-progress-date">Data do progresso informado</label><input id="goal-progress-date" type="date" min="0001-01-01" max="9998-12-31">
+          <button type="submit" class="button primary" id="goal-submit">Adicionar meta</button>
+          <button type="button" class="text-button" id="goal-cancel-edit">Limpar formulário</button>
+        </form>
+        <p id="goal-status" role="status"></p><p>Se uma operação estiver pendente, acesse <a href="#add-heading">Novo lançamento</a> para cancelá-la.</p>
+        <ul id="goal-list" aria-label="Metas financeiras"></ul>
+      </section>
       <section class="panel category-report" aria-labelledby="refund-heading">
         <h2 id="refund-heading">Estornos manuais</h2>
         <p>Vincule o estorno a uma despesa ou compra existente; o valor total estornado não pode superar o original. O estorno reduz o gasto na data informada, pode deixar o mês negativo e não é receita. Estornos desfeitos permanecem no histórico e não afetam o total. Não altera saldo, parcelas, fatura ou pagamento automaticamente.</p>

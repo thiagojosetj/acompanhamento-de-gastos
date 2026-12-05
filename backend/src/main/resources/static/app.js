@@ -132,11 +132,15 @@ function formatBigCents(cents) {
   return `R$ ${whole},${String(cents % 100n).padStart(2, "0")}`;
 }
 
+let goalVersion = 0, editingGoal = null, goalCreateReady = true;
 let transferVersion = 0;
 let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundAmountTouched = false, refundConfirmedNotice = false;
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  clearGoals(""); editingGoal = null; goalCreateReady = true;
+  for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
+  byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
   clearEvolution(""); byId("evolution-start").value = ""; byId("evolution-end").value = "";
   clearRefunds("");
   byId("refund-amount").value = ""; byId("refund-date").value = "";
@@ -525,7 +529,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -548,6 +552,7 @@ async function loadMonth() {
             sameForm = commitment === pending.split(":")[2];
           }
         }
+        if (result.status === "APPLIED" && result.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta anterior confirmada. Altere os dados antes de registrar outra."; }
         if (result.status === "APPLIED" && result.action === "REFUND_CREATE") { refundAmountTouched = false; refundConfirmedNotice = true; }
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
@@ -563,6 +568,7 @@ async function loadMonth() {
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
       showApp(); markCategoryReportUncertain();
+      if (pending.startsWith("GOAL_UPDATE:")) loadGoals(true);
       byId("form-message").textContent = "Operação não confirmada. Repita os mesmos dados ou cancele a operação pendente; totais estão indisponíveis.";
       return;
     }
@@ -597,6 +603,7 @@ async function loadMonth() {
     loadEvolution();
     loadCategories();
     loadAccounts();
+    loadGoals();
     loadTransfers();
     if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
     else clearRefunds("Estornos indisponíveis. Atualize o mês.");
@@ -1848,6 +1855,7 @@ function hideLedgerUntilResolved() {
   monthTransactions = null;
   byId("transaction-list").replaceChildren();
   clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
+  clearGoals("Metas não confirmadas; resolva a operação pendente.");
   accountVersion++; accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
   clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
   byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
@@ -1897,10 +1905,10 @@ async function writeLedgerOperation(action, payload) {
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
     let digest;
     try {
-      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : "account") : await ledgerCommitment(id, payload);
-    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
+      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : action.startsWith("GOAL_") ? "goal" : "account") : await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
     if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
-    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_")) && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
+    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_")) && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
@@ -1909,6 +1917,8 @@ async function writeLedgerOperation(action, payload) {
     try {
       const response = ["REFUND_CREATE", "REFUND_DELETE"].includes(action)
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/refund`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : ["GOAL_CREATE", "GOAL_UPDATE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/goal`, "PUT", JSON.stringify(payload), {}, session, owner)
         : ["ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"].includes(action)
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account`, "PUT", JSON.stringify(payload), {}, session, owner)
         : action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
@@ -2083,3 +2093,74 @@ byId("next-month").addEventListener("click", () => moveMonth(1));
 byId("search-transactions").addEventListener("input", applyTransactionFilters);
 byId("filter-kind").addEventListener("change", applyTransactionFilters);
 loadMonth();
+
+function clearGoals(message) {
+  goalVersion++; byId("goal-list").replaceChildren(); byId("goal-status").textContent = message;
+}
+function goalCents(raw, allowZero) {
+  const match = /^(0|[1-9]\d*)(?:[,.](\d{1,2}))?$/.exec(raw.trim());
+  if (!match) throw new Error("Informe valores em reais com até duas casas decimais.");
+  const cents = BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2, "0"));
+  if ((!allowZero && cents === 0n) || cents > 9223372036854775807n) throw new Error("Valor fora do intervalo permitido.");
+  return cents.toString();
+}
+function goalValue(value) { const n = BigInt(value); return `${n / 100n},${String(n % 100n).padStart(2, "0")}`; }
+function goalPayload(action, archived) {
+  const name = byId("goal-name").value.trim(), targetMinor = goalCents(byId("goal-target").value, false);
+  if (!name || name.length > 120) throw new Error("Informe o nome da meta.");
+  const raw = byId("goal-progress").value.trim(), date = byId("goal-progress-date").value;
+  if (!!raw !== !!date) throw new Error("Informe valor e data do progresso, ou deixe ambos vazios.");
+  const body = {action, name, targetMinor, deadline: byId("goal-deadline").value || null, progressMinor: raw ? goalCents(raw, true) : null, progressDate: date || null, archived};
+  if (action === "GOAL_UPDATE") { body.goalId = editingGoal.id; body.revision = editingGoal.revision; }
+  return body;
+}
+async function loadGoals(recovery = false) {
+  const version = ++goalVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  const pending = recovery && owner ? localStorage.getItem(`gastos-ledger-operation:${owner}`) : null;
+  if (!owner || (ledgerHasPendingOperation() && !(pending && pending.startsWith("GOAL_UPDATE:")))) return;
+  const valid = () => version === goalVersion && session === sessionVersion && owner === ledgerOwnerToken && (pending ? localStorage.getItem(`gastos-ledger-operation:${owner}`) === pending : !ledgerHasPendingOperation());
+  try {
+    const response = await fetch("/api/goals", {cache:"no-store"});
+    if (!valid()) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Metas indisponíveis.");
+    const goals = await response.json();
+    if (!valid()) return;
+    if (!Array.isArray(goals) || goals.some(g => typeof g.id !== "string" || typeof g.name !== "string" || g.currency !== "BRL" || !/^[1-9]\d{0,18}$/.test(g.targetMinor) || !/^\d+$/.test(g.revision) || (g.progressMinor !== null && !/^\d+$/.test(g.progressMinor)))) throw new Error("Resposta de metas inválida.");
+    const rows = goals.map(g => {
+      const row = document.createElement("li"), label = document.createElement("span"), edit = document.createElement("button");
+      label.textContent = `${g.name} · alvo ${formatBigCents(BigInt(g.targetMinor))} · ${g.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(g.progressMinor))} em ${g.progressDate}`} · ${g.deadline ? `prazo ${g.deadline}` : "sem prazo"} · ${g.archived ? "arquivada" : "ativa"}`;
+      edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar meta ${g.name}`);
+      edit.addEventListener("click", () => { if (editingGoal || ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"].some(id => byId(id).value.trim())) { byId("goal-status").textContent = "Conclua a edição em andamento ou limpe o formulário antes de editar outra meta."; return; } editingGoal = g; byId("goal-name").value = g.name; byId("goal-target").value = goalValue(g.targetMinor); byId("goal-deadline").value = g.deadline || ""; byId("goal-progress").value = g.progressMinor === null ? "" : goalValue(g.progressMinor); byId("goal-progress-date").value = g.progressDate || ""; byId("goal-submit").textContent = "Salvar meta"; byId("goal-cancel-edit").hidden = false; byId("goal-name").focus(); });
+      const archive = document.createElement("button"); archive.type = "button"; archive.textContent = g.archived ? "Reativar" : "Arquivar"; archive.setAttribute("aria-label", `${archive.textContent} meta ${g.name}`);
+      archive.addEventListener("click", () => { if (editingGoal) { byId("goal-status").textContent = "Conclua ou cancele a edição em andamento."; return; } return saveGoal({action:"GOAL_UPDATE", goalId:g.id, revision:g.revision, name:g.name, targetMinor:g.targetMinor, deadline:g.deadline, progressMinor:g.progressMinor, progressDate:g.progressDate, archived:!g.archived}); });
+      row.append(label, edit, archive); return row;
+    });
+    byId("goal-list").replaceChildren(...rows); byId("goal-status").textContent = pending ? "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores; ou cancele a operação pendente." : !goalCreateReady ? "Meta anterior confirmada. Altere os dados antes de registrar outra." : goals.length ? "Valores informados manualmente." : "Nenhuma meta manual cadastrada.";
+  } catch (error) { if (version === goalVersion && session === sessionVersion) clearGoals(error.message || "Metas indisponíveis."); }
+}
+async function saveGoal(payload) {
+  const session = sessionVersion, snapshot = JSON.stringify(payload); clearGoals("Confirmando meta…");
+  try {
+    const success = await writeLedgerOperation(payload.action, payload);
+    if (session !== sessionVersion) return;
+    if (!success) { byId("goal-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; return; }
+    if (payload.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta registrada. Altere o nome antes de adicionar outra."; }
+    else if (editingGoal) {
+      let unchanged = false;
+      try { unchanged = JSON.stringify(goalPayload("GOAL_UPDATE", editingGoal.archived)) === snapshot; } catch (error) { /* Preserve incomplete edits. */ }
+      if (unchanged) { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; }
+    }
+    await loadMonth();
+  } catch (error) { if (session === sessionVersion) byId("goal-status").textContent = error.message || "Meta não confirmada."; }
+}
+for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) {
+  byId(id).addEventListener("input", () => { goalCreateReady = true; });
+  byId(id).addEventListener("change", () => { goalCreateReady = true; });
+}
+byId("goal-cancel-edit").addEventListener("click", () => { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; });
+byId("goal-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  try { if (!editingGoal && !goalCreateReady) throw new Error("Altere os dados antes de adicionar outra meta."); await saveGoal(goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false)); }
+  catch (error) { byId("goal-status").textContent = error.message; }
+});

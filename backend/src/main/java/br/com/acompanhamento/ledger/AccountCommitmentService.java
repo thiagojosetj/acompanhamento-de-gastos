@@ -29,6 +29,11 @@ public class AccountCommitmentService {
         return calculate(owner, operation, body, createKey, "refund-operation-v1");
     }
 
+    @Transactional
+    public String goalCommitment(String owner, UUID operation, byte[] body, boolean createKey) {
+        return calculate(owner, operation, body, createKey, "goal-operation-v1");
+    }
+
     private String calculate(String owner, UUID operation, byte[] body, boolean createKey, String domain) {
         if (createKey) {
             byte[] generated = new byte[32]; RANDOM.nextBytes(generated);

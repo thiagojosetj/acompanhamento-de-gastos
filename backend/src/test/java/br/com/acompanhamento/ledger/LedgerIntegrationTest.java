@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class LedgerIntegrationTest {
     private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired MockMvc mvc;
+    @Autowired GoalOperationService goalService;
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
@@ -57,6 +58,60 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void cancellationAndLateGoalCreateAreSerialized() throws Exception {
+        UUID operation = UUID.randomUUID();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var create = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { goalService.apply(operation, new GoalOperationService.Input("GOAL_CREATE", null, null, "synthetic", 100, null, null, null, false), () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException e) { return e.getStatusCode().value(); } });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException e) { return e.getStatusCode().value(); } });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(create.get(), cancel.get()));
+            String status = jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id=? AND id=?", String.class, alice, operation);
+            assert status != null;
+            org.junit.jupiter.api.Assertions.assertEquals(status.equals("APPLIED") ? 1 : 0, jdbc.queryForObject("SELECT count(*) FROM manual_goals WHERE owner_id=? AND id=?", Integer.class, alice, operation));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void competingGoalUpdatesCannotLoseARevision() throws Exception {
+        UUID id = UUID.randomUUID();
+        var create = new GoalOperationService.Input("GOAL_CREATE", null, null, "synthetic", 100, null, null, null, false);
+        goalService.apply(id, create, () -> alice);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> write = () -> {
+                start.await();
+                try { goalService.apply(UUID.randomUUID(), new GoalOperationService.Input("GOAL_UPDATE", id, 0L, "synthetic edit", 200, null, 0L, java.time.LocalDate.of(2026, 1, 1), false), () -> alice); return 204; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            };
+            var a = pool.submit(write); var b = pool.submit(write); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204,409), java.util.Set.of(a.get(),b.get()));
+            org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM manual_goal_history WHERE owner_id=? AND goal_id=?", Integer.class, alice, id));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void goalCreateUpdateRetryAndOwnerIsolation() throws Exception {
+        UUID id = UUID.randomUUID(), update = UUID.randomUUID();
+        String create = "{\"action\":\"GOAL_CREATE\",\"name\":\"synthetic\",\"targetMinor\":\"9007199254740993\",\"deadline\":null,\"progressMinor\":null,\"progressDate\":null,\"archived\":false}";
+        String edit = "{\"action\":\"GOAL_UPDATE\",\"goalId\":\"" + id + "\",\"revision\":\"0\",\"name\":\"synthetic updated\",\"targetMinor\":\"9007199254740993\",\"deadline\":null,\"progressMinor\":\"0\",\"progressDate\":\"2026-12-05\",\"archived\":true}";
+        mvc.perform(put("/api/ledger-operations/" + id + "/goal").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(create)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/ledger-operations/" + id + "/goal-commitment?createKey=true").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(create)).andExpect(status().isOk()).andExpect(jsonPath("$.commitment").isString());
+        UUID canceled = UUID.randomUUID();
+        mvc.perform(put("/api/ledger-operations/" + canceled + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + canceled + "/goal").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(create)).andExpect(status().isConflict());
+        mvc.perform(put("/api/ledger-operations/" + id + "/goal").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(create)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + id + "/goal").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(create)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + update + "/goal").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(edit)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/goal").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(edit)).andExpect(status().isConflict());
+        mvc.perform(get("/api/goals").with(user(bob))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/goals").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$[0].targetMinor").value("9007199254740993")).andExpect(jsonPath("$[0].progressMinor").value("0"));
+        org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM manual_goal_history WHERE owner_id = ? AND goal_id = ?", Integer.class, alice, id));
+    }
 
     @Test
     void monthlyEvolutionDistinguishesAbsentZeroAndRefundOnlyMonths() throws Exception {
