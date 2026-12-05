@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Saldo manual por conta em preparação
+
+A worktree `codex/saldo-manual`, baseada em `3a897b5`, prepara saldo declarado por conta ou carteira, em centavos inteiros BRL, com data de referência, origem manual e revisão otimista. O saldo pode ser zero ou negativo. Sem informação, permanece desconhecido. Lançamentos não alteram o saldo e não há soma entre contas. A V14 preserva contas existentes com saldo desconhecido.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para migração V13–V14, ausência, zero, valor negativo, CSRF, proprietário, validação e concorrência. O backup sintético restaurou valor negativo, data e revisão. A revisão independente levou a correções de data e de coerção JSON. O endpoint rejeita frações e texto numérico no valor e na revisão, e exige valor e data presentes, aceitando `null` explícito para remover o saldo.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` após as correções. Passaram 106 testes Java, 20 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 576 mutações, com 492 eliminadas, três timeouts, 63 sobreviventes e 18 sem cobertura.
+
 ## Contas e carteiras manuais em preparação
 
 A worktree `codex/contas-manuais`, baseada em `9eec43f`, prepara cadastro, renomeação e exclusão de contas e carteiras por proprietário. Nenhum saldo é calculado ou presumido. A API informa `UNKNOWN` e a interface mostra saldo desconhecido. A V13 preserva lançamentos antigos sem conta e protege associações com FK composta. A associação é separada da criação, usa revisão otimista e preserva a repetição idempotente. Uma conta com referências, inclusive a lançamentos excluídos logicamente, não pode ser excluída.

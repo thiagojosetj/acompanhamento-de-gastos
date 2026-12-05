@@ -15,6 +15,57 @@ const document = {
 const source = fs.readFileSync(path.join(__dirname, "../../main/resources/static/app.js"), "utf8");
 const context = vm.createContext({document, fetch: () => new Promise(() => {}), console, URLSearchParams});
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
+const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
+
+test("manual balance converts zero and negative amounts without floating point", () => {
+  assert.equal(parseBalance("0"), 0);
+  assert.equal(parseBalance("-25,90"), -2590);
+  assert.equal(parseBalance("999999999,99"), 99999999999);
+  assert.equal(formatBalance(-2590), "- R$ 25,90");
+  assert.equal(balanceInput(-2590), "-25,90");
+  assert.throws(() => parseBalance("1,234"));
+  assert.throws(() => parseBalance("-1000000000,00"));
+  assert.equal(validBalanceDate("2026-02-31"), false);
+  assert.equal(validBalanceDate("2024-02-29"), true);
+  assert.equal(validBalanceDate("1900-02-29"), false);
+  assert.equal(validBalanceDate("0000-01-01"), false);
+});
+
+test("informing a manual balance sends signed cents, date and revision", async () => {
+  const controls = new Map();
+  const requests = [];
+  const answers = ["-25,90", "2026-12-01"];
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { requests.push({url, body: JSON.parse(options.body)}); return {ok: true, status: 204}; }
+    if (url === "/api/categories") return {ok: true, json: async () => []};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Conta",
+      kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 2}]};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams, window: {prompt: () => answers.shift()}});
+  vm.runInContext(source, isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
+  assert.equal(requests[0].url, "/api/accounts/account-id/balance");
+  assert.deepEqual(requests[0].body, {amountMinor: -2590, date: "2026-12-01", revision: 2});
+  await new Promise((resolve) => setImmediate(resolve));
+  answers.push("0", "2026-02-31");
+  await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
+  assert.equal(requests.length, 1);
+  assert.match(fakeDocument.getElementById("account-message").textContent, /data válida/);
+});
 
 test("converts decimal input exactly to integer cents", () => {
   assert.equal(parseCents("25,90"), 2590);
@@ -158,7 +209,7 @@ test("account selection retains uncertainty after a lost response and filtering"
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { sent = JSON.parse(options.body); throw new Error("synthetic lost response"); }
     if (url === "/api/categories") return {ok: true, json: async () => []};
-    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN"}]};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
   };
@@ -227,7 +278,7 @@ test("an account refresh during a lost write cannot confirm stale accounts", asy
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") return new Promise((resolve, reject) => { failPost = reject; });
     if (url === "/api/categories") return {ok: true, json: async () => []};
-    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN"}]};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
   };
@@ -277,7 +328,7 @@ test("unavailable account data leaves monthly totals visible and ignores a late 
   assert.equal(selector.disabled, true);
   assert.equal(selector.children[0].textContent, "Conta indisponível");
   logout();
-  finishAccount({ok: true, json: async () => [{id: "account-id", name: "Conta antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN"}]});
+  finishAccount({ok: true, json: async () => [{id: "account-id", name: "Conta antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0}]});
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fakeDocument.getElementById("account-list").children.length, 0);
 });

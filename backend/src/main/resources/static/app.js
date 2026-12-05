@@ -66,6 +66,39 @@ function parseCents(raw) {
   return Number(cents);
 }
 
+function parseBalance(raw) {
+  const value = raw.trim();
+  if (!/^-?\d+(?:[,.]\d{1,2})?$/.test(value)) throw new Error("Informe saldo como -25,90, 0 ou 25,90.");
+  const negative = value.startsWith("-");
+  const [whole, fraction = ""] = (negative ? value.slice(1) : value).split(/[,.]/);
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  if (cents > 99999999999n) throw new Error("Informe saldo dentro do limite permitido.");
+  return Number(negative ? -cents : cents);
+}
+
+function formatBalance(value) {
+  if (!Number.isSafeInteger(value)) throw new Error("Saldo recebido inválido.");
+  return value < 0 ? `- ${formatCents(-value)}` : formatCents(value);
+}
+
+function balanceInput(value) {
+  const cents = BigInt(value);
+  const absolute = cents < 0n ? -cents : cents;
+  return `${cents < 0n ? "-" : ""}${absolute / 100n},${String(absolute % 100n).padStart(2, "0")}`;
+}
+
+function validBalanceDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1 || year > 9998 || month < 1 || month > 12) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= days[month - 1];
+}
+
 function formatCents(value) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error("Valor recebido inválido.");
   const cents = BigInt(value);
@@ -340,7 +373,12 @@ async function loadAccounts() {
     if (!response.ok) throw new Error("Contas indisponíveis");
     const loaded = await response.json();
     if (version !== accountVersion || session !== sessionVersion) return;
-    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string" || !["ACCOUNT", "WALLET"].includes(item.kind) || item.balanceStatus !== "UNKNOWN")) {
+    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string"
+        || !["ACCOUNT", "WALLET"].includes(item.kind) || item.currency !== "BRL"
+        || !Number.isSafeInteger(item.balanceRevision) || item.balanceRevision < 0
+        || (item.balanceStatus === "UNKNOWN" && (item.balanceMinor !== null || item.balanceDate !== null))
+        || (item.balanceStatus === "MANUAL" && (!Number.isSafeInteger(item.balanceMinor) || Math.abs(item.balanceMinor) > 99999999999 || typeof item.balanceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.balanceDate)))
+        || !["UNKNOWN", "MANUAL"].includes(item.balanceStatus))) {
       throw new Error("Resposta de contas inválida");
     }
     accounts = loaded;
@@ -360,7 +398,35 @@ function renderAccounts() {
   const rows = accounts.map((account) => {
     const row = document.createElement("li"); row.className = "category-item";
     const label = document.createElement("span");
-    label.textContent = `${account.name} · ${account.kind === "ACCOUNT" ? "Conta" : "Carteira"} · Saldo desconhecido`;
+    const balance = account.balanceStatus === "UNKNOWN" ? "Saldo desconhecido"
+      : `Saldo informado manualmente em ${account.balanceDate.split("-").reverse().join("/")}: ${formatBalance(account.balanceMinor)}`;
+    label.textContent = `${account.name} · ${account.kind === "ACCOUNT" ? "Conta" : "Carteira"} · ${balance}`;
+    const setBalance = document.createElement("button"); setBalance.type = "button"; setBalance.className = "text-button";
+    setBalance.textContent = "Informar saldo"; setBalance.setAttribute("aria-label", `Informar saldo de ${account.name}`);
+    setBalance.addEventListener("click", async () => {
+      const raw = window.prompt("Saldo em reais, incluindo sinal negativo quando necessário", account.balanceStatus === "MANUAL" ? balanceInput(account.balanceMinor) : "");
+      if (raw === null) return;
+      let amountMinor;
+      try { amountMinor = parseBalance(raw); }
+      catch (error) { byId("account-message").textContent = error.message; return; }
+      const date = window.prompt("Data do saldo (AAAA-MM-DD)", account.balanceDate || localDate());
+      if (date === null) return;
+      if (!validBalanceDate(date)) {
+        byId("account-message").textContent = "Informe uma data válida no formato AAAA-MM-DD.";
+        return;
+      }
+      await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}/balance`, "PUT",
+        {amountMinor, date, revision: account.balanceRevision});
+    });
+    const clearBalance = document.createElement("button"); clearBalance.type = "button"; clearBalance.className = "text-button";
+    clearBalance.textContent = "Remover saldo"; clearBalance.setAttribute("aria-label", `Remover saldo de ${account.name}`);
+    clearBalance.hidden = account.balanceStatus === "UNKNOWN";
+    clearBalance.addEventListener("click", async () => {
+      if (window.confirm("Remover o saldo informado? O saldo ficará desconhecido.")) {
+        await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}/balance`, "PUT",
+          {amountMinor: null, date: null, revision: account.balanceRevision});
+      }
+    });
     const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button";
     edit.textContent = "Renomear"; edit.setAttribute("aria-label", `Renomear ${account.name}`);
     edit.addEventListener("click", async () => {
@@ -374,7 +440,7 @@ function renderAccounts() {
         await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}`, "DELETE");
       }
     });
-    row.append(label, edit, remove);
+    row.append(label, setBalance, clearBalance, edit, remove);
     return row;
   });
   byId("account-list").replaceChildren(...rows);
@@ -398,7 +464,7 @@ async function changeAccount(url, method, payload) {
     pendingAccountMutations.delete(operation);
     accountVersion++;
     if (response.status === 409) {
-      message.textContent = "Nome já utilizado ou conta em uso.";
+      message.textContent = "Dados alterados, nome já utilizado ou conta em uso. Atualize a lista.";
       loadAccounts();
       return;
     }

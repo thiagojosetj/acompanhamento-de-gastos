@@ -42,6 +42,77 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void manualBalanceDistinguishesUnknownZeroAndNegative() throws Exception {
+        String accountJson = mvc.perform(post("/api/accounts").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Carteira\",\"kind\":\"WALLET\"}")).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(accountJson, "$.id");
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN"))
+                .andExpect(jsonPath("$[0].balanceMinor").doesNotExist());
+        String zero = "{\"amountMinor\":0,\"date\":\"2026-12-01\",\"revision\":0}";
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(zero))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(zero))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(zero))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceStatus").value("MANUAL"))
+                .andExpect(jsonPath("$[0].balanceMinor").value(0)).andExpect(jsonPath("$[0].balanceDate").value("2026-12-01"))
+                .andExpect(jsonPath("$[0].currency").value("BRL"));
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(zero))
+                .andExpect(status().isConflict());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":-1250,\"date\":\"2026-11-30\",\"revision\":1}")).andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceMinor").value(-1250));
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":100000000000,\"date\":\"2026-12-01\",\"revision\":2}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"date\":null,\"revision\":2}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"revision\":2}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":1.5,\"date\":\"2026-12-01\",\"revision\":2}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":\"10\",\"date\":\"2026-12-01\",\"revision\":2}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":10,\"date\":\"2026-12-01\",\"revision\":2.5}")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceMinor").value(-1250));
+        mvc.perform(put("/api/accounts/" + id + "/balance").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":null,\"date\":null,\"revision\":2}")).andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN"))
+                .andExpect(jsonPath("$[0].balanceRevision").value(3));
+    }
+
+    @Test
+    void concurrentManualBalanceUpdatesRespectRevision() throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT')", id, alice, "synthetic");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> updateBalance(id, 100L, start);
+            java.util.concurrent.Callable<Integer> second = () -> updateBalance(id, -100L, start);
+            var one = pool.submit(first);
+            var two = pool.submit(second);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409),
+                    java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int updateBalance(UUID id, Long amount, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try {
+            accounts.updateBalance(id, new AccountController.BalanceInput(amount, java.time.LocalDate.of(2026, 12, 1), 0L), () -> alice);
+            return 204;
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
+
+    @Test
     void accountsAreOwnerScopedAndPreserveCreationRetry() throws Exception {
         mvc.perform(post("/api/accounts").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("null"))
                 .andExpect(status().isBadRequest());

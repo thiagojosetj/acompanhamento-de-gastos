@@ -1,6 +1,7 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -29,8 +30,13 @@ public class AccountController {
 
     @GetMapping
     public List<Account> list(Principal principal) {
-        return jdbc.query("SELECT id, name, kind FROM manual_accounts WHERE owner_id = ? ORDER BY name, id",
-                (rs, row) -> new Account(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("kind"), "UNKNOWN"),
+        return jdbc.query("SELECT id, name, kind, balance_minor, balance_date, balance_revision FROM manual_accounts WHERE owner_id = ? ORDER BY name, id",
+                (rs, row) -> {
+                    Long balance = rs.getObject("balance_minor", Long.class);
+                    java.sql.Date date = rs.getDate("balance_date");
+                    return new Account(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("kind"),
+                            balance == null ? "UNKNOWN" : "MANUAL", balance, date == null ? null : date.toLocalDate(), "BRL", rs.getLong("balance_revision"));
+                },
                 principal.getName());
     }
 
@@ -44,7 +50,7 @@ public class AccountController {
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(new Account(id, name, input.kind(), "UNKNOWN"));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Account(id, name, input.kind(), "UNKNOWN", null, null, "BRL", 0));
     }
 
     @PutMapping("/{id}")
@@ -67,6 +73,25 @@ public class AccountController {
             }
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/balance")
+    @Transactional
+    public ResponseEntity<Void> updateBalance(@PathVariable UUID id, @RequestBody BalanceInput input, Principal principal) {
+        if (input == null || input.revision() == null || input.revision() < 0 || input.revision() == Long.MAX_VALUE
+                || (input.amountMinor() == null) != (input.date() == null)
+                || (input.amountMinor() != null && (input.amountMinor() < -99999999999L || input.amountMinor() > 99999999999L
+                    || input.date().getYear() < 1 || input.date().getYear() > 9998))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        int updated = jdbc.update("UPDATE manual_accounts SET balance_minor = ?, balance_date = ?, balance_revision = balance_revision + 1 "
+                        + "WHERE id = ? AND owner_id = ? AND balance_revision = ?",
+                input.amountMinor(), input.date() == null ? null : java.sql.Date.valueOf(input.date()), id, principal.getName(), input.revision());
+        if (updated == 0) {
+            Long count = jdbc.queryForObject("SELECT count(*) FROM manual_accounts WHERE id = ? AND owner_id = ?", Long.class, id, principal.getName());
+            throw new ResponseStatusException(count == 0 ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT);
         }
         return ResponseEntity.noContent().build();
     }
@@ -103,7 +128,22 @@ public class AccountController {
         return input.name().strip();
     }
 
-    public record Account(UUID id, String name, String kind, String balanceStatus) { }
+    public record Account(UUID id, String name, String kind, String balanceStatus, Long balanceMinor,
+            LocalDate balanceDate, String currency, long balanceRevision) { }
     public record AccountInput(String name, String kind) { }
+    public record BalanceInput(@com.fasterxml.jackson.annotation.JsonProperty(value = "amountMinor", required = true)
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = StrictLongDeserializer.class) Long amountMinor,
+            @com.fasterxml.jackson.annotation.JsonProperty(value = "date", required = true) LocalDate date,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = StrictLongDeserializer.class) Long revision) { }
+    public static class StrictLongDeserializer extends com.fasterxml.jackson.databind.JsonDeserializer<Long> {
+        @Override
+        public Long deserialize(com.fasterxml.jackson.core.JsonParser parser, com.fasterxml.jackson.databind.DeserializationContext context)
+                throws java.io.IOException {
+            if (!parser.hasToken(com.fasterxml.jackson.core.JsonToken.VALUE_NUMBER_INT)) {
+                return (Long) context.handleUnexpectedToken(Long.class, parser);
+            }
+            return parser.getLongValue();
+        }
+    }
     public record Assignment(UUID accountId, Long revision) { }
 }
