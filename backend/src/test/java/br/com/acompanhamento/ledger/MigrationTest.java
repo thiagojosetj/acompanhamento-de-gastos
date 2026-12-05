@@ -9,6 +9,35 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionFourteenWithoutInventingBudgets() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "budget_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("14").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_categories (id, owner_id, name) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT count(*) FROM manual_categories), (SELECT count(*) FROM monthly_category_budgets)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(1, result.getInt(1));
+                assertEquals(0, result.getInt(2));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-b', '10000000-0000-0000-0000-000000000001', '2026-12-01', 0)"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '2026-12-02', 0)"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '2026-12-01', -1)"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
     void upgradesVersionThirteenWithoutInventingABalance() throws Exception {
         String url = System.getenv("TEST_DB_URL");
         String user = System.getenv("TEST_DB_USERNAME");

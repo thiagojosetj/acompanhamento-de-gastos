@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Orçamento mensal em preparação
+
+A worktree `codex/orcamento-categorias`, baseada em `97986d6`, prepara limites mensais BRL por categoria exata. O limite da categoria principal considera apenas lançamentos diretamente nela. As subcategorias têm limites próprios. Um limite zero é diferente de ausência. Ao remover um limite, a revisão é preservada para evitar que uma escrita antiga sobrescreva um novo limite. Por isso, uma categoria com histórico de orçamento, inclusive removido, não pode ser excluída.
+
+Gastos e limites são lidos no mesmo snapshot e os gastos reutilizam `MonthlyTotals`. A interface identifica se restam valores, se o limite foi atingido ou ultrapassado. Enquanto o resultado de alterações de orçamento, categoria ou lançamento for inconclusivo, o comparativo fica indisponível até leitura mensal posterior.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para V14–V15, propriedade, CSRF, limite zero, ausência, concorrência e histórico. Três testes de backup passaram com limite zero restaurado. A revisão independente identificou a necessidade de invalidar o comparativo durante escritas de lançamentos, corrigida com testes de POST, PUT e DELETE e respostas tardias.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 112 testes Java, 25 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 603 mutações, com 515 eliminadas, três timeouts, 67 sobreviventes e 18 sem cobertura.
+
 ## Gastos por categoria em preparação
 
 A worktree `codex/relatorio-categorias`, baseada em `0f07190`, prepara um resumo mensal por categoria ou subcategoria. Despesas e compras no cartão seguem a mesma regra de `MonthlyTotals`, enquanto transferências, pagamentos de fatura e movimentos de investimento permanecem fora dos gastos. A categoria principal atribuída diretamente e suas subcategorias aparecem em linhas distintas, com uma linha para lançamentos não categorizados. O resumo cobre todos os lançamentos manuais do mês e não muda com os filtros da lista.

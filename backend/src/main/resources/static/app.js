@@ -32,6 +32,8 @@ const pendingCategoryAssignments = new Set();
 const uncertainParents = new Set();
 const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
+const pendingBudgetMutations = new Set();
+const pendingLedgerMutations = new Set();
 let monthTransactions = null;
 
 function localDate() {
@@ -127,6 +129,8 @@ function showLogin() {
   uncertainParents.clear();
   pendingParents.clear();
   pendingCategoryMutations.clear();
+  pendingBudgetMutations.clear();
+  pendingLedgerMutations.clear();
   byId("category-list").replaceChildren();
   byId("category-name").value = "";
   byId("category-parent").value = "";
@@ -145,11 +149,17 @@ function showLogin() {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "";
   byId("empty").hidden = true;
   byId("loading").hidden = true;
   globalMessage.hidden = true;
   loginForm.reset();
   entryForm.reset();
+  submissionInProgress = false;
+  entryForm.querySelector("button").disabled = false;
+  ["description", "amount", "date", "kind"].forEach((id) => { byId(id).disabled = false; });
   pendingSubmission = null;
   resetEdit();
 }
@@ -350,6 +360,85 @@ function markCategoryReportUncertain() {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "Classificação de categorias não confirmada. Atualize o mês.";
+  markBudgetUncertain();
+}
+
+function markBudgetUncertain() {
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "Orçamento ou gastos não confirmados. Atualize o mês.";
+}
+
+function renderBudgets(budgets, groups, month) {
+  if (!Array.isArray(budgets)) throw new Error("Orçamentos indisponíveis.");
+  const amounts = new Map(groups.filter((group) => group.categoryId !== null).map((group) => [group.categoryId, group.amountMinor]));
+  const nodes = budgets.map((budget) => {
+    if (typeof budget.categoryId !== "string" || typeof budget.categoryName !== "string"
+        || (budget.parentId === null && budget.parentName !== null)
+        || (budget.parentId !== null && (typeof budget.parentId !== "string" || typeof budget.parentName !== "string"))
+        || (budget.amountMinor !== null && (!Number.isSafeInteger(budget.amountMinor) || budget.amountMinor < 0 || budget.amountMinor > 99999999999))
+        || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
+        || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
+    const spent = amounts.get(budget.categoryId) || 0;
+    const label = budget.parentId === null ? budget.categoryName : `${budget.parentName} / ${budget.categoryName}`;
+    const row = document.createElement("li"); row.className = "category-item";
+    const text = document.createElement("span");
+    const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
+    let comparison = "";
+    if (budget.amountMinor !== null) {
+      const remaining = budget.amountMinor - spent;
+      comparison = remaining < 0 ? ` · Acima do limite em ${formatCents(-remaining)}`
+        : remaining === 0 ? " · Limite atingido" : ` · Restam ${formatCents(remaining)}`;
+    }
+    text.textContent = `${label} · Gasto ${formatCents(spent)} · ${limit}${comparison}`;
+    const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
+    set.setAttribute("aria-label", `Definir orçamento de ${label}`);
+    set.addEventListener("click", async () => {
+      const raw = window.prompt("Limite mensal em reais (zero é permitido)", budget.amountMinor === null ? "" : balanceInput(budget.amountMinor));
+      if (raw === null) return;
+      let amountMinor;
+      try {
+        amountMinor = parseBalance(raw);
+        if (amountMinor < 0) throw new Error("Informe um limite igual ou maior que zero.");
+      } catch (error) { byId("budget-status").textContent = error.message; return; }
+      await saveBudget(month, budget.categoryId, amountMinor, budget.revision);
+    });
+    const clear = document.createElement("button"); clear.type = "button"; clear.className = "text-button"; clear.textContent = "Remover limite";
+    clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
+    clear.hidden = budget.amountMinor === null;
+    clear.addEventListener("click", async () => {
+      if (window.confirm("Remover este limite mensal?")) await saveBudget(month, budget.categoryId, null, budget.revision);
+    });
+    row.append(text, set, clear);
+    return row;
+  });
+  byId("budget-list").replaceChildren(...nodes);
+  byId("budget-empty").hidden = budgets.length !== 0;
+  byId("budget-status").textContent = "";
+}
+
+async function saveBudget(month, categoryId, amountMinor, revision) {
+  const session = sessionVersion;
+  const operation = Symbol("budget mutation");
+  pendingBudgetMutations.add(operation);
+  markBudgetUncertain();
+  requestVersion++;
+  byId("loading").hidden = true;
+  try {
+    const response = await send(`/api/budgets/${encodeURIComponent(month)}/${encodeURIComponent(categoryId)}`, "PUT",
+      JSON.stringify({amountMinor, revision}), "application/json");
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Orçamento não confirmado.");
+    pendingBudgetMutations.delete(operation);
+    await loadMonth();
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    pendingBudgetMutations.delete(operation);
+    requestVersion++;
+    byId("loading").hidden = true;
+    markBudgetUncertain();
+  }
 }
 
 async function loadMonth() {
@@ -367,6 +456,9 @@ async function loadMonth() {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "Carregando resumo…";
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "Carregando orçamento…";
   try {
     const response = await fetch(`/api/transactions?month=${encodeURIComponent(month)}`, {cache: "no-store"});
     if (version !== requestVersion) return;
@@ -377,10 +469,15 @@ async function loadMonth() {
     if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
     const expenses = formatCents(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
-    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size) {
+    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
       markCategoryReportUncertain();
     } else {
       renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+    }
+    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingBudgetMutations.size || pendingLedgerMutations.size) {
+      markBudgetUncertain();
+    } else {
+      renderBudgets(data.budgets, data.expensesByCategory, month);
     }
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
@@ -403,6 +500,9 @@ async function loadMonth() {
       byId("category-report-list").replaceChildren();
       byId("category-report-empty").hidden = true;
       byId("category-report-status").textContent = "";
+      byId("budget-list").replaceChildren();
+      byId("budget-empty").hidden = true;
+      byId("budget-status").textContent = "";
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -624,7 +724,7 @@ function renderCategories() {
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
     remove.addEventListener("click", async () => {
-      if (window.confirm("Excluir esta categoria? Categorias em uso não podem ser excluídas.")) {
+      if (window.confirm("Excluir esta categoria? Categorias em uso ou com histórico de orçamento, mesmo removido, não podem ser excluídas.")) {
         await changeCategory(`/api/categories/${encodeURIComponent(category.id)}`, "DELETE");
       }
     });
@@ -717,6 +817,8 @@ entryForm.addEventListener("submit", async (event) => {
   let submissionStarted = false;
   let refreshMonth = false;
   const submittedEdit = editingEntry;
+  const operation = Symbol("transaction mutation");
+  const session = sessionVersion;
   try {
     const description = byId("description").value.trim();
     if (!description) throw new Error("Informe uma descrição.");
@@ -726,10 +828,17 @@ entryForm.addEventListener("submit", async (event) => {
     const serialized = JSON.stringify(payload);
     if (!submittedEdit && (!pendingSubmission || pendingSubmission.body !== serialized)) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
     submissionStarted = true;
+    pendingLedgerMutations.add(operation);
+    markCategoryReportUncertain();
+    requestVersion++;
+    byId("loading").hidden = true;
     const response = submittedEdit
       ? await send(`/api/transactions/${encodeURIComponent(submittedEdit.id)}`, "PUT", serialized, "application/json")
       : await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
+    if (session !== sessionVersion) return;
     if (response.status === 401) { showLogin(); return; }
+    pendingLedgerMutations.delete(operation);
+    requestVersion++;
     if (response.status === 409 && submittedEdit) {
       message.textContent = "O lançamento foi alterado ou está vinculado a uma conciliação. Cancele a edição e atualize a lista.";
       return;
@@ -742,6 +851,13 @@ entryForm.addEventListener("submit", async (event) => {
     byId("month").value = date.slice(0, 7);
     refreshMonth = true;
   } catch (error) {
+    if (session !== sessionVersion) return;
+    if (submissionStarted) {
+      pendingLedgerMutations.delete(operation);
+      requestVersion++;
+      byId("loading").hidden = true;
+      markCategoryReportUncertain();
+    }
     message.textContent = submissionStarted
       ? "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."
       : error.message || "Não foi possível preparar o lançamento.";
@@ -750,9 +866,11 @@ entryForm.addEventListener("submit", async (event) => {
     }
   }
   finally {
-    submissionInProgress = false;
-    button.disabled = false;
-    fields.forEach((field) => { field.disabled = false; });
+    if (session === sessionVersion) {
+      submissionInProgress = false;
+      button.disabled = false;
+      fields.forEach((field) => { field.disabled = false; });
+    }
   }
   if (refreshMonth) await loadMonth();
 });
@@ -769,12 +887,28 @@ async function deleteEntry(id, button) {
   if (submissionInProgress) return;
   if (!window.confirm("Excluir este lançamento?")) return;
   button.disabled = true;
+  const operation = Symbol("transaction deletion");
+  const session = sessionVersion;
+  pendingLedgerMutations.add(operation);
+  markCategoryReportUncertain();
+  requestVersion++;
+  byId("loading").hidden = true;
   try {
     const response = await send(`/api/transactions/${encodeURIComponent(id)}`, "DELETE");
+    if (session !== sessionVersion) return;
     if (response.status === 401) { showLogin(); return; }
+    pendingLedgerMutations.delete(operation);
+    requestVersion++;
     if (!response.ok) throw new Error("Não foi possível excluir o lançamento. Tente novamente.");
     await loadMonth();
-  } catch (error) { showError(error.message || "Não foi possível excluir o lançamento."); }
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    pendingLedgerMutations.delete(operation);
+    requestVersion++;
+    byId("loading").hidden = true;
+    markCategoryReportUncertain();
+    showError("Não foi possível confirmar a exclusão. Atualize o mês antes de tentar novamente.");
+  }
   finally { button.disabled = false; }
 }
 

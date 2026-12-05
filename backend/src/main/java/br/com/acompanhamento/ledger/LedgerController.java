@@ -37,6 +37,7 @@ public class LedgerController {
     }
 
     @GetMapping
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Summary month(@RequestParam String month, Principal principal) {
         final YearMonth period;
         try {
@@ -66,7 +67,8 @@ public class LedgerController {
                 expensesByCategory.add(new CategoryExpense(key.id(), key.name(), key.parentId(), key.parentName(), amount));
             }
         }
-        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, expensesByCategory);
+        List<LedgerRepository.Budget> budgets = repository.findBudgets(principal.getName(), period);
+        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, expensesByCategory, budgets);
     }
 
     @PostMapping
@@ -114,5 +116,5 @@ public class LedgerController {
     private record CategoryKey(UUID id, String name, UUID parentId, String parentName) { }
     public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) { }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
-            List<LedgerRepository.Entry> transactions, List<CategoryExpense> expensesByCategory) { }
+            List<LedgerRepository.Entry> transactions, List<CategoryExpense> expensesByCategory, List<LedgerRepository.Budget> budgets) { }
 }

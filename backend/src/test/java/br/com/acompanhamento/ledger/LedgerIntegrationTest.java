@@ -32,6 +32,7 @@ class LedgerIntegrationTest {
     @Autowired LedgerRepository ledger;
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
+    @Autowired BudgetController budgets;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -40,6 +41,91 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void concurrentBudgetUpdatesCannotOverwriteEachOther() throws Exception {
+        UUID category = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        budgets.save("2026-12", category, new BudgetController.BudgetInput(0L, null), () -> alice);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> budgetStatus(category, 100L, start);
+            java.util.concurrent.Callable<Integer> second = () -> budgetStatus(category, 200L, start);
+            var one = pool.submit(first);
+            var two = pool.submit(second);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409),
+                    java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject(
+                    "SELECT revision FROM monthly_category_budgets WHERE owner_id = ? AND category_id = ?", Long.class, alice, category));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int budgetStatus(UUID category, Long amount, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try {
+            budgets.save("2026-12", category, new BudgetController.BudgetInput(amount, 0L), () -> alice);
+            return 204;
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
+
+    @Test
+    void budgetsAreMonthlyOwnerScopedAndKeepZeroDistinctFromAbsent() throws Exception {
+        UUID parent = UUID.randomUUID(), child = UUID.randomUUID(), transaction = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'Casa')", parent, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES (?, ?, 'Água', ?)", child, alice, parent);
+        ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1200,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("UPDATE manual_transactions SET category_id = ? WHERE id = ?", child, transaction);
+        String url = "/api/budgets/2026-12/" + child;
+        mvc.perform(put(url).with(user(alice)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"revision\":null}")).andExpect(status().isForbidden());
+        mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"revision\":null}")).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"revision\":null}")).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"revision\":null}")).andExpect(status().isConflict());
+        String response = mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expensesMinor").value(1200))
+                .andReturn().getResponse().getContentAsString();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response);
+        boolean zero = false, absent = false;
+        for (var budget : json.get("budgets")) {
+            if (child.toString().equals(budget.get("categoryId").asText())) zero = budget.get("amountMinor").longValue() == 0 && budget.get("revision").longValue() == 0;
+            if (parent.toString().equals(budget.get("categoryId").asText())) absent = budget.get("amountMinor").isNull() && budget.get("revision").isNull();
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(zero && absent);
+        mvc.perform(get("/api/transactions").with(user(bob)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.budgets.length()").value(0));
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":-1,\"revision\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":1.5,\"revision\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"revision\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":null,\"revision\":0}")).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":100,\"revision\":0}")).andExpect(status().isConflict());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":100,\"revision\":1}")).andExpect(status().isNoContent());
+        String parentUrl = "/api/budgets/2026-12/" + parent;
+        mvc.perform(put(parentUrl).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":100,\"revision\":null}")).andExpect(status().isNoContent());
+        mvc.perform(put(parentUrl).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":null,\"revision\":0}")).andExpect(status().isNoContent());
+        mvc.perform(put("/api/categories/" + child + "/parent").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parentId\":null}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/categories/" + parent).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2027-01"))
+                .andExpect(jsonPath("$.budgets[?(@.categoryId == '" + child + "')].amountMinor").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.nullValue())));
+    }
 
     @Test
     void monthlyCategoryReportMatchesTotalsAndPreservesOwnerAndMonth() throws Exception {

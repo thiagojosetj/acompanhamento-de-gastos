@@ -47,6 +47,16 @@ public class LedgerRepository {
                 owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
     }
 
+    public List<Budget> findBudgets(String owner, YearMonth month) {
+        return jdbc.query("SELECT c.id, c.name, c.parent_id, p.name AS parent_name, b.amount_minor, b.revision "
+                + "FROM manual_categories c LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
+                + "LEFT JOIN monthly_category_budgets b ON b.owner_id = c.owner_id AND b.category_id = c.id AND b.budget_month = ? "
+                + "WHERE c.owner_id = ? ORDER BY c.name, c.id",
+                (rs, row) -> new Budget(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class),
+                        rs.getString("parent_name"), rs.getObject("amount_minor", Long.class), rs.getObject("revision", Long.class)),
+                Date.valueOf(month.atDay(1)), owner);
+    }
+
     @org.springframework.transaction.annotation.Transactional
     public boolean delete(UUID id, String owner) {
         int updated = jdbc.update("UPDATE manual_transactions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ? AND deleted_at IS NULL", id, owner);
@@ -75,4 +85,5 @@ public class LedgerRepository {
 
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
             String categoryName, UUID parentCategoryId, String parentCategoryName) { }
+    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) { }
 }
