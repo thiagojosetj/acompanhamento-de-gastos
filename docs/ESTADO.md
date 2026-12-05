@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Busca e filtro no mês em preparação
+
+A worktree `codex/filtrar-lancamentos`, baseada em `84e57b1`, acrescenta busca por descrição e filtro por tipo na lista mensal já carregada. O resumo continua mostrando todos os lançamentos do mês. A lista informa quando nenhum item corresponde aos filtros, e a limpeza da sessão descarta os dados carregados e os filtros. A busca diferencia acentos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 94 testes Java, oito JavaScript, 15 verificações de prontidão e três testes de backup, além do PMD e build. O PIT registrou 488 mutações, com 414 eliminadas, três timeouts, 54 sobreviventes e 17 sem cobertura. Revisão independente conferiu filtros, troca de mês, respostas atrasadas, logout e totais.
+
 ## Edição de lançamentos em preparação
 
 A edição manual está em preparação na branch local `codex/editar-movimentos`. O formulário permite alterar data, descrição, valor e tipo, com versão otimista. A API confere proprietário e recusa revisão antiga e lançamento com vínculo ativo de conciliação. A operação bloqueia a mesma linha que o vínculo usa para impedir intercalação indevida. A migração V10 preserva os dados originais das requisições existentes para que a repetição da criação use o conteúdo anterior à edição. Os centavos continuam inteiros.

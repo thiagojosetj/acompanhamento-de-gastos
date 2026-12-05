@@ -36,6 +36,48 @@ test("formats large integer cents in Brazilian notation and rejects unsafe value
   assert.throws(() => formatCents(-1));
 });
 
+test("filters only the displayed monthly transactions without changing totals", async () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const rows = [
+    {id: "1", description: "Café", date: "2026-12-01", amountMinor: 1000, kind: "EXPENSE", status: "CONFIRMED", revision: 0},
+    {id: "2", description: "Café extra", date: "2026-12-02", amountMinor: 2000, kind: "INCOME", status: "CONFIRMED", revision: 0}
+  ];
+  const fakeFetch = async () => ({ok: true, json: async () => ({
+    month: fakeDocument.getElementById("month").value, currency: "BRL", expensesMinor: 1000, incomeMinor: 2000, transactions: rows
+  })});
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  vm.runInContext(source, isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  const search = fakeDocument.getElementById("search-transactions");
+  const kind = fakeDocument.getElementById("filter-kind");
+  search.value = "CAFÉ";
+  search.listeners.input();
+  kind.value = "EXPENSE";
+  kind.listeners.change();
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 1);
+  assert.equal(fakeDocument.getElementById("count").textContent, "1 de 2 itens");
+  assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
+  assert.equal(fakeDocument.getElementById("income").textContent, "R$ 20,00");
+  search.value = "não existe";
+  search.listeners.input();
+  assert.equal(fakeDocument.getElementById("no-matches").hidden, false);
+  assert.equal(fakeDocument.getElementById("empty").hidden, true);
+  search.value = "";
+  kind.value = "";
+  kind.listeners.change();
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 2);
+});
+
 test("local validation reports the invalid value before sending a transaction", async () => {
   document.getElementById("description").value = "Teste sintético";
   document.getElementById("date").value = "2026-12-01";

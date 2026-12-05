@@ -48,8 +48,16 @@
       <div class="content-grid">
         <section class="panel transactions-panel" aria-labelledby="transactions-heading">
           <div class="panel-heading"><div><span class="eyebrow">SEUS MOVIMENTOS</span><h2 id="transactions-heading">Lançamentos</h2><p>Organizados pela data da movimentação.</p></div><span id="count" class="count-badge">—</span></div>
+          <div class="transaction-filters">
+            <label for="search-transactions">Buscar descrição</label>
+            <input id="search-transactions" type="search" maxlength="120" autocomplete="off" placeholder="Buscar no mês">
+            <label for="filter-kind">Tipo de lançamento</label>
+            <select id="filter-kind"><option value="">Todos os tipos</option><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option><option value="CARD_PURCHASE">Compra no cartão</option><option value="OWN_TRANSFER">Transferência própria</option><option value="INVOICE_PAYMENT">Pagamento de fatura</option><option value="INVESTMENT_MOVEMENT">Movimento de investimento</option></select>
+            <p>Os totais acima consideram todos os lançamentos do mês.</p>
+          </div>
           <div id="loading" class="empty-state">Carregando lançamentos…</div>
           <div id="empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">↗</span><strong>Seu mês começa aqui</strong><p>Adicione um lançamento para começar a acompanhar seus movimentos.</p></div>
+          <div id="no-matches" class="empty-state" hidden>Nenhum lançamento corresponde aos filtros.</div>
           <ul id="transaction-list" class="transaction-list" aria-label="Lista de lançamentos"></ul>
         </section>
         <section class="panel add-panel" aria-labelledby="add-heading">

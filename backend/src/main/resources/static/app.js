@@ -19,6 +19,7 @@ let authenticated = false;
 let pendingSubmission = null;
 let editingEntry = null;
 let submissionInProgress = false;
+let monthTransactions = null;
 
 function localDate() {
   const now = new Date();
@@ -45,6 +46,10 @@ function formatCents(value) {
 function showLogin() {
   requestVersion++;
   authenticated = false;
+  monthTransactions = null;
+  byId("search-transactions").value = "";
+  byId("filter-kind").value = "";
+  byId("no-matches").hidden = true;
   appView.hidden = true;
   loginView.hidden = false;
   byId("transaction-list").replaceChildren();
@@ -132,16 +137,32 @@ function renderTransactions(items) {
     return row;
   });
   list.replaceChildren(...nodes);
-  byId("empty").hidden = items.length !== 0;
-  byId("count").textContent = `${items.length} ${items.length === 1 ? "item" : "itens"}`;
+  byId("empty").hidden = monthTransactions === null || monthTransactions.length !== 0;
+  byId("no-matches").hidden = monthTransactions === null || monthTransactions.length === 0 || items.length !== 0;
+  const suffix = items.length === 1 ? "item" : "itens";
+  byId("count").textContent = monthTransactions && items.length !== monthTransactions.length
+    ? `${items.length} de ${monthTransactions.length} itens`
+    : `${items.length} ${suffix}`;
+}
+
+function applyTransactionFilters() {
+  if (monthTransactions === null) return;
+  const query = byId("search-transactions").value.trim().toLocaleLowerCase("pt-BR");
+  const kind = byId("filter-kind").value;
+  const filtered = monthTransactions.filter((item) =>
+    item.description.toLocaleLowerCase("pt-BR").includes(query) && (!kind || item.kind === kind)
+  );
+  renderTransactions(filtered);
 }
 
 async function loadMonth() {
   const version = ++requestVersion;
   const month = byId("month").value;
+  monthTransactions = null;
   globalMessage.hidden = true;
   byId("loading").hidden = false;
   byId("empty").hidden = true;
+  byId("no-matches").hidden = true;
   byId("transaction-list").replaceChildren();
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
@@ -156,12 +177,16 @@ async function loadMonth() {
     if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
     const expenses = formatCents(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
-    renderTransactions(data.transactions);
+    if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
+    monthTransactions = data.transactions;
+    renderTransactions(monthTransactions);
+    applyTransactionFilters();
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
   } catch (error) {
     if (version === requestVersion) {
+      monthTransactions = null;
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -274,4 +299,6 @@ async function deleteEntry(id, button) {
 byId("month").value = localDate().slice(0, 7);
 byId("date").value = localDate();
 byId("month").addEventListener("change", loadMonth);
+byId("search-transactions").addEventListener("input", applyTransactionFilters);
+byId("filter-kind").addEventListener("change", applyTransactionFilters);
 loadMonth();
