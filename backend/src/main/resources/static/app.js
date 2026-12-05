@@ -274,28 +274,15 @@ function renderTransactions(items) {
     category.addEventListener("change", async () => {
       category.disabled = true;
       const session = sessionVersion;
-      uncertainCategories.add(String(item.id));
-      pendingCategoryAssignments.add(String(item.id));
-      markCategoryReportUncertain();
-      requestVersion++;
-      byId("loading").hidden = true;
       try {
-        const response = await send(`/api/categories/transaction/${encodeURIComponent(item.id)}`, "PUT",
-          JSON.stringify({categoryId: category.value || null, revision: item.revision}), "application/json");
+        const success = await writeLedgerOperation("CATEGORY", {action: "CATEGORY", targetId: String(item.id), revision: item.revision, value: category.value || null});
         if (session !== sessionVersion) return;
-        if (response.status === 401) { showLogin(); return; }
-        if (!response.ok) throw new Error("Não foi possível alterar a categoria. Atualize a lista e tente novamente.");
-        pendingCategoryAssignments.delete(String(item.id));
-        await loadMonth();
+        if (success) await loadMonth();
       } catch (error) {
         if (session !== sessionVersion) return;
-        pendingCategoryAssignments.delete(String(item.id));
-        uncertainCategories.add(String(item.id));
-        requestVersion++;
-        byId("loading").hidden = true;
-        showError("Não foi possível confirmar a categoria. Atualize a lista antes de tentar novamente.");
-        applyTransactionFilters();
-        return;
+        category.value = item.categoryId || "";
+        category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+        showError(error.message || "Não foi possível confirmar a categoria.");
       }
     });
     details.append(category);
@@ -314,26 +301,15 @@ function renderTransactions(items) {
     account.addEventListener("change", async () => {
       account.disabled = true;
       const session = sessionVersion;
-      uncertainAccounts.add(String(item.id));
-      pendingAccountAssignments.add(String(item.id));
-      requestVersion++;
-      byId("loading").hidden = true;
       try {
-        const response = await send(`/api/accounts/transaction/${encodeURIComponent(item.id)}`, "PUT",
-          JSON.stringify({accountId: account.value || null, revision: item.revision}), "application/json");
+        const success = await writeLedgerOperation("ACCOUNT", {action: "ACCOUNT", targetId: String(item.id), revision: item.revision, value: account.value || null});
         if (session !== sessionVersion) return;
-        if (response.status === 401) { showLogin(); return; }
-        if (!response.ok) throw new Error("Conta não confirmada");
-        pendingAccountAssignments.delete(String(item.id));
-        await loadMonth();
+        if (success) await loadMonth();
       } catch (error) {
         if (session !== sessionVersion) return;
-        pendingAccountAssignments.delete(String(item.id));
-        uncertainAccounts.add(String(item.id));
-        requestVersion++;
-        byId("loading").hidden = true;
-        showError("Não foi possível confirmar a conta. Atualize a lista antes de tentar novamente.");
-        applyTransactionFilters();
+        account.value = item.accountId || "";
+        account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+        showError(error.message || "Não foi possível confirmar a conta.");
       }
     });
     details.append(account);
@@ -529,7 +505,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(CREATE|EDIT|DELETE):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -1647,7 +1623,7 @@ async function writeLedgerOperation(action, payload) {
     try {
       const response = action === "CREATE"
         ? await sendLedger("/api/transactions", "POST", JSON.stringify(payload), {"Idempotency-Key": id}, session, owner)
-        : await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}`, "PUT", JSON.stringify(payload), {}, session, owner);
+        : await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}${action === "CATEGORY" || action === "ACCOUNT" ? "/assignment" : ""}`, "PUT", JSON.stringify(payload), {}, session, owner);
       if (!response || session !== sessionVersion) return;
       if (response.status === 401) { showLogin(); return; }
       if (!response.ok) {

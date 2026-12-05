@@ -9,6 +9,21 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesLedgerReceiptsFromVersionTwentyOne() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "assignment_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("21").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic', 100, 'EXPENSE')");
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '00000000-0000-0000-0000-000000000002', 'APPLIED', 'EDIT', '{}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT action, status FROM ledger_operations")) { org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals("EDIT", result.getString(1)); assertEquals("APPLIED", result.getString(2)); }
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '00000000-0000-0000-0000-000000000003', 'APPLIED', 'CATEGORY', '{\"value\":null}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesVersionTwentyWithoutInventingLedgerReceipts() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

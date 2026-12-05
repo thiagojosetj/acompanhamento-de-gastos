@@ -50,6 +50,118 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void durableAssignmentRejectsOversizedChunkedBodyBeforeParsing() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest() {
+            @Override public long getContentLengthLong() { return -1; }
+        };
+        request.setContentType("application/json"); request.setContent("x".repeat(4097).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ledgerOperations.assign(UUID.randomUUID(), request, () -> alice));
+        org.junit.jupiter.api.Assertions.assertEquals(413, error.getStatusCode().value());
+        var knownLength = assignmentRequest("x".repeat(4097));
+        var knownError = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ledgerOperations.assign(UUID.randomUUID(), knownLength, () -> alice));
+        org.junit.jupiter.api.Assertions.assertEquals(413, knownError.getStatusCode().value());
+        var invalidUtf8 = new org.springframework.mock.web.MockHttpServletRequest(); invalidUtf8.setContentType("application/json"); invalidUtf8.setContent(new byte[] {(byte) 0xff});
+        var utf8Error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ledgerOperations.assign(UUID.randomUUID(), invalidUtf8, () -> alice));
+        org.junit.jupiter.api.Assertions.assertEquals(400, utf8Error.getStatusCode().value());
+    }
+
+    @Test
+    void assignmentAndCancellationAreSerialized() throws Exception {
+        UUID transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        var body = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("action", "CATEGORY").put("targetId", transaction.toString()).put("revision", 0).putNull("value");
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var assign = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.assign(operation, assignmentRequest(body.toString()), () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(assign.get(15, java.util.concurrent.TimeUnit.SECONDS), cancel.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void concurrentDurableCategoryAndAccountAssignmentsCannotOverwriteRevision() throws Exception {
+        UUID transaction = UUID.randomUUID(), category = UUID.randomUUID(), account = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var one = pool.submit((java.util.concurrent.Callable<Integer>) () -> assignmentStatus("CATEGORY", transaction, category, start));
+            var two = pool.submit((java.util.concurrent.Callable<Integer>) () -> assignmentStatus("ACCOUNT", transaction, account, start));
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE id = ?", Long.class, transaction));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private int assignmentStatus(String action, UUID transaction, UUID value, java.util.concurrent.CountDownLatch start) throws Exception {
+        start.await();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var body = mapper.createObjectNode().put("action", action).put("targetId", transaction.toString()).put("revision", 0).put("value", value.toString());
+        try { ledgerOperations.assign(UUID.randomUUID(), assignmentRequest(body.toString()), () -> alice); return 204; }
+        catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+    }
+
+    private org.springframework.mock.web.MockHttpServletRequest assignmentRequest(String body) {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setContentType("application/json"); request.setContent(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return request;
+    }
+
+    @Test
+    void canceledDurableAssignmentCannotApplyLate() throws Exception {
+        UUID transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        String body = "{\"action\":\"ACCOUNT\",\"targetId\":\"" + transaction + "\",\"revision\":0,\"value\":null}";
+        mvc.perform(put("/api/ledger-operations/" + operation + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + operation + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE id = ?", Long.class, transaction));
+    }
+
+    @Test
+    void durableAssignmentsPreserveNullAndAreOwnerScoped() throws Exception {
+        UUID transaction = UUID.randomUUID(), category = UUID.randomUUID(), account = UUID.randomUUID(), op1 = UUID.randomUUID(), op2 = UUID.randomUUID();
+        UUID otherCategory = UUID.randomUUID(); jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic-other')", otherCategory, bob);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        String body = "{\"action\":\"CATEGORY\",\"targetId\":\"" + transaction + "\",\"revision\":0,\"value\":\"" + category + "\"}";
+        String url = "/api/ledger-operations/" + op1 + "/assignment";
+        mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace(",\"value\":\"" + category + "\"", ""))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"revision\":0", "\"revision\":0.5"))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"revision\":0", "\"revision\":\"0\""))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"revision\":0", "\"revision\":0,\"extra\":true"))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"value\":\"" + category + "\"", "\"value\":null,\"value\":\"" + category + "\""))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"value\":\"" + category + "\"", "\"value\":\"" + category + "\",\"value\":null"))).andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE id = ?", Long.class, transaction));
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace(category.toString(), otherCategory.toString()))).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace(category.toString(), account.toString()))).andExpect(status().isConflict());
+        String unlink = "{\"action\":\"CATEGORY\",\"targetId\":\"" + transaction + "\",\"revision\":1,\"value\":null}";
+        mvc.perform(put("/api/ledger-operations/" + op2 + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unlink)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT category_id FROM manual_transactions WHERE id = ?", UUID.class, transaction));
+        mvc.perform(get("/api/ledger-operations/" + op2).with(user(alice))).andExpect(jsonPath("$.action").value("CATEGORY"));
+        String accountBody = "{\"action\":\"ACCOUNT\",\"targetId\":\"" + transaction + "\",\"revision\":2,\"value\":\"" + account + "\"}";
+        UUID accountOp = UUID.randomUUID();
+        mvc.perform(put("/api/ledger-operations/" + accountOp + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(accountBody)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + accountOp + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(accountBody)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(account, jdbc.queryForObject("SELECT account_id FROM manual_transactions WHERE id = ?", UUID.class, transaction));
+        String unlinkAccount = "{\"action\":\"ACCOUNT\",\"targetId\":\"" + transaction + "\",\"revision\":3,\"value\":null}";
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unlinkAccount)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT account_id FROM manual_transactions WHERE id = ?", UUID.class, transaction));
+        String missing = "{\"action\":\"ACCOUNT\",\"targetId\":\"" + transaction + "\",\"revision\":4,\"value\":\"" + UUID.randomUUID() + "\"}";
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/assignment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(missing)).andExpect(status().isNotFound());
+        org.junit.jupiter.api.Assertions.assertEquals(4L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE id = ?", Long.class, transaction));
+    }
+
+    @Test
     void editAndDeleteCannotWinAfterTheirOperationIsCanceled() throws Exception {
         for (String action : java.util.List.of("EDIT", "DELETE")) {
             UUID transaction = UUID.randomUUID(), operation = UUID.randomUUID();

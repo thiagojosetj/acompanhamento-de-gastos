@@ -1,10 +1,18 @@
 # Estado vivo
 
+## Atribuições duráveis em preparação
+
+A worktree `gastos-atribuicoes-duraveis` prepara atribuição e desvinculação de categoria e conta por operação com recibo, cancelamento e revisão do lançamento. O identificador é obrigatório no pedido, e `null` explícito desvincula. A interface usa a mesma pendência durável das operações centrais e mantém lista e totais indisponíveis até resolução, inclusive após troca de aba ou sessão. Não há sincronização instantânea entre navegadores ou dispositivos diferentes.
+
+A migração V22 preserva recibos anteriores e inclui as duas ações. Seis testes PostgreSQL sintéticos dirigidos passaram para isolamento, null, repetição, concorrência, migração e limite de corpo inclusive sem Content-Length. O novo endpoint limita a leitura a 4097 bytes, rejeita corpos acima de 4096 bytes e recusa UTF-8 inválido e chaves JSON duplicadas sem alterar o parser global. O teste sem comprimento usou mock, não transporte chunked real. A transação começa antes da leitura do corpo e pode ocupar conexão durante envio lento. Os endpoints legados de atribuição permanecem disponíveis sem a garantia durável para clientes antigos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 149 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 989 mutações, com 842 eliminadas, três timeouts, 121 sobreviventes e 23 sem cobertura. A revisão independente confirmou a leitura limitada e a rejeição de JSON ambíguo.
+
 ## Operações manuais de lançamento em preparação
 
 A worktree `gastos-idempotencia-lancamentos` prepara recibos e cancelamentos duráveis por dono para criação, edição e exclusão feitas pela interface atual. O POST existente compartilha a trava com o cancelamento e mantém compatibilidade com chaves e lançamentos legados. Edição e exclusão pela interface usam nova operação com revisão e repetição idempotente. Após resposta inconclusiva, a interface mantém lista e totais indisponíveis até recibo ou cancelamento conclusivo; armazena apenas UUID e compromisso criptográfico, e coordena abas.
 
-Limites: clientes antigos que usam os PUT/DELETE legados não recebem a nova garantia, pois permanecem disponíveis por compatibilidade. As associações de categoria e conta têm protocolo separado; seu resultado incerto ainda pode ser ultrapassado por leitura antecipada e requer correção própria, inclusive após troca de sessão. Não se declara garantia geral para essas operações.
+Limites históricos dessa etapa: clientes antigos que usam os PUT/DELETE legados não recebem a nova garantia, pois permanecem disponíveis por compatibilidade. As associações de categoria e conta foram tratadas na etapa posterior descrita acima; seus endpoints legados continuam sem a garantia durável.
 
 Cinco testes PostgreSQL sintéticos dirigidos passaram para compatibilidade, concorrência de criação/edição/exclusão com cancelamento e migração V20→V21. A revisão independente encontrou e confirmou a correção de uma pendência presa entre abas após rejeição inicial.
 

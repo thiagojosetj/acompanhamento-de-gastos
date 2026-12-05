@@ -27,6 +27,47 @@ const context = testContext({document, fetch: () => new Promise(() => {}), conso
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+for (const action of ["CATEGORY", "ACCOUNT"]) test(`lost ${action} assignment hides a newer stale monthly read`, async () => {
+  const controls = new Map(), storage = new Map(), sent = [];
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { sent.push({url, body: JSON.parse(options.body)}); throw new Error("lost"); }
+    if (url.startsWith("/api/ledger-operations/")) return {ok: false, status: 404};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, isolated);
+  const payload = {action, targetId: "synthetic", revision: 0, value: null};
+  await app.write(action, payload); await app.load();
+  assert.deepEqual(sent[0].body, payload); assert.match(sent[0].url, /\/assignment$/);
+  assert.equal(document.getElementById("expenses").textContent, "—");
+  assert.match(document.getElementById("form-message").textContent, /não confirmada/);
+});
+
+test("logout during assignment CSRF leaves a durable pending key and does not send", async () => {
+  const controls = new Map(), storage = new Map(); let finishCsrf, writes = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return new Promise((resolve) => { finishCsrf = resolve; });
+    if (options.method === "PUT") writes++;
+    return new Promise(() => {});
+  };
+  const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, isolated);
+  const pending = app.write("CATEGORY", {action: "CATEGORY", targetId: "synthetic", revision: 0, value: null});
+  while (!finishCsrf) await new Promise((resolve) => setImmediate(resolve));
+  app.logout(); finishCsrf({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await pending;
+  assert.equal(writes, 0); assert.match([...storage.values()][0], /^CATEGORY:/);
+});
+
 test("lost ledger creation survives reload and rejects a changed payload", async () => {
   const storage = new Map(), sent = []; let first = true;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
@@ -1099,8 +1140,8 @@ test("category selection sends the displayed revision and reloads the list", asy
   assert.equal(fakeDocument.getElementById("category-parent").children.length, 2);
   selector.value = "category-id";
   await selector.listeners.change();
-  assert.equal(requests[0].url, "/api/categories/transaction/synthetic-id");
-  assert.deepEqual(requests[0].body, {categoryId: "category-id", revision: 3});
+  assert.equal(requests[0].url, "/api/ledger-operations/00000000-0000-4000-8000-000000000001/assignment");
+  assert.deepEqual(requests[0].body, {action: "CATEGORY", targetId: "synthetic-id", value: "category-id", revision: 3});
 });
 
 test("account selection retains uncertainty after a lost response and filtering", async () => {
@@ -1132,12 +1173,11 @@ test("account selection retains uncertainty after a lost response and filtering"
   let selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
   selector.value = "account-id";
   await selector.listeners.change();
-  assert.deepEqual(sent, {accountId: "account-id", revision: 2});
+  assert.deepEqual(sent, {action: "ACCOUNT", targetId: "synthetic-id", value: "account-id", revision: 2});
   fakeDocument.getElementById("search-transactions").listeners.input();
-  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
-  assert.equal(selector.disabled, true);
-  assert.equal(selector.children[0].textContent, "Conta não confirmada");
-  assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 0);
+  assert.equal(fakeDocument.getElementById("expenses").textContent, "—");
+  assert.match(fakeDocument.getElementById("form-message").textContent, /não confirmado/);
   assert.match(fakeDocument.getElementById("account-list").children[0].children[0].textContent, /Saldo desconhecido/);
 });
 
@@ -1283,17 +1323,14 @@ test("a category outage preserves transactions and an uncertain assignment stays
   selector.value = "category-id";
   await selector.listeners.change();
   assert.equal(selector.disabled, true);
-  assert.match(fakeDocument.getElementById("global-message").textContent, /confirmar a categoria/);
+  assert.match(fakeDocument.getElementById("form-message").textContent, /não confirmado/);
   assert.equal(fakeDocument.getElementById("category-report-list").children.length, 0);
   assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
   fakeDocument.getElementById("search-transactions").listeners.input();
-  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
-  assert.equal(selector.disabled, true);
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 0);
   assert.equal(fakeDocument.getElementById("category-report-list").children.length, 0);
-  assert.equal(selector.children[0].textContent, "Categoria não confirmada");
   await reloadCategories();
-  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
-  assert.equal(selector.disabled, true);
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 0);
 });
 
 test("late category responses cannot alter a later session", async () => {
