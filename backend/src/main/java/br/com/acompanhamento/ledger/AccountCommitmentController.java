@@ -1,0 +1,27 @@
+package br.com.acompanhamento.ledger;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.security.Principal;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+public class AccountCommitmentController {
+    private final AccountCommitmentService service;
+    public AccountCommitmentController(AccountCommitmentService service) { this.service = service; }
+    public record Commitment(String commitment) { }
+
+    @PutMapping(value = "/api/ledger-operations/{id}/account-commitment", consumes = "application/json")
+    public Commitment commitment(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean createKey, HttpServletRequest request, Principal principal) {
+        if (request.getContentLengthLong() > 4096) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        try {
+            byte[] bytes = request.getInputStream().readNBytes(4097);
+            if (bytes.length > 4096) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+            AccountOperationController.parse(bytes);
+            return new Commitment(service.commitment(principal.getName(), id, bytes, createKey));
+        } catch (IOException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
+    }
+}

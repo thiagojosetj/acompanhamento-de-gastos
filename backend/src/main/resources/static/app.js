@@ -128,9 +128,7 @@ function formatCents(value) {
 let transferVersion = 0;
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
-let transferAccountUncertain = false;
 function showLogin() {
-  transferAccountUncertain = false;
   clearTransfers("");
   csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
@@ -513,7 +511,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -528,11 +526,19 @@ async function loadMonth() {
         if (result.status === "APPLIED" && result.action === "CREATE") {
           try { const body = currentLedgerCreatePayload(); formSnapshot = JSON.stringify(body); sameForm = await ledgerCommitment(pending.split(":")[1], body) === pending.split(":")[2]; } catch (error) { /* Preserve incomplete input. */ }
         }
+        if (result.status === "APPLIED" && result.action === "ACCOUNT_CREATE") {
+          const body = currentAccountCreatePayload(); formSnapshot = JSON.stringify(body);
+          if (body.name.trim() && body.name.trim().length <= 80 && ["ACCOUNT", "WALLET"].includes(body.kind)) {
+            const commitment = await accountCommitment(pending.split(":")[1], body, sessionVersion, ledgerOwnerToken, false);
+            if (commitment.slice(0, 32) !== pending.split(":")[2].slice(0, 32)) throw new Error("Chave de confirmação indisponível; preserve a operação pendente.");
+            sameForm = commitment === pending.split(":")[2];
+          }
+        }
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
           const stored = localStorage.getItem(ledgerKey);
           if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
-          if (sameForm) { try { if (JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } } catch (error) { /* Preserve changed input. */ } }
+          if (sameForm) { try { if (result.action === "CREATE" && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) byId("account-name").value = ""; } catch (error) { /* Preserve changed input. */ } }
           if (stored === pending) localStorage.removeItem(ledgerKey);
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
           cleared = true;
@@ -607,7 +613,7 @@ function clearTransfers(message) {
 
 async function loadTransfers() {
   const version = ++transferVersion, session = sessionVersion, owner = ledgerOwnerToken;
-  if (pendingAccountMutations.size || transferAccountUncertain) { byId("transfer-status").textContent = "Vínculos indisponíveis enquanto a alteração de conta não puder ser confirmada."; return; }
+  if (pendingAccountMutations.size || ledgerHasPendingOperation()) { byId("transfer-status").textContent = "Vínculos indisponíveis enquanto a operação não puder ser confirmada."; return; }
   try {
     const response = await fetch(`/api/transfers?candidateOffset=${transferCandidateOffset}&linkOffset=${transferLinkOffset}`, {cache: "no-store"});
     if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
@@ -1375,7 +1381,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 async function loadAccounts() {
   const version = ++accountVersion;
   const session = sessionVersion;
-  if (pendingAccountMutations.size) return;
+  if (pendingAccountMutations.size || ledgerHasPendingOperation()) return;
   try {
     const response = await fetch("/api/accounts", {cache: "no-store"});
     if (version !== accountVersion || session !== sessionVersion) return;
@@ -1385,7 +1391,7 @@ async function loadAccounts() {
     if (version !== accountVersion || session !== sessionVersion) return;
     if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string"
         || !["ACCOUNT", "WALLET"].includes(item.kind) || item.currency !== "BRL"
-        || !Number.isSafeInteger(item.balanceRevision) || item.balanceRevision < 0
+        || !Number.isSafeInteger(item.balanceRevision) || item.balanceRevision < 0 || !Number.isSafeInteger(item.metadataRevision) || item.metadataRevision < 0
         || (item.balanceStatus === "UNKNOWN" && (item.balanceMinor !== null || item.balanceDate !== null))
         || (item.balanceStatus === "MANUAL" && (!Number.isSafeInteger(item.balanceMinor) || Math.abs(item.balanceMinor) > 99999999999 || typeof item.balanceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.balanceDate)))
         || !["UNKNOWN", "MANUAL"].includes(item.balanceStatus))) {
@@ -1425,29 +1431,27 @@ function renderAccounts() {
         byId("account-message").textContent = "Informe uma data válida no formato AAAA-MM-DD.";
         return;
       }
-      await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}/balance`, "PUT",
-        {amountMinor, date, revision: account.balanceRevision});
+      await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor, date, revision: account.balanceRevision});
     });
     const clearBalance = document.createElement("button"); clearBalance.type = "button"; clearBalance.className = "text-button";
     clearBalance.textContent = "Remover saldo"; clearBalance.setAttribute("aria-label", `Remover saldo de ${account.name}`);
     clearBalance.hidden = account.balanceStatus === "UNKNOWN";
     clearBalance.addEventListener("click", async () => {
       if (window.confirm("Remover o saldo informado? O saldo ficará desconhecido.")) {
-        await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}/balance`, "PUT",
-          {amountMinor: null, date: null, revision: account.balanceRevision});
+        await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor: null, date: null, revision: account.balanceRevision});
       }
     });
     const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button";
     edit.textContent = "Renomear"; edit.setAttribute("aria-label", `Renomear ${account.name}`);
     edit.addEventListener("click", async () => {
       const name = window.prompt("Novo nome", account.name);
-      if (name !== null) await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}`, "PUT", {name, kind: account.kind});
+      if (name !== null) await changeAccount("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind});
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button";
     remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${account.name}`);
     remove.addEventListener("click", async () => {
       if (window.confirm("Excluir esta conta? Contas usadas em lançamentos não podem ser excluídas.")) {
-        await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}`, "DELETE");
+        await changeAccount("ACCOUNT_DELETE", {action: "ACCOUNT_DELETE", accountId: account.id, revision: account.metadataRevision, balanceRevision: account.balanceRevision});
       }
     });
     row.append(label, setBalance, clearBalance, edit, remove);
@@ -1456,49 +1460,49 @@ function renderAccounts() {
   byId("account-list").replaceChildren(...rows);
 }
 
-async function changeAccount(url, method, payload) {
+function currentAccountCreatePayload() {
+  return {action: "ACCOUNT_CREATE", name: byId("account-name").value, kind: byId("account-kind").value};
+}
+
+async function changeAccount(action, payload) {
   const message = byId("account-message");
   const session = sessionVersion;
   const operation = Symbol("account mutation");
   pendingAccountMutations.add(operation);
   clearTransfers("Vínculos indisponíveis enquanto a conta é alterada.");
   message.textContent = "";
+  byId("form-message").textContent = "";
   accountVersion++;
   accounts = null;
   byId("accounts-status").textContent = "Confirmando contas. Atualize a lista se necessário.";
   byId("account-list").replaceChildren();
   applyTransactionFilters();
   try {
-    const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
+    const success = await writeLedgerOperation(action, payload);
     if (session !== sessionVersion) return;
-    if (response.status === 401) { showLogin(); return; }
     pendingAccountMutations.delete(operation);
     accountVersion++;
-    if (response.status === 409) {
-      message.textContent = "Dados alterados, nome já utilizado ou conta em uso. Atualize a lista.";
-      loadAccounts();
-      loadTransfers();
+    if (!success) {
+      message.textContent = byId("form-message").textContent.startsWith("Operação rejeitada.") ? "Operação rejeitada. Confira os dados e atualize o mês." : "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
       return;
     }
-    if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
-    if (payload && method === "POST" && byId("account-name").value === payload.name) byId("account-name").value = "";
+    if (action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === JSON.stringify(payload)) byId("account-name").value = "";
     await loadMonth();
   } catch (error) {
     if (session === sessionVersion) {
       pendingAccountMutations.delete(operation);
-      transferAccountUncertain = true;
       accountVersion++;
       accounts = null;
       byId("account-list").replaceChildren();
       applyTransactionFilters();
-      message.textContent = "Não foi possível confirmar a alteração da conta. Atualize a lista.";
+      message.textContent = error.message || "Não foi possível confirmar a alteração da conta. Atualize o mês.";
     }
   }
 }
 
 byId("account-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  await changeAccount("/api/accounts", "POST", {name: byId("account-name").value, kind: byId("account-kind").value});
+  await changeAccount("ACCOUNT_CREATE", currentAccountCreatePayload());
 });
 
 async function loadCategories() {
@@ -1668,10 +1672,17 @@ byId("logout").addEventListener("click", async () => {
   } catch (error) { showError(error.message || "Não foi possível sair. Tente novamente."); }
 });
 
+function ledgerHasPendingOperation() {
+  if (ledgerRefreshRequired || ledgerExternalResolved) return true;
+  try { return !!ledgerOwnerToken && !!localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`); }
+  catch (error) { return true; }
+}
+
 function hideLedgerUntilResolved() {
   requestVersion++;
   monthTransactions = null;
   byId("transaction-list").replaceChildren();
+  accountVersion++; accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
   clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
   byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
   byId("empty").hidden = true; byId("no-matches").hidden = true; byId("loading").hidden = true;
@@ -1687,6 +1698,17 @@ function currentLedgerCreatePayload() {
 async function ledgerCommitment(id, payload) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload})));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function accountCommitment(id, payload, session, owner, createKey) {
+  const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account-commitment?createKey=${createKey}`, "PUT", JSON.stringify(payload), {}, session, owner);
+  if (!response || session !== sessionVersion || owner !== ledgerOwnerToken) throw new Error("Sessão alterada durante a verificação.");
+  if (response.status === 401) { showLogin(); throw new Error("Sessão expirada."); }
+  if (response.status === 400) throw new Error("Confira os dados da conta antes de enviar.");
+  if (!response.ok) throw new Error("Chave de confirmação indisponível; preserve a operação pendente.");
+  const result = await response.json();
+  if (session !== sessionVersion || owner !== ledgerOwnerToken || !/^[0-9a-f]{96}$/.test(result.commitment)) throw new Error("Não foi possível conferir a operação.");
+  return result.commitment;
 }
 
 async function sendLedger(url, method, body, extraHeaders, session, owner) {
@@ -1709,16 +1731,19 @@ async function writeLedgerOperation(action, payload) {
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
     let digest;
     try {
-      digest = await ledgerCommitment(id, payload);
-    } catch (error) { throw new Error("Este navegador não permite verificar a operação com segurança."); }
+      digest = action.startsWith("ACCOUNT_") ? await accountCommitment(id, payload, session, owner, !previous) : await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
     if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (previous && action.startsWith("ACCOUNT_") && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
-      const response = action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
+      const response = ["ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/transfer`, "PUT", JSON.stringify(payload), {}, session, owner)
         : action === "IMPORT"
         ? await sendLedger(`/api/manual-csv/${encodeURIComponent(id)}`, "PUT", payload, {"Content-Type": "text/csv"}, session, owner)

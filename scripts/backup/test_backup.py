@@ -42,6 +42,8 @@ class BackupIntegration(unittest.TestCase):
             VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE');
             INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('80000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-account', 'ACCOUNT');
             UPDATE manual_accounts SET balance_minor = -1250, balance_date = '2026-12-01', balance_revision = 1 WHERE id = '80000000-0000-0000-0000-000000000001';
+            UPDATE manual_accounts SET metadata_revision = 3 WHERE id = '80000000-0000-0000-0000-000000000001';
+            INSERT INTO account_commitment_keys (owner_id, key_id, secret) VALUES ('owner-a', '84000000-0000-0000-0000-000000000001', decode(repeat('ab', 32), 'hex'));
             UPDATE manual_transactions SET account_id = '80000000-0000-0000-0000-000000000001' WHERE id = '00000000-0000-0000-0000-000000000001';
             INSERT INTO manual_categories (id, owner_id, name) VALUES ('70000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-category');
             INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '70000000-0000-0000-0000-000000000001', '2026-12-01', 0);
@@ -60,6 +62,7 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000001', 'APPLIED', 'CREATE', '{"synthetic":true}'::jsonb, '00000000-0000-0000-0000-000000000001');
             INSERT INTO ledger_operations (owner_id, id, status) VALUES ('owner-a', '90000000-0000-0000-0000-000000000002', 'CANCELED');
             INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000003', 'APPLIED', 'CATEGORY', '{"value":null}'::jsonb, '00000000-0000-0000-0000-000000000001');
+            INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000004', 'APPLIED', 'ACCOUNT_DELETE', '{"synthetic":true}'::jsonb, NULL);
             INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id) VALUES ('owner-a', 'synthetic-row', '00000000-0000-0000-0000-000000000001');
             INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('81000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-a', 'ACCOUNT'), ('81000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-b', 'ACCOUNT');
             INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES ('82000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic transfer a', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000001'), ('82000000-0000-0000-0000-000000000002', 'owner-a', '2026-01-01', 'synthetic transfer b', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000002');
@@ -124,7 +127,9 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_invoice_items WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_finance_cancellations WHERE owner_id='owner-a'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_invoice_payments WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "40000000-0000-0000-0000-000000000005")
-        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND status IN ('APPLIED', 'CANCELED')"), "3")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND status IN ('APPLIED', 'CANCELED')"), "4")
+        self.assertEqual(self.sql("restored_db", "SELECT metadata_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "3")
+        self.assertEqual(self.sql("restored_db", "SELECT key_id::text || ':' || encode(secret, 'hex') FROM account_commitment_keys WHERE owner_id='owner-a'"), "84000000-0000-0000-0000-000000000001:" + "ab" * 32)
         self.assertEqual(self.sql("restored_db", "SELECT payload::text FROM ledger_operations WHERE owner_id='owner-a' AND action='CATEGORY'"), '{"value": null}')
         self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_csv_rows WHERE owner_id='owner-a' AND external_id='synthetic-row'"), "00000000-0000-0000-0000-000000000001")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM transfer_members WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "2")

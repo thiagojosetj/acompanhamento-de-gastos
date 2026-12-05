@@ -33,6 +33,9 @@ class LedgerIntegrationTest {
     @Autowired LedgerRepository ledger;
     @Autowired LedgerController ledgerController;
     @Autowired LedgerOperationController ledgerOperations;
+    @Autowired AccountOperationController accountOperations;
+    @Autowired AccountCommitmentController accountCommitments;
+    @Autowired AccountOperationService accountOperationService;
     @Autowired TransferService transferService;
     @Autowired ManualCsvService manualCsvService;
     @Autowired CategoryController categories;
@@ -50,6 +53,170 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void durableAccountOperationsPreserveReceiptsAndRejectStaleWrites() throws Exception {
+        UUID create = UUID.randomUUID(), edit = UUID.randomUUID(), balance = UUID.randomUUID(), delete = UUID.randomUUID();
+        String base = "/api/ledger-operations/";
+        String body = "{\"action\":\"ACCOUNT_CREATE\",\"name\":\"synthetic\",\"kind\":\"ACCOUNT\"}";
+        mvc.perform(put(base + create + "/account").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(base + create + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(base + create + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(base + create + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("synthetic", "different"))).andExpect(status().isConflict());
+        mvc.perform(get(base + create).with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.action").value("ACCOUNT_CREATE"));
+        mvc.perform(get(base + create).with(user(bob))).andExpect(status().isNotFound());
+        String editBody = "{\"action\":\"ACCOUNT_EDIT\",\"accountId\":\"" + create + "\",\"revision\":0,\"name\":\"changed\",\"kind\":\"WALLET\"}";
+        mvc.perform(put(base + edit + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(editBody)).andExpect(status().isNoContent());
+        mvc.perform(put(base + UUID.randomUUID() + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(editBody)).andExpect(status().isConflict());
+        String balanceBody = "{\"action\":\"ACCOUNT_BALANCE\",\"accountId\":\"" + create + "\",\"revision\":0,\"amountMinor\":0,\"date\":\"2026-01-01\"}";
+        for (String invalid : new String[] {balanceBody.replace("\"amountMinor\":0", "\"amountMinor\":1.5"), balanceBody.replace("\"amountMinor\":0", "\"amountMinor\":\"1\""), balanceBody.replace("\"amountMinor\":0,", ""), balanceBody.replace("2026-01-01", "2026-02-31"), balanceBody.replace("\"revision\":0", "\"revision\":0,\"revision\":1"), balanceBody.replace("\"amountMinor\":0", "\"amountMinor\":100000000000")}) {
+            mvc.perform(put(base + UUID.randomUUID() + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(put(base + balance + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(balanceBody)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceMinor").value(0)).andExpect(jsonPath("$[0].metadataRevision").value(1));
+        String deleteBody = "{\"action\":\"ACCOUNT_DELETE\",\"accountId\":\"" + create + "\",\"revision\":1,\"balanceRevision\":0}";
+        mvc.perform(put(base + delete + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(deleteBody)).andExpect(status().isConflict());
+        mvc.perform(put(base + delete + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(deleteBody.replace("balanceRevision\":0", "balanceRevision\":1"))).andExpect(status().isNoContent());
+        mvc.perform(get(base + delete).with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.action").value("ACCOUNT_DELETE"));
+    }
+
+    @Test
+    void durableBalancesPreserveNullNegativeAndLegacyChanges() throws Exception {
+        UUID account = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        String base = "/api/ledger-operations/";
+        String negative = "{\"action\":\"ACCOUNT_BALANCE\",\"accountId\":\"" + account + "\",\"revision\":0,\"amountMinor\":-99999999999,\"date\":\"2026-01-01\"}";
+        mvc.perform(put(base + UUID.randomUUID() + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(negative)).andExpect(status().isNoContent());
+        String remove = "{\"action\":\"ACCOUNT_BALANCE\",\"accountId\":\"" + account + "\",\"revision\":1,\"amountMinor\":null,\"date\":null}";
+        mvc.perform(put(base + UUID.randomUUID() + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(remove)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN")).andExpect(jsonPath("$[0].balanceRevision").value(2));
+        mvc.perform(put("/api/accounts/" + account).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"legacy\",\"kind\":\"ACCOUNT\"}")).andExpect(status().isNoContent());
+        String old = "{\"action\":\"ACCOUNT_EDIT\",\"accountId\":\"" + account + "\",\"revision\":0,\"name\":\"new\",\"kind\":\"ACCOUNT\"}";
+        mvc.perform(put(base + UUID.randomUUID() + "/account").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(old)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void accountOperationReadsBoundedBodyOutsideTransaction() throws Exception {
+        byte[] body = "{\"action\":\"ACCOUNT_CREATE\",\"name\":\"synthetic\",\"kind\":\"ACCOUNT\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var active = new java.util.concurrent.atomic.AtomicBoolean();
+        var stream = new jakarta.servlet.ServletInputStream() {
+            private final java.io.ByteArrayInputStream source = new java.io.ByteArrayInputStream(body);
+            @Override public boolean isFinished() { return source.available() == 0; }
+            @Override public boolean isReady() { return true; }
+            @Override public void setReadListener(jakarta.servlet.ReadListener listener) { }
+            @Override public int read() { if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) active.set(true); return source.read(); }
+        };
+        var request = org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+        org.mockito.Mockito.when(request.getContentLengthLong()).thenReturn(-1L);
+        org.mockito.Mockito.when(request.getInputStream()).thenReturn(stream);
+        accountOperations.apply(UUID.randomUUID(), request, () -> alice);
+        org.junit.jupiter.api.Assertions.assertFalse(active.get());
+        var oversized = new org.springframework.mock.web.MockHttpServletRequest() { @Override public long getContentLengthLong() { return -1; } };
+        oversized.setContent(new byte[4097]);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> accountOperations.apply(UUID.randomUUID(), oversized, () -> alice));
+        org.junit.jupiter.api.Assertions.assertEquals(413, error.getStatusCode().value());
+    }
+
+    @Test
+    void accountCommitmentReadsBodyBeforeTransaction() throws Exception {
+        byte[] body = "{\"action\":\"ACCOUNT_CREATE\",\"name\":\"synthetic\",\"kind\":\"ACCOUNT\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var active = new java.util.concurrent.atomic.AtomicBoolean();
+        var stream = new jakarta.servlet.ServletInputStream() {
+            private final java.io.ByteArrayInputStream source = new java.io.ByteArrayInputStream(body);
+            @Override public boolean isFinished() { return source.available() == 0; }
+            @Override public boolean isReady() { return true; }
+            @Override public void setReadListener(jakarta.servlet.ReadListener listener) { }
+            @Override public int read() { if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) active.set(true); return source.read(); }
+        };
+        var request = org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+        org.mockito.Mockito.when(request.getContentLengthLong()).thenReturn(-1L);
+        org.mockito.Mockito.when(request.getInputStream()).thenReturn(stream);
+        org.junit.jupiter.api.Assertions.assertEquals(96, accountCommitments.commitment(UUID.randomUUID(), true, request, () -> alice).commitment().length());
+        org.junit.jupiter.api.Assertions.assertFalse(active.get());
+    }
+
+    @Test
+    void accountCommitmentIsKeyedOwnerScopedAndNeverRegeneratesForRetry() throws Exception {
+        UUID id = UUID.randomUUID(); String body = "{\"action\":\"ACCOUNT_CREATE\",\"name\":\"synthetic\",\"kind\":\"ACCOUNT\"}";
+        String endpoint = "/api/ledger-operations/" + id + "/account-commitment";
+        mvc.perform(put(endpoint + "?createKey=true").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        String first = mvc.perform(put(endpoint + "?createKey=true").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String retry = mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(first, retry);
+        String changed = mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("synthetic", "different"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertNotEquals(first, changed);
+        String other = mvc.perform(put(endpoint + "?createKey=true").with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertNotEquals(first, other);
+        org.junit.jupiter.api.Assertions.assertFalse(first.contains("synthetic"));
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}" )).andExpect(status().isBadRequest());
+        jdbc.update("DELETE FROM account_commitment_keys WHERE owner_id = ?", alice);
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        String replacement = mvc.perform(put(endpoint + "?createKey=true").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertNotEquals(first, replacement);
+    }
+
+    @Test
+    void durableAccountOperationsRaceCancellationAndRejectLateWrites() throws Exception {
+        for (String action : new String[] {"ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"}) {
+            UUID account = UUID.randomUUID(), operation = UUID.randomUUID();
+            if (!"ACCOUNT_CREATE".equals(action)) jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT')", account, alice, account.toString());
+            AccountOperationService.Input input = switch (action) {
+                case "ACCOUNT_CREATE" -> new AccountOperationService.Input(action, null, null, null, operation.toString(), "ACCOUNT", null, null);
+                case "ACCOUNT_EDIT" -> new AccountOperationService.Input(action, account, 0L, null, operation.toString(), "WALLET", null, null);
+                case "ACCOUNT_DELETE" -> new AccountOperationService.Input(action, account, 0L, 0L, null, null, null, null);
+                default -> new AccountOperationService.Input(action, account, 0L, null, null, null, -123L, java.time.LocalDate.of(2026, 1, 1));
+            };
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var write = pool.submit(() -> { start.await(); try { accountOperationService.apply(operation, input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                var cancel = pool.submit(() -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                start.countDown(); boolean applied = write.get(), canceled = cancel.get();
+                org.junit.jupiter.api.Assertions.assertNotEquals(applied, canceled);
+                org.junit.jupiter.api.Assertions.assertEquals(applied ? "APPLIED" : "CANCELED", jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, alice, operation));
+                if (canceled) org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> accountOperationService.apply(operation, input, () -> alice));
+            } finally { pool.shutdownNow(); }
+        }
+    }
+
+    @Test
+    void accountReceiptFailureRollsBackCreationAndDeletion() {
+        UUID account = UUID.randomUUID(), operation = UUID.randomUUID();
+        String fn = "synthetic_fail_" + UUID.randomUUID().toString().replace("-", ""), trigger = "synthetic_trigger_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = '" + operation + "'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER " + trigger + " BEFORE INSERT ON ledger_operations FOR EACH ROW EXECUTE FUNCTION " + fn + "()");
+        try {
+            var create = new AccountOperationService.Input("ACCOUNT_CREATE", null, null, null, "synthetic", "ACCOUNT", null, null);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> accountOperationService.apply(operation, create, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_accounts WHERE owner_id = ?", Long.class, alice));
+            jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+            var delete = new AccountOperationService.Input("ACCOUNT_DELETE", account, 0L, 0L, null, null, null, null);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> accountOperationService.apply(operation, delete, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_accounts WHERE owner_id = ?", Long.class, alice));
+            var balance = new AccountOperationService.Input("ACCOUNT_BALANCE", account, 0L, null, null, null, 0L, java.time.LocalDate.of(2026, 1, 1));
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> accountOperationService.apply(operation, balance, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT balance_revision FROM manual_accounts WHERE owner_id = ? AND id = ?", Long.class, alice, account));
+        } finally { jdbc.execute("DROP TRIGGER " + trigger + " ON ledger_operations"); jdbc.execute("DROP FUNCTION " + fn + "()"); }
+    }
+
+    @Test
+    void accountDeletionRacesAssignmentAndBalanceWithoutLosingData() throws Exception {
+        for (boolean assignment : new boolean[] {true, false}) {
+            UUID account = UUID.randomUUID(), transaction = UUID.randomUUID();
+            jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT')", account, alice, account.toString());
+            jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+            var delete = new AccountOperationService.Input("ACCOUNT_DELETE", account, 0L, 0L, null, null, null, null);
+            var balance = new AccountOperationService.Input("ACCOUNT_BALANCE", account, 0L, null, null, null, 0L, java.time.LocalDate.of(2026, 1, 1));
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var remove = pool.submit(() -> { start.await(); try { accountOperationService.apply(UUID.randomUUID(), delete, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                var update = pool.submit(() -> { start.await(); try { if (assignment) accounts.assign(transaction, new AccountController.Assignment(account, 0L), () -> alice); else accountOperationService.apply(UUID.randomUUID(), balance, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                start.countDown(); org.junit.jupiter.api.Assertions.assertNotEquals(remove.get(), update.get());
+            } finally { pool.shutdownNow(); }
+        }
+    }
 
     @Test
     void transferPairsCompeteForSharedMemberAndCancelIsDurable() throws Exception {

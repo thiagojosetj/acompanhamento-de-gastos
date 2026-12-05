@@ -4,9 +4,19 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const {webcrypto} = require("node:crypto");
+const {webcrypto, createHmac} = require("node:crypto");
 const testOwnerToken = "00000000-0000-4000-8000-000000000099";
 function testContext(values) {
+  if (values.fetch && !values.customAccountCommitment) {
+    const originalFetch = values.fetch;
+    values.fetch = async (url, options = {}) => {
+      if (typeof url === "string" && url.includes("/account-commitment?")) {
+        const digest = createHmac("sha256", "synthetic-test-key").update(url.split("/account-commitment?")[0]).update(options.body || "").digest("hex");
+        return {ok: true, json: async () => ({commitment: "0".repeat(32) + digest})};
+      }
+      return originalFetch(url, options);
+    };
+  }
   if (!values.localStorage) { const data = new Map(); values.localStorage = {getItem: (key) => data.get(key) || null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key)}; }
   if (!values.navigator) values.navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
   if (!values.TextEncoder) values.TextEncoder = TextEncoder;
@@ -999,7 +1009,7 @@ test("informing a manual balance sends signed cents, date and revision", async (
     if (options.method === "PUT") { requests.push({url, body: JSON.parse(options.body)}); return {ok: true, status: 204}; }
     if (url === "/api/categories") return {ok: true, json: async () => []};
     if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Conta",
-      kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 2}]};
+      kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 2, metadataRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 0, incomeMinor: 0, budgets: [], expensesByCategory: [], transactions: []})};
   };
@@ -1007,8 +1017,8 @@ test("informing a manual balance sends signed cents, date and revision", async (
   vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}';`, isolated);
   await new Promise((resolve) => setImmediate(resolve));
   await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
-  assert.equal(requests[0].url, "/api/accounts/account-id/balance");
-  assert.deepEqual(requests[0].body, {amountMinor: -2590, date: "2026-12-01", revision: 2});
+  assert.match(requests[0].url, /\/api\/ledger-operations\/.+\/account$/);
+  assert.deepEqual(requests[0].body, {action: "ACCOUNT_BALANCE", accountId: "account-id", amountMinor: -2590, date: "2026-12-01", revision: 2});
   await new Promise((resolve) => setImmediate(resolve));
   answers.push("0", "2026-02-31");
   await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
@@ -1163,7 +1173,7 @@ test("account selection retains uncertainty after a lost response and filtering"
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { sent = JSON.parse(options.body); throw new Error("synthetic lost response"); }
     if (url === "/api/categories") return {ok: true, json: async () => []};
-    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0}]};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0, metadataRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 1000, incomeMinor: 0, budgets: [], expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
@@ -1178,7 +1188,7 @@ test("account selection retains uncertainty after a lost response and filtering"
   assert.equal(fakeDocument.getElementById("transaction-list").children.length, 0);
   assert.equal(fakeDocument.getElementById("expenses").textContent, "—");
   assert.match(fakeDocument.getElementById("form-message").textContent, /não confirmado/);
-  assert.match(fakeDocument.getElementById("account-list").children[0].children[0].textContent, /Saldo desconhecido/);
+  assert.equal(fakeDocument.getElementById("account-list").children.length, 0);
 });
 
 test("a pending account creation does not erase a newer name", async () => {
@@ -1196,16 +1206,17 @@ test("a pending account creation does not erase a newer name", async () => {
   };
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
-    if (options.method === "POST") return new Promise((resolve) => { finishPost = resolve; });
+    if (options.method === "PUT" && url.endsWith("/account")) return new Promise((resolve) => { finishPost = resolve; });
     return new Promise(() => {});
   };
   const isolated = testContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
-  vm.runInContext(source, isolated);
+  vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}';`, isolated);
   const name = fakeDocument.getElementById("account-name");
   name.value = "Primeira";
   fakeDocument.getElementById("account-kind").value = "ACCOUNT";
   fakeDocument.getElementById("account-form").listeners.submit({preventDefault() {}});
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let attempt = 0; !finishPost && attempt < 100; attempt++) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(typeof finishPost, "function");
   name.value = "Segunda";
   finishPost({ok: true, status: 201});
   await new Promise((resolve) => setImmediate(resolve));
@@ -1229,9 +1240,9 @@ test("an account refresh during a lost write cannot confirm stale accounts", asy
     kind: "EXPENSE", status: "CONFIRMED", revision: 0, accountId: "account-id"};
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
-    if (options.method === "POST") return new Promise((resolve, reject) => { failPost = reject; });
+    if (options.method === "PUT" && url.endsWith("/account")) return new Promise((resolve, reject) => { failPost = reject; });
     if (url === "/api/categories") return {ok: true, json: async () => []};
-    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0}]};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0, metadataRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 1000, incomeMinor: 0, budgets: [], expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
@@ -1241,15 +1252,15 @@ test("an account refresh during a lost write cannot confirm stale accounts", asy
   fakeDocument.getElementById("account-name").value = "Nova";
   fakeDocument.getElementById("account-kind").value = "ACCOUNT";
   const pending = fakeDocument.getElementById("account-form").listeners.submit({preventDefault() {}});
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let attempt = 0; !failPost && attempt < 100; attempt++) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(typeof failPost, "function");
   await refreshAccounts();
   failPost(new Error("synthetic lost response"));
   await pending;
   fakeDocument.getElementById("search-transactions").listeners.input();
-  const selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
-  assert.equal(selector.disabled, true);
-  assert.equal(selector.children[0].textContent, "Conta indisponível");
-  assert.match(fakeDocument.getElementById("account-message").textContent, /confirmar/);
+  assert.equal(fakeDocument.getElementById("transaction-list").children.length, 0);
+  assert.equal(fakeDocument.getElementById("account-list").children.length, 0);
+  assert.match(fakeDocument.getElementById("account-message").textContent, /confirmado/);
 });
 
 test("unavailable account data leaves monthly totals visible and ignores a late response after logout", async () => {
@@ -1281,7 +1292,7 @@ test("unavailable account data leaves monthly totals visible and ignores a late 
   assert.equal(selector.disabled, true);
   assert.equal(selector.children[0].textContent, "Conta indisponível");
   logout();
-  finishAccount({ok: true, json: async () => [{id: "account-id", name: "Conta antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0}]});
+  finishAccount({ok: true, json: async () => [{id: "account-id", name: "Conta antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", ownerToken: testOwnerToken, balanceRevision: 0, metadataRevision: 0}]});
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fakeDocument.getElementById("account-list").children.length, 0);
 });
@@ -1718,14 +1729,179 @@ test("uncertain account rename hides transfer labels and blocks old refresh", as
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
-    if (url.startsWith("/api/accounts/") && options.method === "PUT") return new Promise((_resolve, reject) => { resolveWrite = reject; });
+    if (url.endsWith("/account") && options.method === "PUT") return new Promise((_resolve, reject) => { resolveWrite = reject; });
     if (url.startsWith("/api/transfers?")) { reads++; return {ok: true, json: async () => ({candidates: [], links: [], moreCandidates: false, moreLinks: false})}; }
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({change: changeAccount, load: loadTransfers})", testContext({document, URLSearchParams, TextEncoder, fetch}));
-  const pending = app.change("/api/accounts/synthetic", "PUT", {name: "new", kind: "ACCOUNT"});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}'; ({change: changeAccount, load: loadTransfers})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
+  const pending = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
   while (!resolveWrite) await new Promise((resolve) => setImmediate(resolve));
   await app.load(); assert.equal(reads, 0);
   resolveWrite(new Error("lost")); await pending; await app.load();
   assert.equal(reads, 0); assert.match(document.getElementById("transfer-status").textContent, /indisponíveis/);
+});
+
+for (const changed of [false, true]) test(`lost account creation receipt ${changed ? "preserves newer form" : "clears confirmed form"}`, async () => {
+  const controls = new Map(), storage = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.endsWith("/account") && options.method === "PUT") throw new Error("lost");
+    if (url.startsWith("/api/ledger-operations/")) return {ok: true, json: async () => ({status: "APPLIED", action: "ACCOUNT_CREATE"})};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+  const body = {action: "ACCOUNT_CREATE", name: "synthetic", kind: "ACCOUNT"};
+  document.getElementById("account-name").value = body.name; document.getElementById("account-kind").value = body.kind;
+  await app.write("ACCOUNT_CREATE", body);
+  assert.match([...storage.values()][0], /^ACCOUNT_CREATE:[0-9a-f-]+:[0-9a-f]{96}$/);
+  assert.ok(![...storage.values()][0].includes("synthetic"));
+  if (changed) document.getElementById("account-name").value = "newer";
+  await app.load();
+  assert.equal(document.getElementById("account-name").value, changed ? "newer" : "");
+  assert.equal(storage.size, 0);
+});
+
+test("account operation pending across tabs hides accounts until cancellation receipt", async () => {
+  const storage = new Map(), callbacks = []; let canceled = false, removed;
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => { removed = storage.get(k); storage.delete(k); }};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.endsWith("/account") && options.method === "PUT") throw new Error("lost");
+    if (url.endsWith("/cancel")) { canceled = true; return {ok: true}; }
+    if (url.startsWith("/api/ledger-operations/")) return canceled ? {ok: true, json: async () => ({status: "CANCELED", action: null})} : {ok: false, status: 404};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: new URLSearchParams(url.split("?")[1]).get("month"), currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(key) { if (!controls.has(key)) controls.set(key, element()); return controls.get(key); }, createElement() { return element(); }};
+    const window = {addEventListener(type, callback) { if (type === "storage") callbacks.push(callback); }};
+    const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, testContext({document, window, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+    document.getElementById("month").value = "2026-01"; return {app, document};
+  }
+  const a = make(), b = make(); await new Promise((resolve) => setImmediate(resolve));
+  await a.app.write("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: "synthetic", amountMinor: -123, date: "2026-01-01", revision: 0});
+  for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: null, newValue: [...storage.values()][0]});
+  await b.app.load(); assert.equal(b.document.getElementById("account-list").children.length, 0);
+  await b.document.getElementById("ledger-cancel-pending").listeners.click();
+  assert.equal(canceled, true); assert.ok(removed); assert.equal(storage.size, 0);
+  for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: removed, newValue: null});
+  await a.app.load(); assert.notEqual(a.document.getElementById("expenses").textContent, "—");
+});
+
+test("logout during account CSRF leaves only commitment and sends no write", async () => {
+  const controls = new Map(), storage = new Map(); let finishCsrf, writes = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => { if (url === "/api/csrf") return new Promise((resolve) => { finishCsrf = resolve; }); if (options.method === "PUT") writes++; return new Promise(() => {}); };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch}));
+  const pending = app.write("ACCOUNT_CREATE", {action: "ACCOUNT_CREATE", name: "synthetic", kind: "ACCOUNT"});
+  while (!finishCsrf) await new Promise((resolve) => setImmediate(resolve));
+  app.logout(); finishCsrf({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await assert.rejects(pending, /Sessão alterada/);
+  assert.equal(writes, 0); assert.equal(storage.size, 0);
+});
+
+test("account read started before lost edit cannot restore stale names", async () => {
+  const controls = new Map(); let finishRead, failWrite;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url === "/api/accounts") return new Promise((resolve) => { finishRead = resolve; });
+    if (url.endsWith("/account") && options.method === "PUT") return new Promise((_resolve, reject) => { failWrite = reject; });
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({read: loadAccounts, change: changeAccount})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
+  const read = app.read();
+  const write = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
+  while (!failWrite) await new Promise((resolve) => setImmediate(resolve));
+  failWrite(new Error("lost")); await write;
+  finishRead({ok: true, json: async () => [{id: "a", name: "old", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0, metadataRevision: 0}]});
+  await read; assert.equal(document.getElementById("account-list").children.length, 0);
+});
+
+test("transfer read started before lost account edit cannot restore stale names", async () => {
+  const controls = new Map(); let finishRead, failWrite;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/transfers?")) return new Promise((resolve) => { finishRead = resolve; });
+    if (url.endsWith("/account") && options.method === "PUT") return new Promise((_resolve, reject) => { failWrite = reject; });
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({read: loadTransfers, change: changeAccount})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
+  const read = app.read();
+  const write = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
+  while (!failWrite) await new Promise((resolve) => setImmediate(resolve));
+  failWrite(new Error("lost")); await write;
+  finishRead({ok: true, json: async () => ({candidates: [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, accountName: "old", revision: 0}], links: [], moreCandidates: false, moreLinks: false})});
+  await read; assert.equal(document.getElementById("transfer-first").children.length, 0);
+  assert.equal(document.getElementById("transfer-link").disabled, true);
+});
+
+for (const missing of [true, false]) test(`account receipt preserves pending if commitment key is ${missing ? "missing" : "replaced"}`, async () => {
+  const controls = new Map(), storage = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  storage.set(`gastos-ledger-operation:${owner}`, `ACCOUNT_CREATE:${id}:${"a".repeat(96)}`);
+  const fetch = async (url) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.includes("/account-commitment?")) return missing ? {ok: false, status: 409} : {ok: true, json: async () => ({commitment: "b".repeat(96)})};
+    if (url.startsWith("/api/ledger-operations/")) return {ok: true, json: async () => ({status: "APPLIED", action: "ACCOUNT_CREATE"})};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; authenticated = true; ({load: loadMonth})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, customAccountCommitment: true}));
+  document.getElementById("account-name").value = "synthetic"; document.getElementById("account-kind").value = "ACCOUNT";
+  await app.load();
+  assert.equal(storage.size, 1); assert.equal(document.getElementById("account-name").value, "synthetic");
+  assert.equal(document.getElementById("account-list").children.length, 0);
+});
+
+test("logout after account commitment preserves pending and prevents write", async () => {
+  const controls = new Map(), storage = new Map(); let release, csrfCount = 0, writes = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") { csrfCount++; if (csrfCount === 2) return new Promise((resolve) => { release = resolve; }); return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}; }
+    if (url.endsWith("/account") && options.method === "PUT") writes++;
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch}));
+  const pending = app.write("ACCOUNT_CREATE", {action: "ACCOUNT_CREATE", name: "synthetic", kind: "ACCOUNT"});
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  app.logout(); release({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await pending;
+  assert.equal(writes, 0); assert.equal(storage.size, 1); assert.ok(![...storage.values()][0].includes("synthetic"));
+});
+
+for (const action of ["ACCOUNT_CREATE", "ACCOUNT_EDIT"]) test(`conclusive ${action} receipt resolves without HMAC when no valid create form needs comparison`, async () => {
+  const controls = new Map(), storage = new Map(); let commitments = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  storage.set(`gastos-ledger-operation:${owner}`, `${action}:${id}:${"a".repeat(96)}`);
+  const fetch = async (url) => {
+    if (url.includes("/account-commitment?")) { commitments++; return {ok: false, status: 409}; }
+    if (url.startsWith("/api/ledger-operations/")) return {ok: true, json: async () => ({status: "APPLIED", action})};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; authenticated = true; ({load: loadMonth})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, customAccountCommitment: true}));
+  await app.load(); assert.equal(storage.size, 0); assert.equal(commitments, 0);
 });

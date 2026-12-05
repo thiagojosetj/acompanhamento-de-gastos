@@ -30,12 +30,12 @@ public class AccountController {
 
     @GetMapping
     public List<Account> list(Principal principal) {
-        return jdbc.query("SELECT id, name, kind, balance_minor, balance_date, balance_revision FROM manual_accounts WHERE owner_id = ? ORDER BY name, id",
+        return jdbc.query("SELECT id, name, kind, balance_minor, balance_date, balance_revision, metadata_revision FROM manual_accounts WHERE owner_id = ? ORDER BY name, id",
                 (rs, row) -> {
                     Long balance = rs.getObject("balance_minor", Long.class);
                     java.sql.Date date = rs.getDate("balance_date");
                     return new Account(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("kind"),
-                            balance == null ? "UNKNOWN" : "MANUAL", balance, date == null ? null : date.toLocalDate(), "BRL", rs.getLong("balance_revision"));
+                            balance == null ? "UNKNOWN" : "MANUAL", balance, date == null ? null : date.toLocalDate(), "BRL", rs.getLong("balance_revision"), rs.getLong("metadata_revision"));
                 },
                 principal.getName());
     }
@@ -50,14 +50,14 @@ public class AccountController {
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(new Account(id, name, input.kind(), "UNKNOWN", null, null, "BRL", 0));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Account(id, name, input.kind(), "UNKNOWN", null, null, "BRL", 0, 0));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<Void> edit(@PathVariable UUID id, @RequestBody AccountInput input, Principal principal) {
         String name = validate(input);
         try {
-            if (jdbc.update("UPDATE manual_accounts SET name = ?, kind = ? WHERE id = ? AND owner_id = ?",
+            if (jdbc.update("UPDATE manual_accounts SET name = ?, kind = ?, metadata_revision = metadata_revision + 1 WHERE id = ? AND owner_id = ? AND metadata_revision < 9223372036854775807",
                     name, input.kind(), id, principal.getName()) == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -130,7 +130,7 @@ public class AccountController {
     }
 
     public record Account(UUID id, String name, String kind, String balanceStatus, Long balanceMinor,
-            LocalDate balanceDate, String currency, long balanceRevision) { }
+            LocalDate balanceDate, String currency, long balanceRevision, long metadataRevision) { }
     public record AccountInput(String name, String kind) { }
     public record BalanceInput(@com.fasterxml.jackson.annotation.JsonProperty(value = "amountMinor", required = true)
             @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = StrictLongDeserializer.class) Long amountMinor,

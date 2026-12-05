@@ -9,6 +9,24 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionTwentyFourAccountsToDurableOperations() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "account_ops_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("24").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_accounts (id, owner_id, name, kind, balance_minor, balance_date, balance_revision) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic', 'ACCOUNT', -123, '2026-01-01', 7)");
+                sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status) VALUES ('owner-a', '00000000-0000-0000-0000-000000000002', 'CANCELED')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("25").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("25").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT balance_minor, balance_revision, metadata_revision FROM manual_accounts WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(-123L, rows.getLong(1)); assertEquals(7L, rows.getLong(2)); assertEquals(0L, rows.getLong(3)); }
+                try (var rows = sql.executeQuery("SELECT status FROM ledger_operations WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("CANCELED", rows.getString(1)); }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesVersionTwentyThreeToTransferLinksWithoutChangingExistingData() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
