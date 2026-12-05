@@ -37,6 +37,7 @@ class LedgerIntegrationTest {
     @Autowired RecurrenceController recurrences;
     @Autowired InstallmentController installments;
     @Autowired InstallmentLinkController installmentLinks;
+    @Autowired ManualInvoiceController manualInvoices;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -45,6 +46,96 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void cardCreationAndCancellationAreSerialized() throws Exception {
+        UUID operation = UUID.randomUUID(); var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var create = pool.submit((java.util.concurrent.Callable<Integer>) () -> {
+                start.await(); try { manualInvoices.card(operation, new ManualInvoiceController.CardInput("synthetic"), () -> alice); return 204; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> {
+                start.await(); try { manualInvoices.cancel(operation, () -> alice); return 204; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(create.get(15, java.util.concurrent.TimeUnit.SECONDS), cancel.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void canceledCardAttemptCannotCommitLate() throws Exception {
+        UUID operation = UUID.randomUUID();
+        mvc.perform(put("/api/manual-finance-operations/" + operation + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/manual-finance-operations/" + operation).with(user(alice))).andExpect(jsonPath("$.status").value("CANCELED"));
+        mvc.perform(put("/api/manual-cards/" + operation).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"synthetic\"}")).andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_cards WHERE id = ?", Long.class, operation));
+    }
+
+    @Test
+    void overlappingInvoicesForSameCardCannotRace() throws Exception {
+        UUID card = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> invoiceStatus(card, java.time.LocalDate.of(2024, 1, 1), java.time.LocalDate.of(2024, 1, 31), start);
+            java.util.concurrent.Callable<Integer> second = () -> invoiceStatus(card, java.time.LocalDate.of(2024, 1, 15), java.time.LocalDate.of(2024, 2, 14), start);
+            var one = pool.submit(first); var two = pool.submit(second); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private int invoiceStatus(UUID card, java.time.LocalDate from, java.time.LocalDate to, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try { manualInvoices.invoice(UUID.randomUUID(), new ManualInvoiceController.InvoiceInput(card, from, to, java.time.LocalDate.of(2024, 3, 10), null), () -> alice); return 204; }
+        catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+    }
+
+    @Test
+    void invoiceItemLinksExistingPurchaseWithoutChangingExpense() throws Exception {
+        UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), transaction = UUID.randomUUID(), item = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date) VALUES (?, ?, ?, '2024-01-01', '2024-01-31', '2024-02-10')", invoice, alice, card);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-20', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        String body = "{\"invoiceId\":\"" + invoice + "\",\"transactionId\":\"" + transaction + "\",\"transactionRevision\":0}";
+        String url = "/api/manual-invoice-items/" + item;
+        mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-invoice-items/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        mvc.perform(get("/api/manual-invoices").with(user(alice))).andExpect(jsonPath("$.invoices[0].items[0].id").value(item.toString()));
+        mvc.perform(get("/api/transactions").param("month", "2024-01").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(100));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> ledger.delete(transaction, alice));
+        mvc.perform(delete(url).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(delete(url).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(transaction, alice));
+    }
+
+    @Test
+    void manualInvoicePreservesUnknownAndZeroAndIsOwnerScoped() throws Exception {
+        UUID card = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID();
+        String cardBody = "{\"name\":\"Synthetic card\"}";
+        mvc.perform(put("/api/manual-cards/" + card).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cardBody)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-cards/" + card).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cardBody)).andExpect(status().isNoContent());
+        String unknown = "{\"cardId\":\"" + card + "\",\"periodStart\":\"2026-01-01\",\"periodEnd\":\"2026-01-31\",\"dueDate\":\"2026-02-10\",\"totalMinor\":null}";
+        mvc.perform(put("/api/manual-invoices/" + first).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unknown)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/manual-invoices/" + first).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unknown)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-invoices/" + first).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unknown)).andExpect(status().isNoContent());
+        String zero = unknown.replace("2026-01-01", "2026-02-01").replace("2026-01-31", "2026-02-28").replace("2026-02-10", "2026-03-10").replace("null", "0");
+        mvc.perform(put("/api/manual-invoices/" + second).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(zero)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/manual-invoices").with(user(alice))).andExpect(jsonPath("$.invoices[0].totalMinor").doesNotExist()).andExpect(jsonPath("$.invoices[1].totalMinor").value(0));
+        mvc.perform(get("/api/manual-invoices").with(user(bob))).andExpect(jsonPath("$.invoices.length()").value(0));
+        mvc.perform(put("/api/manual-invoices/" + first).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unknown.replace("null", "123"))).andExpect(status().isConflict());
+        mvc.perform(put("/api/manual-invoices/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(zero.replace("\"totalMinor\":0", "\"totalMinor\":1.5"))).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/manual-invoices/" + UUID.randomUUID()).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(zero)).andExpect(status().isForbidden());
+        UUID canceled = UUID.randomUUID();
+        mvc.perform(put("/api/manual-finance-operations/" + canceled + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/manual-finance-operations/" + canceled).with(user(bob))).andExpect(status().isNotFound());
+        mvc.perform(put("/api/manual-cards/" + canceled).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cardBody)).andExpect(status().isConflict());
+        String overlapping = unknown.replace("2026-01-01", "2026-01-15").replace("2026-01-31", "2026-02-05");
+        mvc.perform(put("/api/manual-invoices/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(overlapping)).andExpect(status().isConflict());
+    }
 
     @Test
     void cancellationAndLateLinkAreSerializedByOperationId() throws Exception {

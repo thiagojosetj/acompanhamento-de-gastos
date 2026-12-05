@@ -63,6 +63,28 @@
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
         <ul id="budget-list" class="category-list"></ul>
       </section>
+      <section class="panel category-report" aria-labelledby="invoice-heading">
+        <h2 id="invoice-heading">Cartões e faturas manuais</h2>
+        <p>Informe somente apelidos de cartão, sem números ou credenciais. Período, vencimento e valor são informados manualmente; a lista de compras pode estar incompleta. Valor desconhecido é diferente de zero. Não inferimos pagamento nem saldo.</p>
+        <button type="button" class="text-button" id="invoice-refresh">Atualizar cartões e faturas</button>
+        <button type="button" class="text-button" id="invoice-cancel-pending" hidden>Cancelar tentativa pendente</button>
+        <button type="button" class="text-button" id="invoice-retry-delete" hidden>Repetir desvinculação pendente</button>
+        <p id="invoice-status" role="status"></p>
+        <form id="card-form" class="entry-form">
+          <label for="card-name">Apelido do cartão</label><input id="card-name" maxlength="120" required>
+          <button type="submit" class="button primary">Adicionar cartão</button>
+        </form>
+        <form id="invoice-form" class="entry-form">
+          <label for="invoice-card">Cartão</label><select id="invoice-card" required></select>
+          <label for="invoice-start">Início do período</label><input id="invoice-start" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-end">Fim do período</label><input id="invoice-end" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-due">Vencimento informado</label><input id="invoice-due" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-total">Valor informado (R$, deixe vazio se desconhecido)</label><input id="invoice-total" inputmode="decimal">
+          <button type="submit" class="button primary">Adicionar fatura</button>
+        </form>
+        <p id="invoice-message" class="message" role="alert"></p>
+        <ul id="invoice-list" class="category-list"></ul>
+      </section>
       <section class="panel category-report" aria-labelledby="installment-heading">
         <h2 id="installment-heading">Compras parceladas previstas</h2>
         <p>Parcelas são projeções separadas dos lançamentos realizados. A data informada é uma referência mensal, não o vencimento da fatura. O restante em centavos é distribuído nas primeiras parcelas; meses curtos usam o último dia. Vincule uma parcela a uma compra de cartão do mesmo valor já registrada no mês selecionado. O vínculo não cria lançamento nem indica pagamento de fatura. Para editar ou excluir a compra, primeiro desvincule a parcela. Ainda não é possível editar ou desativar planos.</p>

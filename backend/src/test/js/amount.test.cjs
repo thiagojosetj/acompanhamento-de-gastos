@@ -18,6 +18,96 @@ const context = vm.createContext({document, fetch: () => new Promise(() => {}), 
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+test("card write preserves text changed while the digest is pending", async () => {
+  const controls = new Map(), storage = new Map(); let release;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  document.getElementById("card-name").value = "Synthetic";
+  document.getElementById("card-form").reset = () => { document.getElementById("card-name").value = ""; };
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") return {ok: true, status: 204};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
+    return new Promise(() => {});
+  };
+  const crypto = {randomUUID: () => key, subtle: {digest: async () => new Promise((resolve) => { release = resolve; })}};
+  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto}));
+  await app.load();
+  const pending = app.write("CARD", null, {name: "Synthetic"});
+  await new Promise((resolve) => setImmediate(resolve));
+  document.getElementById("card-name").value = "New text";
+  release(new Uint8Array(32).buffer); await pending;
+  assert.equal(document.getElementById("card-name").value, "New text");
+});
+
+test("invoice display distinguishes unknown total and informed zero without assuming coverage", async () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null, items: []};
+  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice, {...invoice, id: "id2", totalMinor: 0}]})} : new Promise(() => {});
+  const localStorage = {getItem: () => null};
+  const load = vm.runInContext(source + "\n;loadInvoices", vm.createContext({document, URLSearchParams, localStorage, fetch}));
+  await load();
+  const rows = document.getElementById("invoice-list").children;
+  assert.match(rows[0].children[0].textContent, /valor desconhecido.*cobertura e pagamento desconhecidos/);
+  assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00.*cobertura e pagamento desconhecidos/);
+});
+
+for (const changed of [false, true]) test(`confirmed card creation ${changed ? "preserves changed form" : "clears unchanged form"}`, async () => {
+  const controls = new Map(), storage = new Map(); let created = false;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  document.getElementById("card-name").value = "Synthetic card";
+  document.getElementById("card-form").reset = () => { document.getElementById("card-name").value = ""; };
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { created = true; throw new Error("lost"); }
+    if (url.startsWith("/api/manual-finance-operations/")) return {ok: true, status: 200, json: async () => ({status: "CARD"})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: created ? [{id: key, name: "Synthetic card"}] : [], invoices: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  await app.load(); await app.write("CARD", null, {name: "Synthetic card"});
+  if (changed) document.getElementById("card-name").value = "New card";
+  await app.load();
+  assert.equal(document.getElementById("card-name").value, changed ? "New card" : "");
+  assert.match(document.getElementById("invoice-message").textContent, /Cartão anterior confirmado/);
+});
+
+test("invoice operation survives reload and rejects different payload", async () => {
+  const storage = new Map(), sent = []; let first = true;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
+    if (url.startsWith("/api/manual-finance-operations/")) return {ok: false, status: 404};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  }
+  const body = {cardId: "synthetic-card", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: 0};
+  let app = make(); await app.load(); await app.write("INVOICE", null, body);
+  assert.match([...storage.values()][0], new RegExp(`^INVOICE:${key}:[0-9a-f]{64}$`));
+  app = make(); await app.load(); await app.write("INVOICE", null, {...body, totalMinor: 1});
+  assert.equal(sent.length, 1);
+  app = make(); await app.load(); await app.write("INVOICE", null, body);
+  assert.deepEqual(sent, [`/api/manual-invoices/${key}`, `/api/manual-invoices/${key}`]);
+  assert.equal(storage.size, 0);
+});
+
 test("lost installment link reuses opaque operation after reload", async () => {
   const storage = new Map(), paths = []; let first = true;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }

@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Cartões e faturas manuais em preparação
+
+A worktree `gastos-faturas` prepara cartões por apelido e faturas com período e vencimento informados. O valor manual em BRL admite zero e desconhecido; a lista não presume cobertura completa, pagamento ou saldo. Períodos inclusivos do mesmo cartão não podem se sobrepor. Uma compra de cartão existente pode ser vinculada sem gerar lançamento ou alterar totais; antes de editar ou excluir a compra, é preciso desvinculá-la.
+
+As operações usam UUID, recibo e cancelamento durável; o navegador guarda identificadores opacos e compromissos criptográficos, sem valores ou descrições em texto, e coordena abas. A seleção oferece compras do mês exibido. Cartões não têm vínculo com conta nesta fatia, e não há edição de cartão/fatura, quitação ou relatório por vencimento. Seis testes PostgreSQL sintéticos dirigidos passaram para isolamento, datas, valor desconhecido/zero, concorrência, vínculo e migração. A revisão independente identificou e confirmou correções para períodos sobrepostos e respostas perdidas.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 133 testes Java, 43 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 843 mutações, com 712 eliminadas, três timeouts, 106 sobreviventes e 22 sem cobertura.
+
 ## Vínculo de parcelas em preparação
 
 A worktree `gastos-confirmar-parcelas` prepara o vínculo explícito de uma parcela prevista a uma compra de cartão já registrada, do mesmo usuário e valor. A data da parcela permanece uma referência e não limita a data da compra. O vínculo não cria lançamentos nem altera totais. Índices impedem vincular a mesma parcela ou lançamento duas vezes; o histórico preserva desvinculações. A edição e a exclusão de lançamento vinculado são bloqueadas até sua desvinculação explícita, sob a mesma trava.
