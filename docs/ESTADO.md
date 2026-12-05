@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Contas e carteiras manuais em preparação
+
+A worktree `codex/contas-manuais`, baseada em `9eec43f`, prepara cadastro, renomeação e exclusão de contas e carteiras por proprietário. Nenhum saldo é calculado ou presumido. A API informa `UNKNOWN` e a interface mostra saldo desconhecido. A V13 preserva lançamentos antigos sem conta e protege associações com FK composta. A associação é separada da criação, usa revisão otimista e preserva a repetição idempotente. Uma conta com referências, inclusive a lançamentos excluídos logicamente, não pode ser excluída.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para atualização V12–V13, isolamento, CSRF, idempotência e associações concorrentes. O backup sintético restaurou uma conta associada. A revisão independente identificou e confirmou correções de concorrência na interface.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 103 testes Java, 18 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 550 mutações, com 471 eliminadas, três timeouts, 59 sobreviventes e 17 sem cobertura. A correção final afetou apenas JavaScript durante o portão. Sintaxe e 18 testes JS foram repetidos após a alteração.
+
 ## Subcategorias em preparação
 
 A worktree `codex/subcategorias`, baseada em `58bbe97`, prepara categorias principais e subcategorias de um nível. A V12 mantém as categorias anteriores como raízes. A FK composta por proprietário impede pai de outro usuário e exclusão de categoria com filhos. A aplicação serializa alterações da hierarquia por proprietário e recusa ciclos e profundidade adicional. Alterações diretas no banco não passam por essa validação da aplicação.

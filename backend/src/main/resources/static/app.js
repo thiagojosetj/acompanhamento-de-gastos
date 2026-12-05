@@ -20,6 +20,11 @@ let pendingSubmission = null;
 let editingEntry = null;
 let submissionInProgress = false;
 let categories = null;
+let accounts = null;
+let accountVersion = 0;
+const uncertainAccounts = new Set();
+const pendingAccountAssignments = new Set();
+const pendingAccountMutations = new Set();
 let categoryVersion = 0;
 let sessionVersion = 0;
 const uncertainCategories = new Set();
@@ -72,6 +77,15 @@ function showLogin() {
   requestVersion++;
   authenticated = false;
   categories = null;
+  accounts = null;
+  accountVersion++;
+  uncertainAccounts.clear();
+  pendingAccountAssignments.clear();
+  pendingAccountMutations.clear();
+  byId("account-list").replaceChildren();
+  byId("account-name").value = "";
+  byId("account-message").textContent = "";
+  byId("accounts-status").textContent = "";
   categoryVersion++;
   sessionVersion++;
   uncertainCategories.clear();
@@ -186,6 +200,44 @@ function renderTransactions(items) {
       }
     });
     details.append(category);
+    const account = document.createElement("select");
+    account.className = "transaction-category";
+    account.setAttribute("aria-label", `Conta ou carteira de ${item.description}`);
+    const missingAccount = item.accountId && accounts && !accounts.some((entry) => entry.id === item.accountId);
+    const noAccount = document.createElement("option"); noAccount.value = "";
+    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accounts === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
+    account.append(noAccount);
+    for (const entry of accounts || []) {
+      const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; account.append(option);
+    }
+    account.value = uncertainAccounts.has(String(item.id)) || missingAccount ? "" : item.accountId || "";
+    account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+    account.addEventListener("change", async () => {
+      account.disabled = true;
+      const session = sessionVersion;
+      uncertainAccounts.add(String(item.id));
+      pendingAccountAssignments.add(String(item.id));
+      requestVersion++;
+      byId("loading").hidden = true;
+      try {
+        const response = await send(`/api/accounts/transaction/${encodeURIComponent(item.id)}`, "PUT",
+          JSON.stringify({accountId: account.value || null, revision: item.revision}), "application/json");
+        if (session !== sessionVersion) return;
+        if (response.status === 401) { showLogin(); return; }
+        if (!response.ok) throw new Error("Conta não confirmada");
+        pendingAccountAssignments.delete(String(item.id));
+        await loadMonth();
+      } catch (error) {
+        if (session !== sessionVersion) return;
+        pendingAccountAssignments.delete(String(item.id));
+        uncertainAccounts.add(String(item.id));
+        requestVersion++;
+        byId("loading").hidden = true;
+        showError("Não foi possível confirmar a conta. Atualize a lista antes de tentar novamente.");
+        applyTransactionFilters();
+      }
+    });
+    details.append(account);
     const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
     const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
     remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
@@ -257,11 +309,15 @@ async function loadMonth() {
     for (const id of uncertainCategories) {
       if (!pendingCategoryAssignments.has(id)) uncertainCategories.delete(id);
     }
+    for (const id of uncertainAccounts) {
+      if (!pendingAccountAssignments.has(id)) uncertainAccounts.delete(id);
+    }
     applyTransactionFilters();
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
     loadCategories();
+    loadAccounts();
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
@@ -272,6 +328,99 @@ async function loadMonth() {
     if (version === requestVersion) byId("loading").hidden = true;
   }
 }
+
+async function loadAccounts() {
+  const version = ++accountVersion;
+  const session = sessionVersion;
+  if (pendingAccountMutations.size) return;
+  try {
+    const response = await fetch("/api/accounts", {cache: "no-store"});
+    if (version !== accountVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Contas indisponíveis");
+    const loaded = await response.json();
+    if (version !== accountVersion || session !== sessionVersion) return;
+    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string" || !["ACCOUNT", "WALLET"].includes(item.kind) || item.balanceStatus !== "UNKNOWN")) {
+      throw new Error("Resposta de contas inválida");
+    }
+    accounts = loaded;
+    byId("accounts-status").textContent = "";
+    renderAccounts();
+    applyTransactionFilters();
+  } catch (error) {
+    if (version !== accountVersion || session !== sessionVersion) return;
+    accounts = null;
+    byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
+    byId("account-list").replaceChildren();
+    applyTransactionFilters();
+  }
+}
+
+function renderAccounts() {
+  const rows = accounts.map((account) => {
+    const row = document.createElement("li"); row.className = "category-item";
+    const label = document.createElement("span");
+    label.textContent = `${account.name} · ${account.kind === "ACCOUNT" ? "Conta" : "Carteira"} · Saldo desconhecido`;
+    const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button";
+    edit.textContent = "Renomear"; edit.setAttribute("aria-label", `Renomear ${account.name}`);
+    edit.addEventListener("click", async () => {
+      const name = window.prompt("Novo nome", account.name);
+      if (name !== null) await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}`, "PUT", {name, kind: account.kind});
+    });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button";
+    remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${account.name}`);
+    remove.addEventListener("click", async () => {
+      if (window.confirm("Excluir esta conta? Contas usadas em lançamentos não podem ser excluídas.")) {
+        await changeAccount(`/api/accounts/${encodeURIComponent(account.id)}`, "DELETE");
+      }
+    });
+    row.append(label, edit, remove);
+    return row;
+  });
+  byId("account-list").replaceChildren(...rows);
+}
+
+async function changeAccount(url, method, payload) {
+  const message = byId("account-message");
+  const session = sessionVersion;
+  const operation = Symbol("account mutation");
+  pendingAccountMutations.add(operation);
+  message.textContent = "";
+  accountVersion++;
+  accounts = null;
+  byId("accounts-status").textContent = "Confirmando contas. Atualize a lista se necessário.";
+  byId("account-list").replaceChildren();
+  applyTransactionFilters();
+  try {
+    const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    pendingAccountMutations.delete(operation);
+    accountVersion++;
+    if (response.status === 409) {
+      message.textContent = "Nome já utilizado ou conta em uso.";
+      loadAccounts();
+      return;
+    }
+    if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
+    if (payload && method === "POST" && byId("account-name").value === payload.name) byId("account-name").value = "";
+    await loadMonth();
+  } catch (error) {
+    if (session === sessionVersion) {
+      pendingAccountMutations.delete(operation);
+      accountVersion++;
+      accounts = null;
+      byId("account-list").replaceChildren();
+      applyTransactionFilters();
+      message.textContent = "Não foi possível confirmar a alteração da conta. Atualize a lista.";
+    }
+  }
+}
+
+byId("account-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await changeAccount("/api/accounts", "POST", {name: byId("account-name").value, kind: byId("account-kind").value});
+});
 
 async function loadCategories() {
   const version = ++categoryVersion;

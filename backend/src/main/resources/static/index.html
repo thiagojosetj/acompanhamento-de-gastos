@@ -85,6 +85,18 @@
             </form>
             <ul id="category-list" class="category-list"></ul>
           </section>
+          <section class="categories-panel" aria-labelledby="accounts-heading">
+            <h2 id="accounts-heading">Contas e carteiras</h2>
+            <p>O saldo de cada conta ainda não foi informado.</p>
+            <p id="accounts-status" class="message" role="status"></p>
+            <form id="account-form" class="entry-form">
+              <label for="account-name">Nome</label><input id="account-name" maxlength="80" required>
+              <label for="account-kind">Tipo</label><select id="account-kind"><option value="ACCOUNT">Conta</option><option value="WALLET">Carteira</option></select>
+              <button type="submit" class="button primary">Adicionar</button>
+              <p id="account-message" class="message" role="alert"></p>
+            </form>
+            <ul id="account-list" class="category-list"></ul>
+          </section>
         </section>
       </div>
       <footer><span>✳ &nbsp; Seu dinheiro merece atenção.</span><span>Clara · Organização financeira pessoal</span></footer>

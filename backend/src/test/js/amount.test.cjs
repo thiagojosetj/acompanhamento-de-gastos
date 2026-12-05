@@ -139,6 +139,149 @@ test("category selection sends the displayed revision and reloads the list", asy
   assert.deepEqual(requests[0].body, {categoryId: "category-id", revision: 3});
 });
 
+test("account selection retains uncertainty after a lost response and filtering", async () => {
+  const controls = new Map();
+  let sent;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const item = {id: "synthetic-id", description: "Café", date: "2026-12-01", amountMinor: 1000,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 2, categoryId: null, accountId: null};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { sent = JSON.parse(options.body); throw new Error("synthetic lost response"); }
+    if (url === "/api/categories") return {ok: true, json: async () => []};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN"}]};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  vm.runInContext(source, isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  let selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
+  selector.value = "account-id";
+  await selector.listeners.change();
+  assert.deepEqual(sent, {accountId: "account-id", revision: 2});
+  fakeDocument.getElementById("search-transactions").listeners.input();
+  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
+  assert.equal(selector.disabled, true);
+  assert.equal(selector.children[0].textContent, "Conta não confirmada");
+  assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
+  assert.match(fakeDocument.getElementById("account-list").children[0].children[0].textContent, /Saldo desconhecido/);
+});
+
+test("a pending account creation does not erase a newer name", async () => {
+  const controls = new Map();
+  let finishPost;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") return new Promise((resolve) => { finishPost = resolve; });
+    return new Promise(() => {});
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  vm.runInContext(source, isolated);
+  const name = fakeDocument.getElementById("account-name");
+  name.value = "Primeira";
+  fakeDocument.getElementById("account-kind").value = "ACCOUNT";
+  fakeDocument.getElementById("account-form").listeners.submit({preventDefault() {}});
+  await new Promise((resolve) => setImmediate(resolve));
+  name.value = "Segunda";
+  finishPost({ok: true, status: 201});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(name.value, "Segunda");
+});
+
+test("an account refresh during a lost write cannot confirm stale accounts", async () => {
+  const controls = new Map();
+  let failPost;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const item = {id: "synthetic-id", description: "Café", date: "2026-12-01", amountMinor: 1000,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 0, accountId: "account-id"};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") return new Promise((resolve, reject) => { failPost = reject; });
+    if (url === "/api/categories") return {ok: true, json: async () => []};
+    if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN"}]};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const refreshAccounts = vm.runInContext(source + "\n;loadAccounts", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  fakeDocument.getElementById("account-name").value = "Nova";
+  fakeDocument.getElementById("account-kind").value = "ACCOUNT";
+  const pending = fakeDocument.getElementById("account-form").listeners.submit({preventDefault() {}});
+  await new Promise((resolve) => setImmediate(resolve));
+  await refreshAccounts();
+  failPost(new Error("synthetic lost response"));
+  await pending;
+  fakeDocument.getElementById("search-transactions").listeners.input();
+  const selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
+  assert.equal(selector.disabled, true);
+  assert.equal(selector.children[0].textContent, "Conta indisponível");
+  assert.match(fakeDocument.getElementById("account-message").textContent, /confirmar/);
+});
+
+test("unavailable account data leaves monthly totals visible and ignores a late response after logout", async () => {
+  const controls = new Map();
+  let finishAccount;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const item = {id: "synthetic-id", description: "Café", date: "2026-12-01", amountMinor: 1000,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 0, accountId: "account-id"};
+  const fakeFetch = async (url) => {
+    if (url === "/api/categories") return {ok: true, json: async () => []};
+    if (url === "/api/accounts") return new Promise((resolve) => { finishAccount = resolve; });
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const logout = vm.runInContext(source + "\n;showLogin", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
+  const selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[3];
+  assert.equal(selector.disabled, true);
+  assert.equal(selector.children[0].textContent, "Conta indisponível");
+  logout();
+  finishAccount({ok: true, json: async () => [{id: "account-id", name: "Conta antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN"}]});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fakeDocument.getElementById("account-list").children.length, 0);
+});
+
 test("a category outage preserves transactions and an uncertain assignment stays disabled", async () => {
   const controls = new Map();
   let categoriesAvailable = false;

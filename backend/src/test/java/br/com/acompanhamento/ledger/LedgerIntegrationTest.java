@@ -31,6 +31,7 @@ class LedgerIntegrationTest {
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
     @Autowired CategoryController categories;
+    @Autowired AccountController accounts;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -39,6 +40,83 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void accountsAreOwnerScopedAndPreserveCreationRetry() throws Exception {
+        mvc.perform(post("/api/accounts").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("null"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/transaction/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("null")).andExpect(status().isBadRequest());
+        String key = UUID.randomUUID().toString();
+        String original = entry("EXPENSE", 1250);
+        String transaction = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(transaction, "$.id");
+        String result = mvc.perform(post("/api/accounts").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Carteira\",\"kind\":\"WALLET\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String account = com.jayway.jsonpath.JsonPath.read(result, "$.id");
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN"));
+        String assignment = "{\"accountId\":\"" + account + "\",\"revision\":0}";
+        String other = mvc.perform(post("/api/transactions").with(user(bob)).with(csrf())
+                .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String bobId = com.jayway.jsonpath.JsonPath.read(other, "$.id");
+        mvc.perform(get("/api/accounts").with(user(bob))).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(put("/api/accounts/transaction/" + id).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(assignment))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/accounts/transaction/" + bobId).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(assignment))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/accounts/transaction/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(assignment))
+                .andExpect(status().isNoContent());
+        mvc.perform(put("/api/accounts/transaction/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(assignment))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.transactions[0].accountId").value(account));
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(original)).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(delete("/api/accounts/" + account).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(put("/api/accounts/" + account).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Bolsa\",\"kind\":\"WALLET\"}")).andExpect(status().isNoContent());
+        mvc.perform(put("/api/accounts/transaction/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"accountId\":null,\"revision\":1}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/accounts/" + account).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void concurrentAccountAssignmentsRespectRevision() throws Exception {
+        UUID transaction = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT'), (?, ?, ?, 'WALLET')",
+                first, alice, "first", second, alice, "second");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> assignFirst = () -> assignAccount(transaction, first, start);
+            java.util.concurrent.Callable<Integer> assignSecond = () -> assignAccount(transaction, second, start);
+            var one = pool.submit(assignFirst);
+            var two = pool.submit(assignSecond);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409),
+                    java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int assignAccount(UUID transaction, UUID account, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try {
+            accounts.assign(transaction, new AccountController.Assignment(account, 0L), () -> alice);
+            return 204;
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
 
     @Test
     void categoryHierarchyRejectsCyclesAndOtherOwners() throws Exception {
