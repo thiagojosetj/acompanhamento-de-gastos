@@ -36,12 +36,14 @@ const pendingCategoryAssignments = new Set();
 const uncertainParents = new Set();
 const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
+let categoryOutcomeUnknown = false;
 const pendingBudgetMutations = new Set();
+let budgetOutcomeUnknown = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
 let editingRecurrence = null;
 let recurrencePendingCreate = null;
-let recurrenceWriting = false;
+let recurrenceWriting = false, recurrenceOutcomeUnknown = false;
 let installmentVersion = 0;
 let installmentPending = null;
 let installmentWriting = false;
@@ -133,11 +135,13 @@ function formatBigCents(cents) {
 }
 
 let goalVersion = 0, editingGoal = null, goalCreateReady = true;
+let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
 let transferVersion = 0;
 let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundAmountTouched = false, refundConfirmedNotice = false;
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false;
   clearGoals(""); editingGoal = null; goalCreateReady = true;
   for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
@@ -467,6 +471,7 @@ function renderBudgets(budgets, groups, month) {
 async function saveBudget(month, categoryId, amountMinor, revision) {
   const session = sessionVersion;
   const operation = Symbol("budget mutation");
+  let definiteRejection = false;
   pendingBudgetMutations.add(operation);
   markBudgetUncertain();
   requestVersion++;
@@ -476,12 +481,14 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
       JSON.stringify({amountMinor, revision}), "application/json");
     if (session !== sessionVersion) return;
     if (response.status === 401) { showLogin(); return; }
+    definiteRejection = [400, 403, 404, 409, 413, 415].includes(response.status);
     if (!response.ok) throw new Error("Orçamento não confirmado.");
     pendingBudgetMutations.delete(operation);
     await loadMonth();
   } catch (error) {
     if (session !== sessionVersion) return;
     pendingBudgetMutations.delete(operation);
+    if (!definiteRejection) budgetOutcomeUnknown = true;
     requestVersion++;
     byId("loading").hidden = true;
     markBudgetUncertain();
@@ -971,6 +978,7 @@ async function writeRecurrence(id, payload) {
   } catch (error) {
     if (session !== sessionVersion) return;
     recurrenceVersion++;
+    recurrenceOutcomeUnknown = true;
     message.textContent = "Não foi possível confirmar a recorrência. Confira a lista antes de alterar os dados ou reenviar.";
   } finally {
     if (session === sessionVersion) {
@@ -1728,8 +1736,9 @@ function renderCategories() {
       parent.disabled = true;
       const session = sessionVersion;
       const selectedParent = parent.value || null;
+      let definiteRejection = false;
       uncertainParents.add(category.id);
-      pendingParents.add(category.id);
+      clearGoalHistory(); pendingParents.add(category.id);
       markCategoryReportUncertain();
       requestVersion++;
       byId("loading").hidden = true;
@@ -1739,6 +1748,7 @@ function renderCategories() {
           JSON.stringify({parentId: selectedParent}), "application/json");
         if (session !== sessionVersion) return;
         if (response.status === 401) { showLogin(); return; }
+        definiteRejection = [400, 403, 404, 409, 413, 415].includes(response.status);
         if (!response.ok) throw new Error("Categoria principal não confirmada. Atualize a lista.");
         categoryVersion++;
         pendingParents.delete(category.id);
@@ -1746,6 +1756,7 @@ function renderCategories() {
       } catch (error) {
         if (session !== sessionVersion) return;
         pendingParents.delete(category.id);
+        if (!definiteRejection) categoryOutcomeUnknown = true;
         uncertainParents.add(category.id);
         categoryVersion++;
         requestVersion++;
@@ -1784,6 +1795,7 @@ async function changeCategory(url, method, payload) {
   const message = byId("category-message");
   const session = sessionVersion;
   const operation = Symbol("category mutation");
+  let definiteRejection = false;
   pendingCategoryMutations.add(operation);
   markCategoryReportUncertain();
   requestVersion++;
@@ -1795,6 +1807,7 @@ async function changeCategory(url, method, payload) {
     if (response.status === 401) { showLogin(); return; }
     pendingCategoryMutations.delete(operation);
     requestVersion++;
+    definiteRejection = [400, 403, 404, 409, 413, 415].includes(response.status);
     if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou com histórico de orçamento/estorno, ou hierarquia inválida.");
     if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
     byId("category-name").value = "";
@@ -1803,6 +1816,7 @@ async function changeCategory(url, method, payload) {
   } catch (error) {
     if (session === sessionVersion) {
       pendingCategoryMutations.delete(operation);
+      if (!definiteRejection) categoryOutcomeUnknown = true;
       requestVersion++;
       byId("loading").hidden = true;
       message.textContent = error.message || "Não foi possível confirmar a alteração.";
@@ -2095,6 +2109,7 @@ byId("filter-kind").addEventListener("change", applyTransactionFilters);
 loadMonth();
 
 function clearGoals(message) {
+  clearGoalHistory();
   goalVersion++; byId("goal-list").replaceChildren(); byId("goal-status").textContent = message;
 }
 function goalCents(raw, allowZero) {
@@ -2115,6 +2130,7 @@ function goalPayload(action, archived) {
   return body;
 }
 async function loadGoals(recovery = false) {
+  clearGoalHistory();
   const version = ++goalVersion, session = sessionVersion, owner = ledgerOwnerToken;
   const pending = recovery && owner ? localStorage.getItem(`gastos-ledger-operation:${owner}`) : null;
   if (!owner || (ledgerHasPendingOperation() && !(pending && pending.startsWith("GOAL_UPDATE:")))) return;
@@ -2134,7 +2150,9 @@ async function loadGoals(recovery = false) {
       edit.addEventListener("click", () => { if (editingGoal || ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"].some(id => byId(id).value.trim())) { byId("goal-status").textContent = "Conclua a edição em andamento ou limpe o formulário antes de editar outra meta."; return; } editingGoal = g; byId("goal-name").value = g.name; byId("goal-target").value = goalValue(g.targetMinor); byId("goal-deadline").value = g.deadline || ""; byId("goal-progress").value = g.progressMinor === null ? "" : goalValue(g.progressMinor); byId("goal-progress-date").value = g.progressDate || ""; byId("goal-submit").textContent = "Salvar meta"; byId("goal-cancel-edit").hidden = false; byId("goal-name").focus(); });
       const archive = document.createElement("button"); archive.type = "button"; archive.textContent = g.archived ? "Reativar" : "Arquivar"; archive.setAttribute("aria-label", `${archive.textContent} meta ${g.name}`);
       archive.addEventListener("click", () => { if (editingGoal) { byId("goal-status").textContent = "Conclua ou cancele a edição em andamento."; return; } return saveGoal({action:"GOAL_UPDATE", goalId:g.id, revision:g.revision, name:g.name, targetMinor:g.targetMinor, deadline:g.deadline, progressMinor:g.progressMinor, progressDate:g.progressDate, archived:!g.archived}); });
-      row.append(label, edit, archive); return row;
+      const history = document.createElement("button"); history.type = "button"; history.textContent = "Ver histórico"; history.setAttribute("aria-label", `Ver histórico da meta ${g.name}`);
+      history.addEventListener("click", () => { if (goalHistoryBlocked()) { byId("goal-status").textContent = "Histórico indisponível enquanto houver operação não confirmada detectada neste navegador."; return; } goalHistoryId = g.id; goalHistoryCursors = []; goalHistoryBefore = null; loadGoalHistory(); });
+      row.append(label, edit, archive, history); return row;
     });
     byId("goal-list").replaceChildren(...rows); byId("goal-status").textContent = pending ? "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores; ou cancele a operação pendente." : !goalCreateReady ? "Meta anterior confirmada. Altere os dados antes de registrar outra." : goals.length ? "Valores informados manualmente." : "Nenhuma meta manual cadastrada.";
   } catch (error) { if (version === goalVersion && session === sessionVersion) clearGoals(error.message || "Metas indisponíveis."); }
@@ -2163,4 +2181,63 @@ byId("goal-form").addEventListener("submit", async event => {
   event.preventDefault();
   try { if (!editingGoal && !goalCreateReady) throw new Error("Altere os dados antes de adicionar outra meta."); await saveGoal(goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false)); }
   catch (error) { byId("goal-status").textContent = error.message; }
+});
+
+function clearGoalHistory() {
+  goalHistoryVersion++; goalHistoryId = null; goalHistoryCursors = []; goalHistoryBefore = null; goalHistoryNext = null;
+  byId("goal-history").hidden = true; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "";
+  byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
+}
+async function loadGoalHistory() {
+  const version = ++goalHistoryVersion, session = sessionVersion, owner = ledgerOwnerToken, id = goalHistoryId, before = goalHistoryBefore;
+  if (!owner || !id || goalHistoryBlocked()) { clearGoalHistory(); return; }
+  const valid = () => version === goalHistoryVersion && session === sessionVersion && owner === ledgerOwnerToken && id === goalHistoryId && before === goalHistoryBefore && !goalHistoryBlocked();
+  byId("goal-history").hidden = false; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "Carregando histórico…";
+  byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
+  try {
+    const response = await fetch(`/api/goals/${encodeURIComponent(id)}/history${before === null ? "" : `?before=${encodeURIComponent(before)}`}`, {cache:"no-store"});
+    if (!valid()) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Histórico indisponível. Tente novamente.");
+    const page = await response.json(); if (!valid()) return;
+    if (!Array.isArray(page.items) || page.items.length > 20 || (page.nextBefore !== null && (typeof page.nextBefore !== "string" || !/^(0|[1-9]\d{0,18})$/.test(page.nextBefore)))) throw new Error("Resposta de histórico inválida.");
+    const rows = page.items.map(item => {
+      if (typeof item.name !== "string" || item.currency !== "BRL" || !/^(0|[1-9]\d{0,18})$/.test(item.revision) || !/^[1-9]\d{0,18}$/.test(item.targetMinor) || (item.progressMinor !== null && !/^(0|[1-9]\d{0,18})$/.test(item.progressMinor)) || typeof item.archived !== "boolean" || typeof item.recordedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(item.recordedAt) || (item.deadline !== null && !/^\d{4}-\d{2}-\d{2}$/.test(item.deadline)) || (item.progressDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(item.progressDate)) || ((item.progressMinor === null) !== (item.progressDate === null))) throw new Error("Resposta de histórico inválida.");
+      const row = document.createElement("li");
+      row.textContent = `Revisão ${item.revision} · registrada ${item.recordedAt} (UTC) · ${item.name} · alvo ${formatBigCents(BigInt(item.targetMinor))} · ${item.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(item.progressMinor))} em ${item.progressDate}`} · ${item.deadline === null ? "sem prazo" : `prazo ${item.deadline}`} · ${item.archived ? "arquivada" : "ativa"}`;
+      return row;
+    });
+    byId("goal-history-list").replaceChildren(...rows); goalHistoryNext = page.nextBefore;
+    byId("goal-history-status").textContent = rows.length ? "Revisões apresentadas da mais recente para a mais antiga." : "Nenhuma revisão nesta página.";
+    byId("goal-history-prev").disabled = goalHistoryCursors.length === 0; byId("goal-history-next").disabled = goalHistoryNext === null;
+  } catch (error) { if (valid()) { byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = error.message || "Histórico indisponível."; } }
+}
+byId("goal-history-next").addEventListener("click", () => { if (goalHistoryNext === null) return; goalHistoryCursors.push(goalHistoryBefore); goalHistoryBefore = goalHistoryNext; loadGoalHistory(); });
+byId("goal-history-prev").addEventListener("click", () => { if (!goalHistoryCursors.length) return; goalHistoryBefore = goalHistoryCursors.pop(); loadGoalHistory(); });
+byId("goal-history-close").addEventListener("click", clearGoalHistory);
+
+function goalHistoryBlocked() {
+  if (goalHistoryWrites || ledgerHasPendingOperation() || pendingLedgerMutations.size || pendingBudgetMutations.size || budgetOutcomeUnknown || pendingAccountMutations.size || pendingCategoryMutations.size || categoryOutcomeUnknown || pendingParents.size || pendingCategoryAssignments.size || pendingAccountAssignments.size || uncertainParents.size || uncertainCategories.size || uncertainAccounts.size || recurrenceWriting || recurrencePendingCreate || recurrenceOutcomeUnknown) return true;
+  try {
+    for (const prefix of ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"]) {
+      if (ledgerOwnerToken && localStorage.getItem(`${prefix}:${ledgerOwnerToken}`)) return true;
+    }
+    return false;
+  } catch (error) { return true; }
+}
+function guardGoalHistory(write) {
+  return async (...args) => {
+    goalHistoryWrites++; clearGoalHistory();
+    try { return await write(...args); } finally { goalHistoryWrites--; }
+  };
+}
+writeLedgerOperation = guardGoalHistory(writeLedgerOperation);
+changeCategory = guardGoalHistory(changeCategory);
+writeRecurrence = guardGoalHistory(writeRecurrence);
+writeFinance = guardGoalHistory(writeFinance);
+writeInstallment = guardGoalHistory(writeInstallment);
+writeInstallmentLink = guardGoalHistory(writeInstallmentLink);
+saveBudget = guardGoalHistory(saveBudget);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", event => {
+  if (ledgerOwnerToken && typeof event.key === "string" && ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"].some(prefix => event.key === `${prefix}:${ledgerOwnerToken}`)) clearGoalHistory();
 });

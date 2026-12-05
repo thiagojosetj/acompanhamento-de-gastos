@@ -1411,6 +1411,7 @@ test("an uncertain category parent remains unconfirmed after a stale reload", as
   assert.equal(current.children[0].textContent, "Categoria principal não confirmada");
   assert.match(fakeDocument.getElementById("category-message").textContent, /não confirmada/);
   assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
+  assert.equal(vm.runInContext("categoryOutcomeUnknown", isolated), true);
 });
 
 test("a category reload started during a parent change cannot confirm old data", async () => {
@@ -2159,4 +2160,95 @@ test("lost goal create retains authenticated commitment and refuses a changed am
   assert.match([...storage.values()][0],/^GOAL_CREATE:[0-9a-f-]{36}:[0-9a-f]{96}$/);
   await assert.rejects(app.write("GOAL_CREATE",{...body,targetMinor:"200"}),/mesmos dados/);
   assert.equal(writes,1);
+});
+
+test("goal history renders exact values and UTC, then changes pages", async () => {
+  const controls=new Map(), requests=[];
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const row={revision:"2",name:"synthetic",targetMinor:"9007199254740993",deadline:null,progressMinor:"0",progressDate:"2026-12-05",archived:true,recordedAt:"2026-12-05T12:00:00Z",currency:"BRL"};
+  const fetch=async url=>{if(typeof url==="string" && url.includes("/history")){requests.push(url);return {ok:true,json:async()=>({items:[row],nextBefore:requests.length===1?"2":null})};}return new Promise(()=>{});};
+  const isolated=testContext({document,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099'; goalHistoryId='synthetic-id'; ({load:loadGoalHistory})",isolated);
+  await app.load(); assert.match(document.getElementById("goal-history-list").children[0].textContent,/90\.071\.992\.547\.409,93/); assert.match(document.getElementById("goal-history-list").children[0].textContent,/UTC.*progresso manual R\$ 0,00.*arquivada/);
+  await document.getElementById("goal-history-next").listeners.click();
+  assert.match(requests[1],/before=2/);
+});
+
+test("pending operation and logout discard late goal history", async () => {
+  for (const reason of ["pending","logout","switch"]) {
+    const controls=new Map(); let finish;
+    function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+    const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+    const fetch=url=>typeof url==="string"&&url.includes("/history") ? new Promise(resolve=>{finish=resolve;}) : new Promise(()=>{});
+    const isolated=testContext({document,fetch,console,URLSearchParams});
+    const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099'; goalHistoryId='one'; ({load:loadGoalHistory, hide:hideLedgerUntilResolved, logout:showLogin, change:()=>{goalHistoryId='two';clearGoalHistory();}})",isolated);
+    const pending=app.load(); if(reason==="pending")app.hide(); else if(reason==="logout")app.logout(); else app.change();
+    finish({ok:true,json:async()=>({items:[{revision:"0",name:"synthetic",targetMinor:"1",deadline:null,progressMinor:null,progressDate:null,archived:false,recordedAt:"2026-12-05T12:00:00Z",currency:"BRL"}],nextBefore:null})}); await pending;
+    assert.equal(document.getElementById("goal-history").hidden,true,reason); assert.equal(document.getElementById("goal-history-list").children.length,0,reason);
+  }
+});
+
+test("goal history stays hidden while a separate invoice operation is unresolved", async () => {
+  const controls=new Map(), storage=new Map(), token="00000000-0000-4000-8000-000000000099"; let calls=0;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const fetch=()=>{calls++;return new Promise(()=>{});};
+  const isolated=testContext({document,localStorage,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+`\n;ledgerOwnerToken='${token}';invoiceOwnerToken=null;installmentOwnerToken=null;goalHistoryId='goal';({load:loadGoalHistory})`,isolated);
+  const before=calls;
+  for (const prefix of ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"]) {
+    storage.set(`${prefix}:${token}`,"pending"); await app.load(); assert.equal(calls,before,prefix); assert.equal(document.getElementById("goal-history").hidden,true,prefix); storage.delete(`${prefix}:${token}`);
+  }
+});
+
+test("goal history blocks category mutations and an uncertain recurrence in this session", async () => {
+  const controls=new Map(); let calls=0;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const fetch=()=>{calls++;return new Promise(()=>{});};
+  const isolated=testContext({document,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';goalHistoryId='goal';({load:loadGoalHistory, category:()=>pendingParents.add('synthetic'), recurrence:()=>{pendingParents.clear();recurrenceOutcomeUnknown=true;}})",isolated);
+  const before=calls; app.category(); await app.load(); assert.equal(calls,before); assert.equal(document.getElementById("goal-history").hidden,true);
+  app.recurrence(); await app.load(); assert.equal(calls,before); assert.equal(document.getElementById("goal-history").hidden,true);
+});
+
+test("starting a category mutation invalidates an earlier goal history response", async () => {
+  const controls=new Map(); let finish;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const fetch=url=>typeof url==="string"&&url.includes("/history") ? new Promise(resolve=>{finish=resolve;}) : new Promise(()=>{});
+  const isolated=testContext({document,fetch,console,URLSearchParams});
+  const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';goalHistoryId='goal';({load:loadGoalHistory, change:changeCategory})",isolated);
+  const pending=app.load(); app.change("/api/categories", "POST", {name:"synthetic"});
+  finish({ok:true,json:async()=>({items:[],nextBefore:null})}); await pending;
+  assert.equal(document.getElementById("goal-history").hidden,true);
+  assert.equal(document.getElementById("goal-history-list").children.length,0);
+});
+
+test("lost category response keeps goal history unavailable, but a definite rejection does not", async () => {
+  for (const failure of ["network", "rejection"]) {
+    const controls=new Map();
+    function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+    const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(url==="/api/categories"){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} return new Promise(()=>{});};
+    const isolated=testContext({document,fetch,console,URLSearchParams});
+    const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({change:changeCategory,blocked:goalHistoryBlocked})",isolated);
+    await app.change("/api/categories","PUT",{name:"synthetic"});
+    assert.equal(app.blocked(),failure==="network",failure);
+  }
+});
+
+test("lost budget response keeps goal history unavailable, but a definite rejection does not", async () => {
+  for (const failure of ["network", "rejection"]) {
+    const controls=new Map();
+    function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+    const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.startsWith("/api/budgets/")){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} return new Promise(()=>{});};
+    const isolated=testContext({document,fetch,console,URLSearchParams});
+    const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({save:saveBudget,blocked:goalHistoryBlocked})",isolated);
+    await app.save("2026-12","synthetic",100,0);
+    assert.equal(app.blocked(),failure==="network",failure);
+  }
 });

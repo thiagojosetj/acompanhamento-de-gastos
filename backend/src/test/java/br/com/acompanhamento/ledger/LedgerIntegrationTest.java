@@ -60,6 +60,19 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void goalHistoryPagesByRevisionAndIsOwnerScoped() throws Exception {
+        UUID goal = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_goals(owner_id,id,name,target_minor) VALUES (?,?,?,?)", alice, goal, "synthetic", 9007199254740993L);
+        jdbc.update("INSERT INTO manual_goal_history(owner_id,goal_id,revision,name,target_minor,progress_minor,progress_date,archived,recorded_at) SELECT ?, ?, n, 'synthetic', 9007199254740993, CASE WHEN n=0 THEN NULL ELSE 0 END, CASE WHEN n=0 THEN NULL ELSE DATE '2026-12-05' END, n%2=0, TIMESTAMPTZ '2026-12-05 12:00:00+00' FROM generate_series(0,24) n", alice, goal);
+        mvc.perform(get("/api/goals/" + goal + "/history").with(user(bob))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/goals/" + goal + "/history")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/goals/" + goal + "/history").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andExpect(jsonPath("$.items[0].revision").value("24")).andExpect(jsonPath("$.items[0].targetMinor").value("9007199254740993")).andExpect(jsonPath("$.items[0].recordedAt").value("2026-12-05T12:00:00Z")).andExpect(jsonPath("$.nextBefore").value("5"));
+        jdbc.update("INSERT INTO manual_goal_history(owner_id,goal_id,revision,name,target_minor,archived) VALUES (?,?,25,'synthetic new',1,false)", alice, goal);
+        mvc.perform(get("/api/goals/" + goal + "/history?before=5").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(5)).andExpect(jsonPath("$.items[4].revision").value("0")).andExpect(jsonPath("$.items[4].progressMinor").doesNotExist()).andExpect(jsonPath("$.nextBefore").doesNotExist());
+        mvc.perform(get("/api/goals/" + goal + "/history?before=-1").with(user(alice))).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void cancellationAndLateGoalCreateAreSerialized() throws Exception {
         UUID operation = UUID.randomUUID();
         var start = new java.util.concurrent.CountDownLatch(1);
