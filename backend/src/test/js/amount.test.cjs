@@ -10,7 +10,7 @@ function testContext(values) {
   if (values.fetch && !values.customAccountCommitment) {
     const originalFetch = values.fetch;
     values.fetch = async (url, options = {}) => {
-      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?") || url.includes("/goal-commitment?") || url.includes("/budget-commitment?"))) {
+      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?") || url.includes("/goal-commitment?") || url.includes("/budget-commitment?") || url.includes("/category-commitment?"))) {
         const digest = createHmac("sha256", "synthetic-test-key").update(url.split("-commitment?")[0]).update(options.body || "").digest("hex");
         return {ok: true, json: async () => ({commitment: "0".repeat(32) + digest})};
       }
@@ -1389,7 +1389,7 @@ test("an uncertain category parent remains unconfirmed after a stale reload", as
     getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
     createElement() { return element(); }
   };
-  const entries = [{id: "root", name: "Casa", parentId: null}, {id: "child", name: "Água", parentId: null}];
+  const entries = [{id: "00000000-0000-4000-8000-000000000001", name: "Casa", parentId: null, revision: 0}, {id: "00000000-0000-4000-8000-000000000002", name: "Água", parentId: null, revision: 0}];
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") throw new Error("synthetic lost response");
@@ -1404,16 +1404,13 @@ test("an uncertain category parent remains unconfirmed after a stale reload", as
   delayReload = true;
   const stale = reload();
   const parent = fakeDocument.getElementById("category-list").children[1].children[1];
-  parent.value = "root";
+  parent.value = "00000000-0000-4000-8000-000000000001";
   await parent.listeners.change();
   finishReload({ok: true, json: async () => entries});
   await stale;
-  const current = fakeDocument.getElementById("category-list").children[1].children[1];
-  assert.equal(current.disabled, true);
-  assert.equal(current.children[0].textContent, "Categoria principal não confirmada");
-  assert.match(fakeDocument.getElementById("category-message").textContent, /não confirmada/);
+  assert.equal(fakeDocument.getElementById("category-list").children.length,0);
+  assert.match(fakeDocument.getElementById("category-message").textContent, /não confirmado/);
   assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
-  assert.equal(vm.runInContext("categoryOutcomeUnknown", isolated), true);
 });
 
 test("a category reload started during a parent change cannot confirm old data", async () => {
@@ -1430,7 +1427,7 @@ test("a category reload started during a parent change cannot confirm old data",
     getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
     createElement() { return element(); }
   };
-  const entries = [{id: "root", name: "Casa", parentId: null}, {id: "child", name: "Água", parentId: null}];
+  const entries = [{id: "00000000-0000-4000-8000-000000000001", name: "Casa", parentId: null, revision: 0}, {id: "00000000-0000-4000-8000-000000000002", name: "Água", parentId: null, revision: 0}];
   let monthCalls = 0;
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
@@ -1448,15 +1445,14 @@ test("a category reload started during a parent change cannot confirm old data",
   const reload = vm.runInContext(source + "\n;loadCategories", isolated);
   await new Promise((resolve) => setImmediate(resolve));
   const parent = fakeDocument.getElementById("category-list").children[1].children[1];
-  parent.value = "root";
-  parent.listeners.change();
-  await new Promise((resolve) => setImmediate(resolve));
   const stale = reload();
-  finishPut({ok: true, status: 204});
+  parent.value = "00000000-0000-4000-8000-000000000001";
+  parent.listeners.change();
   await new Promise((resolve) => setImmediate(resolve));
   finishReload({ok: true, json: async () => entries});
   await stale;
-  assert.equal(fakeDocument.getElementById("category-list").children[1].children[1].disabled, true);
+  assert.equal(fakeDocument.getElementById("category-list").children.length, 0);
+  finishPut({ok: true, status: 204});
 });
 
 test("local validation reports the invalid value before sending a transaction", async () => {
@@ -2296,4 +2292,78 @@ test("two tabs serialize budget submission and cannot replace a pending payload"
   const first=a.write("BUDGET_SET",body); while(!finish)await new Promise(resolve=>setImmediate(resolve));
   await assert.rejects(b.write("BUDGET_SET",{...body,amountMinor:300}),/Outra aba/); finish(new Error("lost")); await first;
   await assert.rejects(b.write("BUDGET_SET",{...body,amountMinor:300}),/mesmos dados/); assert.match([...storage.values()][0],/^BUDGET_SET:/);
+});
+
+test("category reservation survives lost response and preserves an unrelated draft", async () => {
+  const storage=new Map(), owner="00000000-0000-4000-8000-000000000099"; let saved, first=true;
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const fetch=async(url,opts={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.endsWith("/category-reservation")){if(opts.method==="PUT"){saved=JSON.parse(opts.body);if(first){first=false;throw new Error("lost");}return {ok:true,status:204};}return {ok:true,json:async()=>saved};}if(typeof url==="string"&&url.endsWith("/category"))return {ok:true,status:204};return new Promise(()=>{});};
+  function make(){const controls=new Map(),document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};const ctx=testContext({document,localStorage,fetch,console,URLSearchParams});return {document,app:vm.runInContext(source+`\n;ledgerOwnerToken='${owner}';({write:writeLedgerOperation,load:loadCategoryReservation})`,ctx)};}
+  const body={action:"CATEGORY_CREATE",categoryId:null,revision:null,name:"synthetic",parentId:null};
+  let a=make(); await a.app.write(body.action,body); assert.match([...storage.values()][0],/^CATEGORY_CREATE:/); assert.doesNotMatch([...storage.values()][0],/synthetic/);
+  let b=make(); b.document.getElementById("category-name").value="new draft"; await b.app.load();
+  assert.equal(b.document.getElementById("category-name").value,"new draft"); assert.match(b.document.getElementById("category-recovery-details").textContent,/synthetic/);
+  await assert.rejects(b.app.write(body.action,{...body,name:"different"}),/mesmos dados/); assert.equal(await b.app.write(body.action,body),true);
+});
+
+test("rejected category operation reports a conclusive rejection", async () => {
+  const controls=new Map();
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const fetch=async(url,opts={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.endsWith("/category-reservation"))return {ok:false,status:409};if(typeof url==="string"&&url.endsWith("/cancel"))return {ok:true,status:204};return new Promise(()=>{});};
+  const ctx=testContext({document,fetch,console,URLSearchParams});const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({write:writeCategory})",ctx);
+  await app.write({action:"CATEGORY_CREATE",categoryId:null,revision:null,name:"synthetic",parentId:null});
+  assert.match(document.getElementById("category-message").textContent,/rejeitada/);
+});
+
+test("category creation confirmation preserves fields edited during submission", async () => {
+  const controls=new Map();let finish;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const fetch=async(url,opts={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.endsWith("/category-reservation"))return {ok:true,status:204};if(typeof url==="string"&&url.endsWith("/category"))return new Promise(resolve=>{finish=resolve;});return new Promise(()=>{});};
+  const ctx=testContext({document,fetch,console,URLSearchParams});const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({write:writeCategory})",ctx);
+  document.getElementById("category-name").value="synthetic";
+  const pending=app.write({action:"CATEGORY_CREATE",categoryId:null,revision:null,name:"synthetic",parentId:null});while(!finish)await new Promise(resolve=>setImmediate(resolve));
+  document.getElementById("category-name").value="new draft";finish({ok:true,status:204});await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(document.getElementById("category-name").value,"new draft");
+});
+
+test("logout during category commitment cannot reserve in a later session", async () => {
+  const controls=new Map(),storage=new Map();let finish,writes=0;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const fetch=async(url,opts={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.includes("category-commitment"))return new Promise(resolve=>{finish=resolve;});if(opts.method==="PUT")writes++;return new Promise(()=>{});};
+  const ctx=testContext({document,localStorage,fetch,console,URLSearchParams,customAccountCommitment:true});
+  const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({write:writeLedgerOperation,logout:showLogin})",ctx);
+  const promise=app.write("CATEGORY_CREATE",{action:"CATEGORY_CREATE",categoryId:null,revision:null,name:"synthetic",parentId:null});
+  while(!finish)await new Promise(resolve=>setImmediate(resolve));app.logout();finish({ok:true,json:async()=>({commitment:"a".repeat(96)})});
+  await assert.rejects(promise,/Sessão alterada/);assert.equal(writes,0);assert.equal(storage.size,0);
+});
+
+test("two tabs serialize category creation and reject altered pending input", async () => {
+  const storage=new Map(),owner="00000000-0000-4000-8000-000000000099";let finish,locked=false;
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const navigator={locks:{request:async(_name,opts,cb)=>{const fn=cb||opts;if(locked)return fn(null);locked=true;try{return await fn({});}finally{locked=false;}}}};
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const fetch=async(url,opts={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.endsWith("/category-reservation")&&opts.method==="PUT")return new Promise((resolve,reject)=>{finish=reject;});return new Promise(()=>{});};
+  function make(){const controls=new Map(),document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};const ctx=testContext({document,localStorage,navigator,fetch,console,URLSearchParams});return vm.runInContext(source+`\n;ledgerOwnerToken='${owner}';({write:writeLedgerOperation})`,ctx);}
+  const body={action:"CATEGORY_CREATE",categoryId:null,revision:null,name:"synthetic",parentId:null},a=make(),b=make();
+  const first=a.write(body.action,body);while(!finish)await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(b.write(body.action,{...body,name:"other"}),/Outra aba/);finish(new Error("lost"));await first;
+  await assert.rejects(b.write(body.action,{...body,name:"other"}),/mesmos dados/);assert.match([...storage.values()][0],/^CATEGORY_CREATE:/);
+});
+
+test("a different conclusive receipt releases the collided key without erasing the draft", async () => {
+  const controls=new Map(), storage=new Map(), owner="00000000-0000-4000-8000-000000000099", id="00000000-0000-4000-8000-000000000001";
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(key){if(!controls.has(key))controls.set(key,el());return controls.get(key);},createElement(){return el();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  storage.set(`gastos-ledger-operation:${owner}`,`CATEGORY_CREATE:${id}:${"a".repeat(96)}`);
+  document.getElementById("month").value="2026-12";document.getElementById("category-name").value="rascunho sintético";
+  const fetch=async url=>{if(typeof url==="string"&&url.startsWith("/api/transactions?"))return {ok:true,json:async()=>({month:"2026-12",currency:"BRL",ownerToken:owner,expensesMinor:0,incomeMinor:0,transactions:[],expensesByCategory:[],budgets:[]})};if(url===`/api/ledger-operations/${id}`)return {ok:true,json:async()=>({status:"APPLIED",action:"CREATE"})};return new Promise(()=>{});};
+  const ctx=testContext({document,localStorage,fetch,console,URLSearchParams});const app=vm.runInContext(source+"\n;({load:loadMonth})",ctx);
+  await app.load(); assert.equal(storage.size,0);assert.equal(document.getElementById("category-name").value,"rascunho sintético");
+  assert.match(document.getElementById("form-message").textContent,/já usado por outra operação/);
 });

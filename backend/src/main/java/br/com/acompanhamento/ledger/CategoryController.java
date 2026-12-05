@@ -29,8 +29,8 @@ public class CategoryController {
 
     @GetMapping
     public List<Category> list(Principal principal) {
-        return jdbc.query("SELECT id, name, parent_id FROM manual_categories WHERE owner_id = ? ORDER BY name, id",
-                (rs, row) -> new Category(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class)), principal.getName());
+        return jdbc.query("SELECT id, name, parent_id, revision FROM manual_categories WHERE owner_id = ? ORDER BY name, id",
+                (rs, row) -> new Category(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class), rs.getLong("revision")), principal.getName());
     }
 
     @PostMapping
@@ -45,7 +45,7 @@ public class CategoryController {
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(new Category(id, name, input.parentId()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Category(id, name, input.parentId(), 0));
     }
 
     @PutMapping("/{id}")
@@ -87,11 +87,11 @@ public class CategoryController {
         return ResponseEntity.noContent().build();
     }
 
-    private void lockOwner(String owner) {
+    void lockOwner(String owner) {
         jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", owner);
     }
 
-    private void validateParent(String owner, UUID id, UUID parentId) {
+    void validateParent(String owner, UUID id, UUID parentId) {
         if (parentId == null) return;
         if (id.equals(parentId)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         List<UUID> parents = jdbc.query("SELECT parent_id FROM manual_categories WHERE owner_id = ? AND id = ?",
@@ -125,12 +125,12 @@ public class CategoryController {
         return ResponseEntity.noContent().build();
     }
 
-    private String validName(String value) {
+    String validName(String value) {
         if (value == null || value.isBlank() || value.strip().length() > 80) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         return value.strip();
     }
 
-    public record Category(UUID id, String name, UUID parentId) { }
+    public record Category(UUID id, String name, UUID parentId, long revision) { }
     public record CategoryName(String name, UUID parentId) { }
     public record ParentChange(@com.fasterxml.jackson.annotation.JsonProperty(value = "parentId", required = true) UUID parentId) { }
     public record Assignment(@com.fasterxml.jackson.annotation.JsonProperty(value = "categoryId", required = true) UUID categoryId,

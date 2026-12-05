@@ -68,6 +68,8 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO manual_goal_history (owner_id,goal_id,revision,name,target_minor,deadline,progress_minor,progress_date,archived) VALUES ('owner-a','86000000-0000-0000-0000-000000000001',0,'synthetic-goal',100,NULL,NULL,NULL,false), ('owner-a','86000000-0000-0000-0000-000000000001',1,'synthetic-goal',9007199254740993,'2028-02-29',0,'2026-12-05',true);
             INSERT INTO ledger_operations (owner_id,id,status,action,payload,transaction_id) VALUES ('owner-a','86000000-0000-0000-0000-000000000003','APPLIED','GOAL_UPDATE','{"synthetic":true}'::jsonb,NULL);
             INSERT INTO budget_operation_reservations(owner_id,operation_id,budget_month,category_id,amount_minor,revision) VALUES ('owner-a','87000000-0000-0000-0000-000000000001','2026-12-01','00000000-0000-0000-0000-000000000002',0,7);
+            INSERT INTO category_operation_reservations(owner_id,operation_id,action,category_id,revision,name,parent_id) VALUES ('owner-a','88000000-0000-0000-0000-000000000001','CATEGORY_CREATE',NULL,NULL,'synthetic-pending',NULL);
+            INSERT INTO category_identity_tombstones(id,owner_id) VALUES ('88000000-0000-0000-0000-000000000002','owner-a');
             INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id) VALUES ('owner-a', 'synthetic-row', '00000000-0000-0000-0000-000000000001');
             INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('81000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-a', 'ACCOUNT'), ('81000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-b', 'ACCOUNT');
             INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES ('82000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic transfer a', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000001'), ('82000000-0000-0000-0000-000000000002', 'owner-a', '2026-01-01', 'synthetic transfer b', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000002');
@@ -142,6 +144,8 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_goal_history WHERE owner_id='owner-a'"), "2")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND action='GOAL_UPDATE'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT budget_month::text || ':' || amount_minor::text || ':' || revision::text FROM budget_operation_reservations WHERE owner_id='owner-a'"), "2026-12-01:0:7")
+        self.assertEqual(self.sql("restored_db", "SELECT name FROM category_operation_reservations WHERE owner_id='owner-a'"), "synthetic-pending")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM category_identity_tombstones WHERE id='88000000-0000-0000-0000-000000000002'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT key_id::text || ':' || encode(secret, 'hex') FROM account_commitment_keys WHERE owner_id='owner-a'"), "84000000-0000-0000-0000-000000000001:" + "ab" * 32)
         self.assertEqual(self.sql("restored_db", "SELECT payload::text FROM ledger_operations WHERE owner_id='owner-a' AND action='CATEGORY'"), '{"value": null}')
         self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_csv_rows WHERE owner_id='owner-a' AND external_id='synthetic-row'"), "00000000-0000-0000-0000-000000000001")

@@ -31,6 +31,7 @@ public class ManualCsvService {
     @Transactional
     public void apply(String owner, UUID operation, String digest, List<ManualCsv.Row> rows) {
         LedgerOperationController.lock(jdbc, owner, operation);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, operation, "none");
         var previous = jdbc.query("SELECT status, action, payload->>'sha256' FROM ledger_operations WHERE owner_id = ? AND id = ?",
                 (rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}, owner, operation);
         if (!previous.isEmpty()) {

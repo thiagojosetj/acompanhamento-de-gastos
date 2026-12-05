@@ -23,6 +23,7 @@ public class AccountOperationService {
     public void apply(UUID id, Input input, Principal principal) {
         String owner = principal.getName();
         LedgerOperationController.lock(jdbc, owner, id);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, id, "none");
         var existing = jdbc.query("SELECT status, action, payload = jsonb_build_object('accountId', ?::text, 'revision', ?::bigint, 'balanceRevision', ?::bigint, 'name', ?::text, 'kind', ?::text, 'amountMinor', ?::bigint, 'date', ?::text) FROM ledger_operations WHERE owner_id = ? AND id = ?",
                 (rs, row) -> "APPLIED".equals(rs.getString(1)) && input.action().equals(rs.getString(2)) && rs.getBoolean(3), text(input.accountId()), input.revision(), input.balanceRevision(), input.name(), input.kind(), input.amountMinor(), text(input.date()), owner, id);
         if (!existing.isEmpty()) { if (!existing.get(0)) throw new ResponseStatusException(HttpStatus.CONFLICT); return; }

@@ -21,6 +21,7 @@ public class LedgerAssignmentService {
     @Transactional
     public ResponseEntity<Void> apply(UUID id, String action, UUID target, long revision, UUID value, Principal principal) {
         String owner = principal.getName(); LedgerOperationController.lock(jdbc, owner, id);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, id, "none");
         var existing = jdbc.query("SELECT status, action, transaction_id, payload = jsonb_build_object('action', ?::text, 'target', ?::text, 'revision', ?::bigint, 'value', ?::text) FROM ledger_operations WHERE owner_id = ? AND id = ?",
                 (rs, row) -> "APPLIED".equals(rs.getString(1)) && action.equals(rs.getString(2)) && target.equals(rs.getObject(3, UUID.class)) && rs.getBoolean(4),
                 action, target.toString(), revision, value == null ? null : value.toString(), owner, id);

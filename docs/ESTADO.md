@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Integração manual autorizada em 2026-12-05
+
+O piloto de CI foi integrado em `docs/fundacao` pelo [PR #1](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/1), merge `c364e891fd357717e540226bcfd6d02558700f93`. Em seguida, vários incrementos foram preparados localmente; o dono autorizou concluir a alteração em curso, enviar as branches necessárias, abrir, revisar e integrar os PRs. Essa autorização não ativa a fila nem a publicação recorrente ou a agenda. Antes do envio, conferir o SHA remoto, o diff e a revisão, e executar o portão com dados sintéticos; acompanhar os checks no SHA do PR antes do merge.
+
+A revisão acumulada identificou colisão de identificadores entre reservas de operações; a correção foi integrada à preparação e será validada no portão final. Os resultados históricos abaixo se referem às worktrees e aos estados em que foram registrados, e não implicam publicação individual de cada incremento.
+
 ## Navegação e mensagens do painel em preparação
 
 Um atalho no início da visão geral leva diretamente ao campo de descrição de novo lançamento. Os cartões de contas e faturas levam às respectivas seções e explicam os dados manuais disponíveis. Os textos não afirmam que há um saldo consolidado ou uma fatura completa.
@@ -418,3 +424,13 @@ Testes dirigidos cobriram criação/retry, remoção e tombstone, owner/CSRF, ca
 A revisão adversarial por leitura não apontou novo bloqueador. Passaram 114 testes JavaScript, parser estrito, PostgreSQL sintético dirigido (incluindo disputa legado/durável e rollback antes de recibo), migração V27→V28/reaplicação e teste dirigido de backup criptografado/restauração. A avaliação visual ainda falta. A reserva pode não existir se a sessão terminar antes de ela chegar ao servidor; nessa janela o rascunho pode ser perdido, mas não houve aplicação.
 
 O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 207 testes Java, 114 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup criptografado/restauração, PMD e build passaram. O XML PIT registrou 1.472 mutações: 1.264 KILLED, três TIMED_OUT, 163 SURVIVED e 42 NO_COVERAGE; o resumo inclui timeouts entre as detectadas. A integração dos incrementos permanece sujeita às autorizações de publicação vigentes.
+
+### Categorias duráveis (alterações locais em validação)
+
+A V29 acrescenta revisão também para mudanças legadas, reserva/recibo cancelável e tombstones permanentes de identidades para impedir reutilização após exclusão. A interface recupera a reserva do dono sem guardar nome no navegador e preserva alterações digitadas durante o envio; rejeições conclusivas são diferenciadas de resposta perdida. Antes de a reserva chegar ao servidor, uma sessão interrompida pode perder o rascunho, sem aplicar alteração. Clientes legados não têm garantia de recibo ou CAS; o registro e a chave permanecem sujeitos ao acesso ao banco/backup e a sincronização não é instantânea entre dispositivos.
+
+Testes sintéticos dirigidos passaram para migração V28→V29/reaplicação, identidade e rollback ao falhar criação, concorrência hierárquica e com rename legado, referência impeditiva, cancelamento e tentativa tardia, isolamento, parser estrito e backup criptografado. A suíte JavaScript passou 119 testes, incluindo rascunho, perda de resposta, logout e disputa entre abas. Revisão independente por leitura sem novo bloqueador nessa etapa; a avaliação visual continua pendente.
+
+Correção isolada de colisão de UUID: guardas na mesma trava impedem reservas de famílias diferentes ou lançamento legado com o mesmo identificador; os escritores do ledger também recusam uma reserva de outra família. Recibo conclusivo de ação distinta libera a chave local verificada sem apagar rascunho. Testes sintéticos dirigidos cobriram concorrência, retry, cancelamento, colisão legada e migração V9→V22→V29; a correção foi integrada antes do portão final descrito abaixo.
+
+Portão final após integrar a correção: `pwsh -NoProfile -File scripts/verify.ps1` passou com 217 testes Java, 120 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup/restauração, PMD e build. O XML PIT registrou 1.568 mutações: 1.329 KILLED, oito TIMED_OUT, 177 SURVIVED e 54 NO_COVERAGE; o resumo inclui timeouts entre as detectadas. A revisão acumulada foi dirigida, sem afirmar auditoria de segurança exaustiva. A verificação visual de estorno, recarga e viewport de 360 pixels continua pendente.

@@ -19,6 +19,8 @@ public class BudgetOperationService {
     @Transactional
     public void reserve(UUID id, Input input, Principal principal) {
         String owner=principal.getName(); LedgerOperationController.lock(jdbc, owner, id);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, id, "budget");
+        LedgerOperationController.rejectLegacyRequest(jdbc, owner, id);
         var previous=jdbc.query("SELECT status,action,payload = jsonb_build_object('month', ?::text, 'categoryId', ?::text, 'amountMinor', ?::bigint, 'revision', ?::bigint) FROM ledger_operations WHERE owner_id=? AND id=?", (rs,n)->"APPLIED".equals(rs.getString(1)) && "BUDGET_SET".equals(rs.getString(2)) && rs.getBoolean(3), input.month(),input.categoryId().toString(),input.amountMinor(),input.revision(),owner,id);
         if (!previous.isEmpty()) { if (!previous.get(0)) throw new ResponseStatusException(HttpStatus.CONFLICT); return; }
         if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_categories WHERE owner_id=? AND id=?)",Boolean.class,owner,input.categoryId()))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -35,6 +37,7 @@ public class BudgetOperationService {
     public void apply(UUID id, Input input, Principal principal) {
         String owner = principal.getName();
         LedgerOperationController.lock(jdbc, owner, id);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, id, "budget");
         var previous = jdbc.query("SELECT status, action, payload = jsonb_build_object('month', ?::text, 'categoryId', ?::text, 'amountMinor', ?::bigint, 'revision', ?::bigint) FROM ledger_operations WHERE owner_id=? AND id=?", (rs,n) -> "APPLIED".equals(rs.getString(1)) && "BUDGET_SET".equals(rs.getString(2)) && rs.getBoolean(3), input.month(), input.categoryId().toString(), input.amountMinor(), input.revision(), owner,id);
         if (!previous.isEmpty()) { if (!previous.get(0)) throw new ResponseStatusException(HttpStatus.CONFLICT); return; }
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id=? AND request_id=?)", Boolean.class, owner,id))) throw new ResponseStatusException(HttpStatus.CONFLICT);

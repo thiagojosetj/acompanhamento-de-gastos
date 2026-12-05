@@ -31,6 +31,7 @@ public class TransferService {
     public void apply(UUID operation, Input input, Principal principal) {
         String owner = principal.getName();
         LedgerOperationController.lock(jdbc, owner, operation);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, operation, "none");
         var existing = jdbc.query("SELECT status, action, payload = jsonb_build_object('first', ?::text, 'firstRevision', ?::bigint, 'second', ?::text, 'secondRevision', ?::bigint, 'link', ?::text) FROM ledger_operations WHERE owner_id = ? AND id = ?",
                 (rs, n) -> "APPLIED".equals(rs.getString(1)) && input.action().equals(rs.getString(2)) && rs.getBoolean(3), text(input.firstId()), input.firstRevision(), text(input.secondId()), input.secondRevision(), text(input.linkId()), owner, operation);
         if (!existing.isEmpty()) { if (!existing.get(0)) throw new ResponseStatusException(HttpStatus.CONFLICT); return; }

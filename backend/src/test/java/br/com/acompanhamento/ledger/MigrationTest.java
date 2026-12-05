@@ -9,6 +9,23 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionTwentyEightCategoriesAndKeepsIdentities() throws Exception {
+        String url=System.getenv("TEST_DB_URL"),user=System.getenv("TEST_DB_USERNAME"),password=System.getenv("TEST_DB_PASSWORD");
+        if(url==null || !url.endsWith("/gastos_test"))throw new IllegalStateException("Expected dedicated test database");
+        String schema="category_ops_"+UUID.randomUUID().toString().replace("-","");
+        try {
+            Flyway.configure().dataSource(url,user,password).schemas(schema).target("28").load().migrate();
+            try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()){
+                sql.execute("SET search_path TO "+schema);
+                sql.executeUpdate("INSERT INTO manual_categories(owner_id,id,name) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','synthetic')");
+                assertEquals(1,Flyway.configure().dataSource(url,user,password).schemas(schema).target("29").load().migrate().migrationsExecuted);
+                assertEquals(0,Flyway.configure().dataSource(url,user,password).schemas(schema).target("29").load().migrate().migrationsExecuted);
+                sql.executeUpdate("UPDATE manual_categories SET name='synthetic edit' WHERE id='00000000-0000-0000-0000-000000000001'");
+                try(var rows=sql.executeQuery("SELECT revision,(SELECT count(*) FROM category_identity_tombstones) FROM manual_categories")){org.junit.jupiter.api.Assertions.assertTrue(rows.next());assertEquals(1L,rows.getLong(1));assertEquals(1L,rows.getLong(2));}
+            }
+        } finally {try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()){sql.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE");}}
+    }
+    @Test
     void upgradesVersionTwentySevenToDurableBudgets() throws Exception {
         String url=System.getenv("TEST_DB_URL"), user=System.getenv("TEST_DB_USERNAME"), password=System.getenv("TEST_DB_PASSWORD");
         if(url==null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
@@ -114,7 +131,7 @@ class MigrationTest {
         }
     }
     @Test
-    void upgradesRichVersionNineInstallationThroughVersionTwentyTwo() throws Exception {
+    void upgradesRichVersionNineInstallationThroughVersionTwentyNine() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
         String schema = "integrated_" + UUID.randomUUID().toString().replace("-", "");
@@ -137,6 +154,11 @@ class MigrationTest {
             Flyway latest = Flyway.configure().dataSource(url, user, password).schemas(schema).target("22").load();
             assertEquals(13, latest.migrate().migrationsExecuted);
             assertEquals(0, latest.migrate().migrationsExecuted);
+            try (var rows = sql.executeQuery("SELECT count(*), sum(amount_minor) FROM manual_transactions")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(3L, rows.getLong(1)); assertEquals(1368L, rows.getLong(2)); }
+            // Current repository code requires all current migrations; keep V22 verification above.
+            Flyway current = Flyway.configure().dataSource(url, user, password).schemas(schema).target("29").load();
+            assertEquals(7, current.migrate().migrationsExecuted);
+            assertEquals(0, current.migrate().migrationsExecuted);
             var repository = new LedgerRepository(new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)));
             UUID original = UUID.fromString("00000000-0000-0000-0000-000000000001"), request = UUID.fromString("10000000-0000-0000-0000-000000000001");
             assertEquals(original, repository.insert(UUID.randomUUID(), request, "owner-a", java.time.LocalDate.of(2024, 1, 1), "synthetic active", 123, br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE));

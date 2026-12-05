@@ -30,6 +30,7 @@ public class RefundService {
     @Transactional
     public void apply(UUID operation, Input input, Principal principal) {
         String owner = principal.getName(); LedgerOperationController.lock(jdbc, owner, operation);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, operation, "none");
         var prior = jdbc.query("SELECT status, action, payload = jsonb_build_object('original', ?::text, 'revision', ?::bigint, 'date', ?::text, 'amount', ?::bigint, 'refund', ?::text) FROM ledger_operations WHERE owner_id = ? AND id = ?", (rs, n) -> "APPLIED".equals(rs.getString(1)) && input.action().equals(rs.getString(2)) && rs.getBoolean(3), text(input.originalId()), input.revision(), text(input.date()), input.amountMinor(), text(input.refundId()), owner, operation);
         if (!prior.isEmpty()) { if (!prior.get(0)) throw new ResponseStatusException(HttpStatus.CONFLICT); return; }
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id = ? AND request_id = ?)", Boolean.class, owner, operation))) throw new ResponseStatusException(HttpStatus.CONFLICT);

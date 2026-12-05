@@ -20,6 +20,7 @@ public class GoalOperationService {
     public void apply(UUID operation, Input input, Principal principal) {
         String owner = principal.getName();
         LedgerOperationController.lock(jdbc, owner, operation);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, operation, "none");
         String payload = "jsonb_build_object('goalId', ?::text, 'revision', ?::bigint, 'name', ?::text, 'targetMinor', ?::bigint, 'deadline', ?::text, 'progressMinor', ?::bigint, 'progressDate', ?::text, 'archived', ?::boolean)";
         Object[] args = {text(input.goalId()), input.revision(), input.name(), input.targetMinor(), text(input.deadline()), input.progressMinor(), text(input.progressDate()), input.archived(), owner, operation};
         var previous = jdbc.query("SELECT status, action, payload = " + payload + " FROM ledger_operations WHERE owner_id = ? AND id = ?", (rs, n) -> "APPLIED".equals(rs.getString(1)) && input.action().equals(rs.getString(2)) && rs.getBoolean(3), args);

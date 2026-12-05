@@ -19,6 +19,9 @@ public class LedgerRepository {
 
     public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind) {
+        // Imported rows also receive request IDs; reserve that identity under the same lock.
+        LedgerOperationController.lock(jdbc, owner, requestId);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
         jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
                 + "original_occurred_on, original_description, original_amount_minor, original_kind) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",

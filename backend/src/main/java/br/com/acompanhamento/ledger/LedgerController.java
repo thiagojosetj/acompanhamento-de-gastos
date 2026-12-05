@@ -97,6 +97,7 @@ public class LedgerController {
         validate(input);
         String owner = principal.getName();
         LedgerOperationController.lock(jdbc, owner, requestId);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
         var previous = jdbc.query("SELECT status, action FROM ledger_operations WHERE owner_id = ? AND id = ?", (rs, row) -> rs.getString(1) + ":" + rs.getString(2), owner, requestId);
         if (!previous.isEmpty() && !"APPLIED:CREATE".equals(previous.get(0))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         UUID id = repository.insert(UUID.randomUUID(), requestId, owner, input.date(), input.description().strip(), input.amountMinor(), input.kind());

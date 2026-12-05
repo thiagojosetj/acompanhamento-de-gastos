@@ -39,6 +39,15 @@ public class LedgerOperationController {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
+    // Caller holds the per-owner operation lock. Cancellation deliberately bypasses this check.
+    static void rejectOtherReservations(JdbcTemplate jdbc, String owner, UUID id, String allowed) {
+        Boolean blocked = jdbc.queryForObject("SELECT (EXISTS (SELECT 1 FROM category_operation_reservations WHERE owner_id=? AND operation_id=?) AND ? <> 'category') OR (EXISTS (SELECT 1 FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?) AND ? <> 'budget')", Boolean.class, owner,id,allowed,owner,id,allowed);
+        if (Boolean.TRUE.equals(blocked)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+    }
+    static void rejectLegacyRequest(JdbcTemplate jdbc, String owner, UUID id) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id=? AND request_id=?)", Boolean.class, owner,id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
+    }
+
     @PutMapping("/{id}/cancel")
     @Transactional
     public ResponseEntity<Void> cancel(@PathVariable UUID id, Principal principal) {
@@ -49,6 +58,7 @@ public class LedgerOperationController {
         String status = jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, owner, id);
         if (!"CANCELED".equals(status)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         jdbc.update("DELETE FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?", owner, id);
+        jdbc.update("DELETE FROM category_operation_reservations WHERE owner_id=? AND operation_id=?", owner, id);
         return ResponseEntity.noContent().build();
     }
 
@@ -59,6 +69,7 @@ public class LedgerOperationController {
         if ("EDIT".equals(input.action()) && (input.date() == null || input.date().getYear() < 1 || input.date().getYear() > 9998 || input.description() == null || input.description().isBlank() || input.description().strip().length() > 120 || input.amountMinor() == null || input.amountMinor() < 1 || input.amountMinor() > 99999999999L || input.kind() == null)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if ("DELETE".equals(input.action()) && (input.date() != null || input.description() != null || input.amountMinor() != null || input.kind() != null)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         String owner = principal.getName(); lock(jdbc, owner, id);
+        rejectOtherReservations(jdbc, owner, id, "none");
         var existing = jdbc.query("SELECT status, action, transaction_id, payload = jsonb_build_object('action', ?::text, 'target', ?::text, 'revision', ?::bigint, 'date', ?::text, 'description', ?::text, 'amount', ?::bigint, 'kind', ?::text) FROM ledger_operations WHERE owner_id = ? AND id = ?",
                 (rs, row) -> "APPLIED".equals(rs.getString(1)) && input.action().equals(rs.getString(2)) && input.targetId().equals(rs.getObject(3, UUID.class)) && rs.getBoolean(4),
                 input.action(), input.targetId().toString(), input.revision(), input.date() == null ? null : input.date().toString(), input.description() == null ? null : input.description().strip(), input.amountMinor(), input.kind() == null ? null : input.kind().name(), owner, id);

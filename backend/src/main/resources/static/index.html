@@ -230,6 +230,13 @@
           </section>
           <section class="categories-panel" aria-labelledby="categories-heading">
             <h2 id="categories-heading">Categorias</h2>
+            <section id="category-recovery" aria-labelledby="category-recovery-heading" hidden>
+              <h3 id="category-recovery-heading">Retomar categoria não confirmada</h3>
+              <p id="category-recovery-status" role="status"></p><p id="category-recovery-details"></p>
+              <button type="button" id="category-recovery-load" class="text-button">Carregar rascunho reservado</button>
+              <button type="button" id="category-recovery-retry" class="text-button" disabled>Reenviar operação</button>
+              <p>Para cancelar, acesse o botão de operação não confirmada no formulário de lançamento.</p>
+            </section>
             <p id="categories-status" class="message" role="status"></p>
             <form id="category-form" class="entry-form">
               <label for="category-name">Nome da categoria</label><input id="category-name" maxlength="80" required>
