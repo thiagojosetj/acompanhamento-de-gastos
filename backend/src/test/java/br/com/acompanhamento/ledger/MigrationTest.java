@@ -9,6 +9,55 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesRichVersionNineInstallationThroughVersionTwentyTwo() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "integrated_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("9").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, deleted_at) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic active', 123, 'CARD_PURCHASE', NULL), "
+                    + "('00000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'owner-a', '2024-01-02', 'synthetic removed', 456, 'EXPENSE', '2024-02-01'), "
+                    + "('00000000-0000-0000-0000-000000000003', NULL, 'owner-b', '2024-01-03', 'synthetic other owner', 789, 'INCOME', NULL)");
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a')");
+            sql.executeUpdate("INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002')");
+            sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING')");
+            sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')");
+            sql.executeUpdate("INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_amount_minor, incoming_currency, incoming_state, review_state, revision) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', '30000000-0000-0000-0000-000000000001', -124, 'BRL', 'PENDING', 'ACKNOWLEDGED', 1)");
+            sql.executeUpdate("INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('40000000-0000-0000-0000-000000000002', 'owner-a', '40000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE')");
+            sql.executeUpdate("INSERT INTO credential_nonce_registry (key_version, nonce, owner_id, source_id) VALUES (1, decode(repeat('01',12),'hex'), 'owner-a', '20000000-0000-0000-0000-000000000001')");
+            sql.executeUpdate("INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-a', '20000000-0000-0000-0000-000000000001', 1, 1, decode(repeat('01',30),'hex'))");
+            Flyway latest = Flyway.configure().dataSource(url, user, password).schemas(schema).target("22").load();
+            assertEquals(13, latest.migrate().migrationsExecuted);
+            assertEquals(0, latest.migrate().migrationsExecuted);
+            var repository = new LedgerRepository(new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)));
+            UUID original = UUID.fromString("00000000-0000-0000-0000-000000000001"), request = UUID.fromString("10000000-0000-0000-0000-000000000001");
+            assertEquals(original, repository.insert(UUID.randomUUID(), request, "owner-a", java.time.LocalDate.of(2024, 1, 1), "synthetic active", 123, br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE));
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> repository.insert(UUID.randomUUID(), request, "owner-a", java.time.LocalDate.of(2024, 1, 1), "synthetic active", 124, br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE));
+            try (var rows = sql.executeQuery("SELECT owner_id, description, amount_minor, deleted_at IS NOT NULL, original_description, original_amount_minor, revision, category_id, account_id FROM manual_transactions ORDER BY id")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-a", rows.getString(1)); assertEquals("synthetic active", rows.getString(2)); assertEquals(123, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertFalse(rows.getBoolean(4)); assertEquals("synthetic active", rows.getString(5)); assertEquals(123, rows.getLong(6)); assertEquals(0, rows.getLong(7)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(8)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(9));
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-a", rows.getString(1)); assertEquals(456, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertTrue(rows.getBoolean(4)); assertEquals("synthetic removed", rows.getString(5));
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-b", rows.getString(1)); assertEquals(789, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(5)); org.junit.jupiter.api.Assertions.assertFalse(rows.next());
+            }
+            try (var rows = sql.executeQuery("SELECT (SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL), (SELECT count(*) FROM synthetic_source_bindings), (SELECT count(*) FROM reconciliation_conflict_reviews), (SELECT count(*) FROM credential_nonce_registry), (SELECT count(*) FROM credential_envelopes), (SELECT local_consent_active FROM reconciliation_sources), (SELECT count(*) FROM manual_accounts), (SELECT count(*) FROM manual_categories), (SELECT count(*) FROM monthly_recurrences), (SELECT count(*) FROM installment_plans), (SELECT count(*) FROM manual_invoices), (SELECT count(*) FROM manual_invoice_payments)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); for (int column = 1; column <= 5; column++) assertEquals(1, rows.getLong(column)); org.junit.jupiter.api.Assertions.assertFalse(rows.getBoolean(6)); for (int column = 7; column <= 12; column++) assertEquals(0, rows.getLong(column));
+            }
+            try (var rows = sql.executeQuery("SELECT amount_minor, currency, capture_state, external_account_key, external_record_key FROM reconciliation_captures WHERE id = '30000000-0000-0000-0000-000000000001'")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(-123, rows.getLong(1)); assertEquals("BRL", rows.getString(2)); assertEquals("PENDING", rows.getString(3)); assertEquals("synthetic-account", rows.getString(4)); assertEquals("synthetic-record", rows.getString(5));
+            }
+            try (var rows = sql.executeQuery("SELECT encode(envelope, 'hex'), encode(envelope_nonce, 'hex'), revision FROM credential_envelopes WHERE owner_id = 'owner-a'")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("01".repeat(30), rows.getString(1)); assertEquals("01".repeat(12), rows.getString(2)); assertEquals(1, rows.getLong(3));
+            }
+            assertEquals(0L, new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)).queryForObject("SELECT count(*) FROM ledger_operations", Long.class));
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '50000000-0000-0000-0000-000000000001', 'APPLIED', 'CATEGORY', '{\"value\":null}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000003', 'owner-a', '30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003')"));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesLedgerReceiptsFromVersionTwentyOne() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

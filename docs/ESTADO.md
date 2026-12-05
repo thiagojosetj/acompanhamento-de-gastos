@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Navegação e mensagens do painel em preparação
+
+Um atalho no início da visão geral leva diretamente ao campo de descrição de novo lançamento. Os cartões de contas e faturas levam às respectivas seções e explicam os dados manuais disponíveis. Os textos não afirmam que há um saldo consolidado ou uma fatura completa.
+
+Uma leitura estrutural confirmou os três destinos internos únicos e as regras de foco e layout responsivo. A conferência visual em viewport de 360 pixels ficou pendente porque não havia navegador disponível na sessão.
+
+O teste integrado atualiza uma instalação sintética com dois usuários, exclusão lógica, conciliação e credenciais de V9 a V22; uma segunda execução não aplica migrações adicionais. O backup e a restauração foram exercitados em instalação sintética separada. A revisão independente conferiu o teste e a limpeza do schema.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 153 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 990 mutações, com 851 eliminadas, três timeouts, 113 sobreviventes e 23 sem cobertura.
+
 ## Leitura de atribuições antes da transação em preparação
 
 A worktree `gastos-leitura-antes-transacao` move a aplicação e o recibo das atribuições para um serviço transacional separado. O controller lê e valida o corpo limitado antes de abrir a transação; a trava da operação, a validação e atualização do lançamento e o recibo permanecem atômicos. A leitura lenta ainda ocupa uma thread HTTP e depende dos limites e timeouts do servidor.
