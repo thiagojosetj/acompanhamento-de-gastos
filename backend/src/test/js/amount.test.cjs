@@ -10,8 +10,8 @@ function testContext(values) {
   if (values.fetch && !values.customAccountCommitment) {
     const originalFetch = values.fetch;
     values.fetch = async (url, options = {}) => {
-      if (typeof url === "string" && url.includes("/account-commitment?")) {
-        const digest = createHmac("sha256", "synthetic-test-key").update(url.split("/account-commitment?")[0]).update(options.body || "").digest("hex");
+      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?"))) {
+        const digest = createHmac("sha256", "synthetic-test-key").update(url.split("-commitment?")[0]).update(options.body || "").digest("hex");
         return {ok: true, json: async () => ({commitment: "0".repeat(32) + digest})};
       }
       return originalFetch(url, options);
@@ -861,8 +861,8 @@ test("budgets show zero separately from absent and use only the exact category",
     {categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 0, revision: 0}
   ], [{categoryId: "child", amountMinor: 1200}], "2026-12");
   const rows = fakeDocument.getElementById("budget-list").children;
-  assert.match(rows[0].children[0].textContent, /Gasto R\$ 0,00 · Limite não definido/);
-  assert.match(rows[1].children[0].textContent, /Casa \/ Água · Gasto R\$ 12,00 · Limite R\$ 0,00/);
+  assert.match(rows[0].children[0].textContent, /Gasto líquido R\$ 0,00 · Limite não definido/);
+  assert.match(rows[1].children[0].textContent, /Casa \/ Água · Gasto líquido R\$ 12,00 · Limite R\$ 0,00/);
   assert.match(rows[1].children[0].textContent, /Acima do limite em R\$ 12,00/);
   assert.equal(rows[0].children[2].hidden, true);
   assert.equal(rows[1].children[2].hidden, false);
@@ -1904,4 +1904,88 @@ for (const action of ["ACCOUNT_CREATE", "ACCOUNT_EDIT"]) test(`conclusive ${acti
   };
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; authenticated = true; ({load: loadMonth})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, customAccountCommitment: true}));
   await app.load(); assert.equal(storage.size, 0); assert.equal(commitments, 0);
+});
+
+test("refund-only month displays negative category and exact budget difference", () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const app = vm.runInContext(source + "\n;({report: renderCategoryReport, budgets: renderBudgets, signed: formatBalance})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
+  const group = {categoryId: "c", categoryName: "Casa", parentId: null, parentName: null, amountMinor: -100};
+  app.report([group], -100); assert.equal(document.getElementById("category-report-list").children[0].children[1].textContent, "- R$ 1,00");
+  assert.equal(app.signed(-100), "- R$ 1,00");
+  app.budgets([{categoryId: "c", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 0, revision: 0}], [group], "2026-02");
+  assert.match(document.getElementById("budget-list").children[0].children[0].textContent, /Gasto líquido - R\$ 1,00.*Diferença matemática para o limite R\$ 1,00/);
+  app.budgets([{categoryId: "c", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 99999999999, revision: 0}], [{...group, amountMinor: -Number.MAX_SAFE_INTEGER}], "2026-02");
+  assert.match(document.getElementById("budget-list").children[0].children[0].textContent, /Diferença matemática para o limite R\$ 90\.072\.992\.547\.409,90/);
+});
+
+for (const changed of [false, true]) test(`confirmed lost refund requires deliberate new amount and ${changed ? "preserves edited" : "retains"} text`, async () => {
+  const controls = new Map(), storage = new Map(); let writes = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001", original = "00000000-0000-4000-8000-000000000003";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.endsWith("/refund") && options.method === "PUT") { writes++; throw new Error("lost"); }
+    if (url.startsWith("/api/ledger-operations/")) return {ok: true, json: async () => ({status: "APPLIED", action: "REFUND_CREATE"})};
+    if (url.startsWith("/api/refunds/candidates?")) return {ok: true, json: async () => ({candidates: [{id: original, date: "2026-01-01", description: "synthetic", kind: "EXPENSE", amountMinor: 10000, refundedMinor: 3000, revision: 0}], more: false})};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: -3000, incomeMinor: 0, transactions: [], refunds: [{id, originalId: original, date: "2026-02-01", originalDescription: "synthetic", amountMinor: 3000, originalDate: "2026-01-01", originalAmountMinor: 10000, originalKind: "EXPENSE", voided: false}], expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: -3000}], budgets: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; authenticated = true; ({load: loadMonth, candidates: loadRefundCandidates})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+  await new Promise((resolve) => setImmediate(resolve));
+  await app.candidates(); document.getElementById("refund-original").value = original; document.getElementById("refund-date").value = "2026-02-01"; document.getElementById("refund-amount").value = "30,00";
+  document.getElementById("refund-amount").listeners.input(); await document.getElementById("refund-submit").listeners.click();
+  assert.equal(writes, 1, document.getElementById("refund-status").textContent); assert.match([...storage.values()][0], /^REFUND_CREATE:[0-9a-f-]+:[0-9a-f]{96}$/);
+  if (changed) { document.getElementById("refund-amount").value = "20,00"; document.getElementById("refund-amount").listeners.input(); }
+  await app.load(); await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storage.size, 0); assert.equal(document.getElementById("refund-amount").value, changed ? "20,00" : "30,00");
+  assert.equal(document.getElementById("refund-submit").disabled, true);
+  assert.match(document.getElementById("refund-status").textContent, /anterior confirmado/);
+  await document.getElementById("refund-submit").listeners.click(); assert.equal(writes, 1);
+});
+
+for (const action of ["REFUND_CREATE", "REFUND_DELETE"]) test(`lost ${action} hides monthly net across tabs until cancellation`, async () => {
+  const storage = new Map(), callbacks = []; let canceled = false, removed;
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => { removed = storage.get(k); storage.delete(k); }};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.endsWith("/refund") && options.method === "PUT") throw new Error("lost");
+    if (url.endsWith("/cancel")) { canceled = true; return {ok: true}; }
+    if (url.startsWith("/api/ledger-operations/")) return canceled ? {ok: true, json: async () => ({status: "CANCELED", action: null})} : {ok: false, status: 404};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: new URLSearchParams(url.split("?")[1]).get("month"), currency: "BRL", ownerToken: owner, expensesMinor: -60, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: -60}], budgets: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(key) { if (!controls.has(key)) controls.set(key, element()); return controls.get(key); }, createElement() { return element(); }};
+    const window = {addEventListener(type, callback) { if (type === "storage") callbacks.push(callback); }};
+    const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, testContext({document, window, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+    document.getElementById("month").value = "2026-02"; return {app, document};
+  }
+  const a = make(), b = make(); await new Promise((resolve) => setImmediate(resolve));
+  const body = action === "REFUND_CREATE" ? {action, originalId: id, revision: 0, date: "2026-02-01", amountMinor: 60} : {action, refundId: id};
+  await a.app.write(action, body);
+  assert.match([...storage.values()][0], new RegExp(`^${action}:[0-9a-f-]+:[0-9a-f]{96}$`));
+  for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: null, newValue: [...storage.values()][0]});
+  await b.app.load(); assert.equal(b.document.getElementById("expenses").textContent, "—");
+  await b.document.getElementById("ledger-cancel-pending").listeners.click();
+  assert.equal(canceled, true); assert.ok(removed); assert.equal(storage.size, 0);
+  for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: removed, newValue: null});
+  await a.app.load(); assert.equal(a.document.getElementById("expenses").textContent, "- R$ 0,60");
+});
+
+test("refund history distinguishes a voided record from a current refund", () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const render = vm.runInContext(source + "\n;renderRefunds", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
+  const item = {id: "r", originalId: "o", date: "2026-02-01", originalDescription: "synthetic", amountMinor: 30, originalDate: "2026-01-01", originalAmountMinor: 100, originalKind: "EXPENSE", voided: true};
+  render([item, {...item, id: "active", voided: false}]);
+  const rows = document.getElementById("refund-list").children;
+  assert.match(rows[0].children[0].textContent, /Desfeito, não afeta o total/);
+  assert.equal(rows[0].children[1].hidden, true); assert.equal(rows[1].children[1].hidden, false);
 });

@@ -24,4 +24,15 @@ public class AccountCommitmentController {
             return new Commitment(service.commitment(principal.getName(), id, bytes, createKey));
         } catch (IOException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
     }
+
+    @PutMapping(value = "/api/ledger-operations/{id}/refund-commitment", consumes = "application/json")
+    public Commitment refundCommitment(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean createKey, HttpServletRequest request, Principal principal) {
+        if (request.getContentLengthLong() > 4096) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        try {
+            byte[] bytes = request.getInputStream().readNBytes(4097);
+            if (bytes.length > 4096) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+            RefundController.parse(bytes);
+            return new Commitment(service.refundCommitment(principal.getName(), id, bytes, createKey));
+        } catch (IOException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
+    }
 }

@@ -34,6 +34,9 @@ class LedgerIntegrationTest {
     @Autowired LedgerController ledgerController;
     @Autowired LedgerOperationController ledgerOperations;
     @Autowired AccountOperationController accountOperations;
+    @Autowired AccountCommitmentService accountCommitmentService;
+    @Autowired RefundService refundService;
+    @Autowired RefundController refundController;
     @Autowired AccountCommitmentController accountCommitments;
     @Autowired AccountOperationService accountOperationService;
     @Autowired TransferService transferService;
@@ -53,6 +56,205 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void refundsAreExplicitBoundedAndReduceTheirOwnMonthWithoutIncome() throws Exception {
+        UUID purchase = UUID.randomUUID(), category = UUID.randomUUID(), refund = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, category_id) VALUES (?, ?, '2026-01-15', 'synthetic', 100, 'CARD_PURCHASE', ?)", purchase, alice, category);
+        String endpoint = "/api/ledger-operations/" + refund + "/refund";
+        String body = "{\"action\":\"REFUND_CREATE\",\"originalId\":\"" + purchase + "\",\"revision\":0,\"date\":\"2026-02-01\",\"amountMinor\":60}";
+        mvc.perform(put(endpoint).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(endpoint).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/refund").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        mvc.perform(get("/api/transactions?month=2026-02").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.expensesMinor").value(-60)).andExpect(jsonPath("$.incomeMinor").value(0)).andExpect(jsonPath("$.expensesByCategory[0].amountMinor").value(-60)).andExpect(jsonPath("$.refunds[0].amountMinor").value(60));
+        mvc.perform(get("/api/transactions?month=2026-01").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(100)).andExpect(jsonPath("$.refunds.length()").value(0));
+        mvc.perform(get("/api/transactions?month=2026-02").with(user(bob))).andExpect(jsonPath("$.expensesMinor").value(0)).andExpect(jsonPath("$.refunds.length()").value(0));
+        mvc.perform(delete("/api/transactions/" + purchase).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        String undo = "{\"action\":\"REFUND_DELETE\",\"refundId\":\"" + refund + "\"}";
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/refund").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(undo)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.update(purchase, alice, 0, java.time.LocalDate.of(2026, 1, 16), "changed", 150, Transaction.Kind.CARD_PURCHASE));
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(purchase, alice));
+        mvc.perform(get("/api/transactions?month=2026-02").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(0)).andExpect(jsonPath("$.refunds[0].voided").value(true)).andExpect(jsonPath("$.refunds[0].originalDescription").value("synthetic")).andExpect(jsonPath("$.refunds[0].originalAmountMinor").value(100));
+    }
+
+    @Test
+    void concurrentPartialRefundsCannotExceedOriginal() throws Exception {
+        UUID purchase = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", purchase, alice);
+        var input = new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 2, 1), 60L, null);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(() -> { start.await(); try { refundService.apply(UUID.randomUUID(), input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            var b = pool.submit(() -> { start.await(); try { refundService.apply(UUID.randomUUID(), input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            start.countDown(); org.junit.jupiter.api.Assertions.assertNotEquals(a.get(), b.get());
+            org.junit.jupiter.api.Assertions.assertEquals(60L, jdbc.queryForObject("SELECT COALESCE(SUM(amount_minor),0)::bigint FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL", Long.class, alice, purchase));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void refundCreationAndCancellationHaveOneWinner() throws Exception {
+        UUID purchase = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", purchase, alice);
+        var input = new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 2, 1), 60L, null);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var write = pool.submit(() -> { start.await(); try { refundService.apply(operation, input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            var cancel = pool.submit(() -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            start.countDown(); boolean applied = write.get(), canceled = cancel.get();
+            org.junit.jupiter.api.Assertions.assertNotEquals(applied, canceled);
+            org.junit.jupiter.api.Assertions.assertEquals(applied ? 1L : 0L, jdbc.queryForObject("SELECT count(*) FROM manual_refunds WHERE owner_id = ?", Long.class, alice));
+            if (canceled) org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> refundService.apply(operation, input, () -> alice));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void refundReceiptFailureRollsBackCreationAndRemoval() {
+        UUID purchase = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", purchase, alice);
+        String fn = "synthetic_fail_" + UUID.randomUUID().toString().replace("-", ""), trigger = "synthetic_trigger_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = '" + operation + "'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER " + trigger + " BEFORE INSERT ON ledger_operations FOR EACH ROW EXECUTE FUNCTION " + fn + "()");
+        try {
+            var input = new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 2, 1), 60L, null);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> refundService.apply(operation, input, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_refunds WHERE owner_id = ?", Long.class, alice));
+            UUID id = UUID.randomUUID(); refundService.apply(id, input, () -> alice);
+            var undo = new RefundService.Input("REFUND_DELETE", null, null, null, null, id);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> refundService.apply(operation, undo, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_refunds WHERE owner_id = ? AND voided_at IS NULL", Long.class, alice));
+        } finally { jdbc.execute("DROP TRIGGER " + trigger + " ON ledger_operations"); jdbc.execute("DROP FUNCTION " + fn + "()"); }
+    }
+
+    @Test
+    void refundAndOriginalMutationsSerialize() throws Exception {
+        for (String change : new String[] {"DELETE", "EDIT", "ACCOUNT", "CATEGORY"}) {
+            UUID original = UUID.randomUUID(), account = UUID.randomUUID(), category = UUID.randomUUID();
+            jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT')", account, alice, account.toString());
+            jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, ?)", category, alice, category.toString());
+            jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", original, alice);
+            var input = new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 2, 1), 60L, null);
+            var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var refund = pool.submit(() -> { start.await(); try { refundService.apply(UUID.randomUUID(), input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                var mutate = pool.submit(() -> { start.await(); try {
+                    switch (change) {
+                        case "DELETE" -> ledger.delete(original, alice);
+                        case "EDIT" -> ledger.update(original, alice, 0, java.time.LocalDate.of(2026, 1, 1), "changed", 99, Transaction.Kind.EXPENSE);
+                        case "ACCOUNT" -> accounts.assign(original, new AccountController.Assignment(account, 0L), () -> alice);
+                        default -> categories.assign(original, new CategoryController.Assignment(category, 0L), () -> alice);
+                    }
+                    return true;
+                } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                start.countDown(); org.junit.jupiter.api.Assertions.assertNotEquals(refund.get(), mutate.get());
+            } finally { pool.shutdownNow(); }
+        }
+    }
+
+    @Test
+    void refundRemovalDoesNotUndoALaterRefund() {
+        UUID original = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", original, alice);
+        var create = new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 2, 1), 60L, null);
+        refundService.apply(first, create, () -> alice);
+        var undo = new RefundService.Input("REFUND_DELETE", null, null, null, null, first);
+        UUID undoOperation = UUID.randomUUID(); refundService.apply(undoOperation, undo, () -> alice);
+        refundService.apply(second, create, () -> alice);
+        refundService.apply(undoOperation, undo, () -> alice);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> refundService.apply(UUID.randomUUID(), undo, () -> alice));
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_refunds WHERE owner_id = ? AND id = ? AND voided_at IS NULL", Long.class, alice, second));
+    }
+
+    @Test
+    void refundDoesNotRewriteInstallmentInvoiceOrPayment() throws Exception {
+        UUID purchase = UUID.randomUUID(), plan = UUID.randomUUID(), card = UUID.randomUUID(), invoice = UUID.randomUUID(), payment = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic purchase', 100, 'CARD_PURCHASE'), (?, ?, '2026-02-01', 'synthetic payment', 60, 'INVOICE_PAYMENT')", purchase, alice, payment, alice);
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 100, 1, '2026-01-01')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO installment_links (id, owner_id, plan_id, part_number, manual_transaction_id, transaction_revision) VALUES (?, ?, ?, 1, ?, 0)", UUID.randomUUID(), alice, plan, purchase);
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES (?, ?, ?, '2026-01-01', '2026-01-31', '2026-02-10', 150)", invoice, alice, card);
+        jdbc.update("INSERT INTO manual_invoice_items (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES (?, ?, ?, ?, 0)", UUID.randomUUID(), alice, invoice, purchase);
+        jdbc.update("INSERT INTO manual_invoice_payments (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES (?, ?, ?, ?, 0)", UUID.randomUUID(), alice, invoice, payment);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 2, 2), 40L, null), () -> alice);
+        mvc.perform(get("/api/transactions?month=2026-02").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(-40)).andExpect(jsonPath("$.incomeMinor").value(0));
+        org.junit.jupiter.api.Assertions.assertEquals(150L, jdbc.queryForObject("SELECT total_minor FROM manual_invoices WHERE owner_id = ? AND id = ?", Long.class, alice, invoice));
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM installment_links WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_invoice_items WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_invoice_payments WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+    }
+
+    @Test
+    void refundCategoryAndBudgetRemainConsistentWithMixedMonthlyExpenses() throws Exception {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), original = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic a'), (?, ?, 'synthetic b')", a, alice, b, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, category_id) VALUES (?, ?, '2026-01-01', 'original', 100, 'EXPENSE', ?), (?, ?, '2026-02-01', 'other', 30, 'EXPENSE', ?)", original, alice, a, UUID.randomUUID(), alice, b);
+        jdbc.update("INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES (?, ?, '2026-02-01', 0)", alice, a);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 2, 2), 60L, null), () -> alice);
+        mvc.perform(get("/api/transactions?month=2026-02").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(-30)).andExpect(jsonPath("$.expensesByCategory[0].amountMinor").value(30)).andExpect(jsonPath("$.expensesByCategory[1].amountMinor").value(-60)).andExpect(jsonPath("$.budgets[0].amountMinor").value(0));
+    }
+
+    @Test
+    void partialRefundsCanReachButNotExceedOriginalAndUndoFreesCapacity() throws Exception {
+        UUID original = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE')", original, alice);
+        var part60 = new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 1, 2), 60L, null);
+        var part40 = new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 1, 3), 40L, null);
+        refundService.apply(first, part60, () -> alice); refundService.apply(second, part40, () -> alice);
+        mvc.perform(get("/api/transactions?month=2026-01").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(0)).andExpect(jsonPath("$.expensesByCategory.length()").value(0)).andExpect(jsonPath("$.refunds.length()").value(2));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> refundService.apply(UUID.randomUUID(), part40, () -> alice));
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, first), () -> alice);
+        refundService.apply(UUID.randomUUID(), part60, () -> alice);
+        org.junit.jupiter.api.Assertions.assertEquals(100L, jdbc.queryForObject("SELECT COALESCE(SUM(amount_minor),0)::bigint FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL", Long.class, alice, original));
+    }
+
+    @Test
+    void refundHistoryKeepsCategoryEvenAfterUndoAndUnassign() throws Exception {
+        UUID category = UUID.randomUUID(), original = UUID.randomUUID(), refund = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, category_id) VALUES (?, ?, '2026-01-01', 'synthetic', 100, 'EXPENSE', ?)", original, alice, category);
+        refundService.apply(refund, new RefundService.Input("REFUND_CREATE", original, 0L, java.time.LocalDate.of(2026, 1, 2), 60L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, refund), () -> alice);
+        mvc.perform(put("/api/categories/transaction/" + original).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":null,\"revision\":0}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/categories/" + category).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+    }
+
+    @Test
+    void refundRejectsInvalidDataAndProtectsOriginalAssociations() throws Exception {
+        UUID purchase = UUID.randomUUID(), account = UUID.randomUUID(), refund = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-15', 'synthetic', 100, 'EXPENSE')", purchase, alice);
+        String body = "{\"action\":\"REFUND_CREATE\",\"originalId\":\"" + purchase + "\",\"revision\":0,\"date\":\"2026-02-01\",\"amountMinor\":60}";
+        String endpoint = "/api/ledger-operations/" + refund + "/refund";
+        for (String bad : new String[] {body.replace("\"amountMinor\":60", "\"amountMinor\":1.5"), body.replace("\"amountMinor\":60", "\"amountMinor\":0"), body.replace("2026-02-01", "2026-02-31"), body.replace("\"revision\":0", "\"revision\":0,\"revision\":1")}) mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(bad)).andExpect(status().isBadRequest());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("2026-02-01", "2026-01-01"))).andExpect(status().isConflict());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("60", "61"))).andExpect(status().isConflict());
+        mvc.perform(put("/api/accounts/transaction/" + purchase).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":\"" + account + "\",\"revision\":0}")).andExpect(status().isConflict());
+        mvc.perform(put("/api/categories/transaction/" + purchase).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":null,\"revision\":0}")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void refundCommitmentUsesSeparateDomainAndPreservesOwnerIsolation() throws Exception {
+        UUID operation = UUID.randomUUID(), original = UUID.randomUUID();
+        String refund = "{\"action\":\"REFUND_CREATE\",\"originalId\":\"" + original + "\",\"revision\":0,\"date\":\"2026-02-01\",\"amountMinor\":60}";
+        String account = "{\"action\":\"ACCOUNT_CREATE\",\"name\":\"synthetic\",\"kind\":\"ACCOUNT\"}";
+        String prefix = "/api/ledger-operations/" + operation;
+        mvc.perform(put(prefix + "/refund-commitment?createKey=true").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(refund)).andExpect(status().isForbidden());
+        String first = mvc.perform(put(prefix + "/refund-commitment?createKey=true").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(refund)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String repeat = mvc.perform(put(prefix + "/refund-commitment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(refund)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String changed = mvc.perform(put(prefix + "/refund-commitment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(refund.replace("60", "61"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String accountHash = mvc.perform(put(prefix + "/account-commitment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(account)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(first, repeat); org.junit.jupiter.api.Assertions.assertNotEquals(first, changed); org.junit.jupiter.api.Assertions.assertNotEquals(first, accountHash);
+        byte[] same = "synthetic".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String accountDomain = accountCommitmentService.commitment(alice, operation, same, false);
+        String refundDomain = accountCommitmentService.refundCommitment(alice, operation, same, false);
+        org.junit.jupiter.api.Assertions.assertEquals(accountDomain.substring(0, 32), refundDomain.substring(0, 32));
+        org.junit.jupiter.api.Assertions.assertNotEquals(accountDomain, refundDomain);
+        mvc.perform(put(prefix + "/refund-commitment").with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(refund)).andExpect(status().isConflict());
+        mvc.perform(put(prefix + "/refund-commitment").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+    }
 
     @Test
     void durableAccountOperationsPreserveReceiptsAndRejectStaleWrites() throws Exception {

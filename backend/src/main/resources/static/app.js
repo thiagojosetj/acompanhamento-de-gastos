@@ -125,10 +125,20 @@ function formatCents(value) {
   return `R$ ${whole},${(cents % 100n).toString().padStart(2, "0")}`;
 }
 
+function formatBigCents(cents) {
+  if (cents < 0n) throw new Error("Valor recebido inválido.");
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `R$ ${whole},${String(cents % 100n).padStart(2, "0")}`;
+}
+
 let transferVersion = 0;
+let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundAmountTouched = false, refundConfirmedNotice = false;
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  clearRefunds("");
+  byId("refund-amount").value = ""; byId("refund-date").value = "";
+  refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
   csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
@@ -365,7 +375,7 @@ function renderCategoryReport(groups, expensesMinor) {
   if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
   let total = 0n;
   const nodes = groups.map((group) => {
-    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor <= 0
+    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
         || (group.categoryId === null && (group.categoryName !== null || group.parentId !== null || group.parentName !== null))
         || (group.categoryId !== null && (typeof group.categoryId !== "string" || typeof group.categoryName !== "string"))
         || (group.parentId === null && group.parentName !== null)
@@ -377,7 +387,7 @@ function renderCategoryReport(groups, expensesMinor) {
     const label = document.createElement("span");
     label.textContent = group.categoryId === null ? "Não categorizado" : group.parentId === null
       ? group.categoryName : `${group.parentName} / ${group.categoryName}`;
-    const value = document.createElement("strong"); value.textContent = formatCents(group.amountMinor);
+    const value = document.createElement("strong"); value.textContent = formatBalance(group.amountMinor);
     row.append(label, value);
     return row;
   });
@@ -417,11 +427,11 @@ function renderBudgets(budgets, groups, month) {
     const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
     let comparison = "";
     if (budget.amountMinor !== null) {
-      const remaining = budget.amountMinor - spent;
-      comparison = remaining < 0 ? ` · Acima do limite em ${formatCents(-remaining)}`
-        : remaining === 0 ? " · Limite atingido" : ` · Restam ${formatCents(remaining)}`;
+      const remaining = BigInt(budget.amountMinor) - BigInt(spent);
+      comparison = remaining < 0n ? ` · Acima do limite em ${formatBigCents(-remaining)}`
+        : remaining === 0n ? " · Limite atingido" : spent < 0 ? ` · Diferença matemática para o limite ${formatBigCents(remaining)}` : ` · Restam ${formatBigCents(remaining)}`;
     }
-    text.textContent = `${label} · Gasto ${formatCents(spent)} · ${limit}${comparison}`;
+    text.textContent = `${label} · Gasto líquido ${formatBalance(spent)} · ${limit}${comparison}`;
     const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
     set.setAttribute("aria-label", `Definir orçamento de ${label}`);
     set.addEventListener("click", async () => {
@@ -474,6 +484,7 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
 
 async function loadMonth() {
   const version = ++requestVersion;
+  clearRefunds("Carregando estornos…");
   clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
   invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "Carregando faturas por vencimento…";
@@ -511,7 +522,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -534,6 +545,7 @@ async function loadMonth() {
             sameForm = commitment === pending.split(":")[2];
           }
         }
+        if (result.status === "APPLIED" && result.action === "REFUND_CREATE") { refundAmountTouched = false; refundConfirmedNotice = true; }
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
           const stored = localStorage.getItem(ledgerKey);
@@ -552,7 +564,7 @@ async function loadMonth() {
       return;
     }
     ledgerRefreshRequired = false;
-    const expenses = formatCents(data.expensesMinor);
+    const expenses = formatBalance(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
     if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
       markCategoryReportUncertain();
@@ -580,6 +592,8 @@ async function loadMonth() {
     loadCategories();
     loadAccounts();
     loadTransfers();
+    if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
+    else clearRefunds("Estornos indisponíveis. Atualize o mês.");
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();
@@ -601,6 +615,87 @@ async function loadMonth() {
     if (version === requestVersion) byId("loading").hidden = true;
   }
 }
+
+function clearRefunds(message) {
+  refundVersion++; refundOffset = 0; refundCandidates = [];
+  byId("refund-original").replaceChildren(); byId("refund-list").replaceChildren();
+  byId("refund-submit").disabled = true; byId("refund-prev").disabled = true; byId("refund-next").disabled = true;
+  byId("refund-status").textContent = message;
+}
+
+function renderRefunds(refunds) {
+  const session = sessionVersion;
+  const rows = refunds.map((refund) => {
+    if (typeof refund.id !== "string" || typeof refund.originalId !== "string" || typeof refund.originalDescription !== "string" || !validBalanceDate(refund.date) || !validBalanceDate(refund.originalDate) || !Number.isSafeInteger(refund.amountMinor) || refund.amountMinor < 1 || !Number.isSafeInteger(refund.originalAmountMinor) || refund.originalAmountMinor < 1 || !["EXPENSE", "CARD_PURCHASE"].includes(refund.originalKind) || typeof refund.voided !== "boolean") throw new Error("Lista de estornos inválida.");
+    const row = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+    label.textContent = `${refund.date} · Estorno ${formatCents(refund.amountMinor)}${refund.voided ? " · Desfeito, não afeta o total" : ""} · original ${refund.originalDate}, ${refund.originalDescription}, ${formatCents(refund.originalAmountMinor)} · lançamento ${refund.originalId}`;
+    button.type = "button"; button.textContent = "Desfazer estorno"; button.hidden = refund.voided;
+    button.addEventListener("click", async () => {
+      const version = refundVersion; button.disabled = true;
+      try { const ok = await writeLedgerOperation("REFUND_DELETE", {action: "REFUND_DELETE", refundId: refund.id}); if (session !== sessionVersion) return; if (ok) await loadMonth(); else byId("refund-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente."; }
+      catch (error) { if (session === sessionVersion) { byId("refund-status").textContent = error.message || "Não foi possível desfazer o estorno."; try { if (version === refundVersion && !ledgerHasPendingOperation()) button.disabled = false; } catch (ignored) { /* Refresh if state is unavailable. */ } } }
+    });
+    row.append(label, button); return row;
+  });
+  byId("refund-list").replaceChildren(...rows);
+}
+
+async function loadRefundCandidates() {
+  const version = ++refundVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  if (ledgerHasPendingOperation()) return;
+  try {
+    const response = await fetch(`/api/refunds/candidates?offset=${refundOffset}`, {cache: "no-store"});
+    if (version !== refundVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Candidatos de estorno indisponíveis.");
+    const page = await response.json();
+    if (version !== refundVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!Array.isArray(page.candidates) || typeof page.more !== "boolean") throw new Error("Candidatos de estorno inválidos.");
+    refundCandidates = page.candidates;
+    const select = byId("refund-original"); select.replaceChildren();
+    const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Selecione o lançamento"; select.append(placeholder);
+    for (const row of refundCandidates) {
+      if (typeof row.id !== "string" || !validBalanceDate(row.date) || typeof row.description !== "string" || !Number.isSafeInteger(row.amountMinor) || !Number.isSafeInteger(row.refundedMinor) || row.amountMinor < 1 || row.refundedMinor < 0 || row.refundedMinor >= row.amountMinor || !Number.isSafeInteger(row.revision) || row.revision < 0) throw new Error("Candidatos de estorno inválidos.");
+      const option = document.createElement("option"); option.value = row.id;
+      option.textContent = `${row.date} · ${row.description} · original ${formatCents(row.amountMinor)} · já estornado ${formatCents(row.refundedMinor)} · ${row.id}`; select.append(option);
+    }
+    byId("refund-prev").disabled = refundOffset === 0; byId("refund-next").disabled = !page.more;
+    byId("refund-submit").disabled = refundCandidates.length === 0 || !refundAmountTouched;
+    byId("refund-status").textContent = refundConfirmedNotice ? "Estorno anterior confirmado. Confira-o no mês informado e edite o valor antes de registrar outro." : "Confira o original e informe data e valor do estorno.";
+  } catch (error) { if (version === refundVersion && session === sessionVersion) { byId("refund-original").replaceChildren(); byId("refund-submit").disabled = true; byId("refund-status").textContent = error.message || "Candidatos indisponíveis."; } }
+}
+
+for (const [id, direction] of [["refund-prev", -1], ["refund-next", 1]]) byId(id).addEventListener("click", () => {
+  if (byId(id).disabled) return;
+  refundOffset = Math.max(0, refundOffset + direction * 200);
+  byId("refund-submit").disabled = true; byId("refund-prev").disabled = true; byId("refund-next").disabled = true;
+  loadRefundCandidates();
+});
+
+byId("refund-submit").addEventListener("click", async () => {
+  if (!refundAmountTouched) { byId("refund-status").textContent = "Edite o valor antes de registrar outro estorno."; return; }
+  const original = refundCandidates.find((row) => row.id === byId("refund-original").value);
+  if (!original) { byId("refund-status").textContent = "Selecione o lançamento original."; return; }
+  const date = byId("refund-date").value, raw = byId("refund-amount").value;
+  let amountMinor;
+  try { amountMinor = parseCents(raw); if (!validBalanceDate(date) || date < original.date) throw new Error("Informe data válida igual ou posterior à compra."); if (amountMinor > original.amountMinor - original.refundedMinor) throw new Error("O valor supera a parcela ainda não estornada."); }
+  catch (error) { byId("refund-status").textContent = error.message; return; }
+  const session = sessionVersion, version = refundVersion;
+  refundAmountTouched = false;
+  byId("form-message").textContent = "";
+  byId("refund-submit").disabled = true;
+  try {
+    const ok = await writeLedgerOperation("REFUND_CREATE", {action: "REFUND_CREATE", originalId: original.id, revision: original.revision, date, amountMinor});
+    if (session !== sessionVersion) return;
+    if (ok) { if (byId("refund-amount").value === raw) byId("refund-amount").value = ""; await loadMonth(); }
+    else byId("refund-status").textContent = byId("form-message").textContent.startsWith("Operação rejeitada.") ? "Estorno rejeitado. Atualize o mês e confira os dados." : "Resultado não confirmado; atualize o mês ou cancele a operação pendente.";
+  } catch (error) { if (session === sessionVersion) { byId("refund-status").textContent = error.message || "Não foi possível registrar o estorno."; if (version === refundVersion && !ledgerHasPendingOperation()) { refundAmountTouched = true; byId("refund-submit").disabled = false; } } }
+});
+
+byId("refund-amount").addEventListener("input", () => {
+  refundAmountTouched = true; refundConfirmedNotice = false;
+  if (refundCandidates.length && !ledgerHasPendingOperation()) byId("refund-submit").disabled = false;
+});
 
 function clearTransfers(message) {
   transferVersion++; transferCandidates = [];
@@ -1592,7 +1687,7 @@ function renderCategories() {
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
     remove.addEventListener("click", async () => {
-      if (window.confirm("Excluir esta categoria? Categorias em uso ou com histórico de orçamento, mesmo removido, não podem ser excluídas.")) {
+      if (window.confirm("Excluir esta categoria? Categorias em uso ou com histórico de orçamento ou estorno, mesmo desfeito, não podem ser excluídas.")) {
         await changeCategory(`/api/categories/${encodeURIComponent(category.id)}`, "DELETE");
       }
     });
@@ -1624,7 +1719,7 @@ async function changeCategory(url, method, payload) {
     if (response.status === 401) { showLogin(); return; }
     pendingCategoryMutations.delete(operation);
     requestVersion++;
-    if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou hierarquia inválida.");
+    if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou com histórico de orçamento/estorno, ou hierarquia inválida.");
     if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
     byId("category-name").value = "";
     await loadMonth();
@@ -1682,6 +1777,7 @@ function hideLedgerUntilResolved() {
   requestVersion++;
   monthTransactions = null;
   byId("transaction-list").replaceChildren();
+  clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
   accountVersion++; accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
   clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
   byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
@@ -1700,11 +1796,11 @@ async function ledgerCommitment(id, payload) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function accountCommitment(id, payload, session, owner, createKey) {
-  const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account-commitment?createKey=${createKey}`, "PUT", JSON.stringify(payload), {}, session, owner);
+async function accountCommitment(id, payload, session, owner, createKey, domain = "account") {
+  const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/${domain}-commitment?createKey=${createKey}`, "PUT", JSON.stringify(payload), {}, session, owner);
   if (!response || session !== sessionVersion || owner !== ledgerOwnerToken) throw new Error("Sessão alterada durante a verificação.");
   if (response.status === 401) { showLogin(); throw new Error("Sessão expirada."); }
-  if (response.status === 400) throw new Error("Confira os dados da conta antes de enviar.");
+  if (response.status === 400) throw new Error("Confira os dados antes de enviar.");
   if (!response.ok) throw new Error("Chave de confirmação indisponível; preserve a operação pendente.");
   const result = await response.json();
   if (session !== sessionVersion || owner !== ledgerOwnerToken || !/^[0-9a-f]{96}$/.test(result.commitment)) throw new Error("Não foi possível conferir a operação.");
@@ -1731,17 +1827,19 @@ async function writeLedgerOperation(action, payload) {
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
     let digest;
     try {
-      digest = action.startsWith("ACCOUNT_") ? await accountCommitment(id, payload, session, owner, !previous) : await ledgerCommitment(id, payload);
-    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
+      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : "account") : await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
     if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
-    if (previous && action.startsWith("ACCOUNT_") && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
+    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_")) && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
-      const response = ["ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"].includes(action)
+      const response = ["REFUND_CREATE", "REFUND_DELETE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/refund`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : ["ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"].includes(action)
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account`, "PUT", JSON.stringify(payload), {}, session, owner)
         : action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/transfer`, "PUT", JSON.stringify(payload), {}, session, owner)

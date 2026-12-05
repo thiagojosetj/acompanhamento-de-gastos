@@ -57,10 +57,15 @@ public class LedgerRepository {
                 Date.valueOf(month.atDay(1)), owner);
     }
 
+    public List<Refund> findRefunds(String owner, YearMonth month) {
+        return jdbc.query("SELECT r.id, r.original_id, r.occurred_on, r.original_description, r.amount_minor, r.category_id, c.name, c.parent_id, p.name, r.voided_at IS NOT NULL, r.original_date, r.original_amount_minor, r.original_kind FROM manual_refunds r LEFT JOIN manual_categories c ON c.owner_id = r.owner_id AND c.id = r.category_id LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id WHERE r.owner_id = ? AND r.occurred_on >= ? AND r.occurred_on < ? ORDER BY r.occurred_on DESC, r.id", (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDate(3).toLocalDate(), rs.getString(4), rs.getLong(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getBoolean(10), rs.getDate(11).toLocalDate(), rs.getLong(12), rs.getString(13)), owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+    }
+
     @org.springframework.transaction.annotation.Transactional
     public boolean delete(UUID id, String owner) {
         var locked = jdbc.query("SELECT id FROM manual_transactions WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE", (rs, row) -> rs.getObject(1, UUID.class), id, owner);
         if (locked.isEmpty()) return false;
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         boolean linkedInstallment = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id));
         if (linkedInstallment) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
@@ -78,6 +83,7 @@ public class LedgerRepository {
                 + "WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE",
                 (rs, row) -> rs.getLong("revision"), id, owner);
         if (revisions.isEmpty()) return false;
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         boolean linked = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_links "
                 + "WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id, owner, id));
@@ -92,4 +98,5 @@ public class LedgerRepository {
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
             String categoryName, UUID parentCategoryId, String parentCategoryName) { }
     public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) { }
+    public record Refund(UUID id, UUID originalId, LocalDate date, String originalDescription, long amountMinor, UUID categoryId, String categoryName, UUID parentCategoryId, String parentCategoryName, boolean voided, LocalDate originalDate, long originalAmountMinor, String originalKind) { @Override public String toString() { return "Refund[redacted]"; } }
 }

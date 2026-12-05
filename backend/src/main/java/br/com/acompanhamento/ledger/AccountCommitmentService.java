@@ -21,6 +21,15 @@ public class AccountCommitmentService {
 
     @Transactional
     public String commitment(String owner, UUID operation, byte[] body, boolean createKey) {
+        return calculate(owner, operation, body, createKey, "account-operation-v1");
+    }
+
+    @Transactional
+    public String refundCommitment(String owner, UUID operation, byte[] body, boolean createKey) {
+        return calculate(owner, operation, body, createKey, "refund-operation-v1");
+    }
+
+    private String calculate(String owner, UUID operation, byte[] body, boolean createKey, String domain) {
         if (createKey) {
             byte[] generated = new byte[32]; RANDOM.nextBytes(generated);
             jdbc.update("INSERT INTO account_commitment_keys (owner_id, key_id, secret) VALUES (?, ?, ?) ON CONFLICT (owner_id) DO NOTHING", owner, UUID.randomUUID(), generated);
@@ -30,7 +39,7 @@ public class AccountCommitmentService {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(keys.get(0).secret(), "HmacSHA256"));
-            mac.update("account-operation-v1".getBytes(StandardCharsets.US_ASCII));
+            mac.update(domain.getBytes(StandardCharsets.US_ASCII));
             mac.update((byte) 0);
             mac.update(owner.getBytes(StandardCharsets.UTF_8));
             mac.update((byte) 0);

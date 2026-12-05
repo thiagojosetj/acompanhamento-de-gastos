@@ -73,13 +73,22 @@ class MonthlyTotalsTest {
 
     @Test
     void rejectsInvalidTotalsAndRedactsTransactionText() {
-        assertThrows(IllegalArgumentException.class, () -> new MonthlyTotals(MONTH, BRL, -1, 0));
+        assertEquals(-1, new MonthlyTotals(MONTH, BRL, -1, 0).expensesMinor());
         assertThrows(IllegalArgumentException.class, () -> new MonthlyTotals(MONTH, BRL, 0, -1));
         assertThrows(NullPointerException.class, () -> new MonthlyTotals(null, BRL, 0, 0));
         assertThrows(NullPointerException.class, () -> new MonthlyTotals(MONTH, null, 0, 0));
         var entry = tx(1, 12345, Transaction.Kind.EXPENSE, Transaction.Status.CONFIRMED);
         org.junit.jupiter.api.Assertions.assertFalse(entry.toString().contains("12345"));
         org.junit.jupiter.api.Assertions.assertFalse(entry.toString().contains("2026-12-01"));
+    }
+
+    @Test
+    void refundsReduceExpensesInTheirOwnMonthWithoutBecomingIncome() {
+        var entries = List.of(tx(1, 100, Transaction.Kind.EXPENSE, Transaction.Status.CONFIRMED));
+        assertEquals(new MonthlyTotals(MONTH, BRL, -50, 0), MonthlyTotals.calculateWithRefunds(MONTH, BRL, entries, List.of(150L)));
+        assertEquals(new MonthlyTotals(MONTH, BRL, -150, 0), MonthlyTotals.calculateWithRefunds(MONTH, BRL, List.of(), List.of(150L)));
+        assertThrows(IllegalArgumentException.class, () -> MonthlyTotals.calculateWithRefunds(MONTH, BRL, entries, List.of(0L)));
+        assertThrows(ArithmeticException.class, () -> MonthlyTotals.calculateWithRefunds(MONTH, BRL, List.of(), List.of(Long.MAX_VALUE, 2L)));
     }
 
     @Test

@@ -61,26 +61,34 @@ public class LedgerController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         List<LedgerRepository.Entry> entries = repository.findMonth(principal.getName(), period);
+        List<LedgerRepository.Refund> refunds = repository.findRefunds(principal.getName(), period);
         List<Transaction> transactions = entries.stream()
                 .map(entry -> new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), Transaction.Status.CONFIRMED))
                 .toList();
-        MonthlyTotals totals = MonthlyTotals.calculate(period, BRL, transactions);
+        MonthlyTotals totals = MonthlyTotals.calculateWithRefunds(period, BRL, transactions, refunds.stream().filter(refund -> !refund.voided()).map(LedgerRepository.Refund::amountMinor).toList());
         Map<CategoryKey, List<Transaction>> grouped = new LinkedHashMap<>();
+        Map<CategoryKey, List<Long>> refundsByCategory = new LinkedHashMap<>();
         for (LedgerRepository.Entry entry : entries) {
             CategoryKey key = new CategoryKey(entry.categoryId(), entry.categoryName(), entry.parentCategoryId(), entry.parentCategoryName());
             grouped.computeIfAbsent(key, ignored -> new ArrayList<>())
                     .add(new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), entry.status()));
         }
+        for (LedgerRepository.Refund refund : refunds) {
+            if (refund.voided()) continue;
+            CategoryKey key = new CategoryKey(refund.categoryId(), refund.categoryName(), refund.parentCategoryId(), refund.parentCategoryName());
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>());
+            refundsByCategory.computeIfAbsent(key, ignored -> new ArrayList<>()).add(refund.amountMinor());
+        }
         List<CategoryExpense> expensesByCategory = new ArrayList<>();
         for (Map.Entry<CategoryKey, List<Transaction>> group : grouped.entrySet()) {
-            long amount = MonthlyTotals.calculate(period, BRL, group.getValue()).expensesMinor();
-            if (amount > 0) {
+            long amount = MonthlyTotals.calculateWithRefunds(period, BRL, group.getValue(), refundsByCategory.getOrDefault(group.getKey(), List.of())).expensesMinor();
+            if (amount != 0) {
                 CategoryKey key = group.getKey();
                 expensesByCategory.add(new CategoryExpense(key.id(), key.name(), key.parentId(), key.parentName(), amount));
             }
         }
         List<LedgerRepository.Budget> budgets = repository.findBudgets(principal.getName(), period);
-        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, expensesByCategory, budgets, ownerToken);
+        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, refunds, expensesByCategory, budgets, ownerToken);
     }
 
     @PostMapping
@@ -135,5 +143,5 @@ public class LedgerController {
     private record CategoryKey(UUID id, String name, UUID parentId, String parentName) { }
     public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) { }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
-            List<LedgerRepository.Entry> transactions, List<CategoryExpense> expensesByCategory, List<LedgerRepository.Budget> budgets, UUID ownerToken) { }
+            List<LedgerRepository.Entry> transactions, List<LedgerRepository.Refund> refunds, List<CategoryExpense> expensesByCategory, List<LedgerRepository.Budget> budgets, UUID ownerToken) { }
 }

@@ -107,6 +107,7 @@ public class AccountController {
                 (rs, row) -> rs.getLong("revision"), id, owner);
         if (revisions.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         if (!revisions.get(0).equals(input.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         if (input.accountId() != null && jdbc.queryForObject(
                 "SELECT count(*) FROM manual_accounts WHERE id = ? AND owner_id = ?", Long.class, input.accountId(), owner) == 0) {
