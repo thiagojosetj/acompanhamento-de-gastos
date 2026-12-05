@@ -120,7 +120,10 @@ test("category selection sends the displayed revision and reloads the list", asy
       requests.push({url, body: JSON.parse(options.body)});
       return {ok: true, status: 204};
     }
-    if (url === "/api/categories") return {ok: true, json: async () => [{id: "category-id", name: "Alimentação"}]};
+    if (url === "/api/categories") return {ok: true, json: async () => [
+      {id: "root-id", name: "Casa", parentId: null},
+      {id: "category-id", name: "Água", parentId: "root-id"}
+    ]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [transaction]})};
   };
@@ -128,6 +131,8 @@ test("category selection sends the displayed revision and reloads the list", asy
   vm.runInContext(source, isolated);
   await new Promise((resolve) => setImmediate(resolve));
   const selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  assert.equal(selector.children[2].textContent, "Casa / Água");
+  assert.equal(fakeDocument.getElementById("category-parent").children.length, 2);
   selector.value = "category-id";
   await selector.listeners.change();
   assert.equal(requests[0].url, "/api/categories/transaction/synthetic-id");
@@ -208,6 +213,88 @@ test("late category responses cannot alter a later session", async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fakeDocument.getElementById("category-message").textContent, "nova sessão");
   assert.equal(fakeDocument.getElementById("category-list").children.length, 0);
+});
+
+test("an uncertain category parent remains unconfirmed after a stale reload", async () => {
+  const controls = new Map();
+  let finishReload;
+  let delayReload = false;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const entries = [{id: "root", name: "Casa", parentId: null}, {id: "child", name: "Água", parentId: null}];
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") throw new Error("synthetic lost response");
+    if (url === "/api/categories") return delayReload ? new Promise((resolve) => { finishReload = resolve; })
+      : {ok: true, json: async () => entries};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const reload = vm.runInContext(source + "\n;loadCategories", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  delayReload = true;
+  const stale = reload();
+  const parent = fakeDocument.getElementById("category-list").children[1].children[1];
+  parent.value = "root";
+  await parent.listeners.change();
+  finishReload({ok: true, json: async () => entries});
+  await stale;
+  const current = fakeDocument.getElementById("category-list").children[1].children[1];
+  assert.equal(current.disabled, true);
+  assert.equal(current.children[0].textContent, "Categoria principal não confirmada");
+  assert.match(fakeDocument.getElementById("category-message").textContent, /não confirmada/);
+});
+
+test("a category reload started during a parent change cannot confirm old data", async () => {
+  const controls = new Map();
+  let finishPut, finishReload;
+  let categoryCalls = 0;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const entries = [{id: "root", name: "Casa", parentId: null}, {id: "child", name: "Água", parentId: null}];
+  let monthCalls = 0;
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") return new Promise((resolve) => { finishPut = resolve; });
+    if (url === "/api/categories") {
+      categoryCalls++;
+      return categoryCalls === 1 ? {ok: true, json: async () => entries}
+        : new Promise((resolve) => { finishReload = resolve; });
+    }
+    monthCalls++;
+    return monthCalls === 1 ? {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})} : new Promise(() => {});
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const reload = vm.runInContext(source + "\n;loadCategories", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  const parent = fakeDocument.getElementById("category-list").children[1].children[1];
+  parent.value = "root";
+  parent.listeners.change();
+  await new Promise((resolve) => setImmediate(resolve));
+  const stale = reload();
+  finishPut({ok: true, status: 204});
+  await new Promise((resolve) => setImmediate(resolve));
+  finishReload({ok: true, json: async () => entries});
+  await stale;
+  assert.equal(fakeDocument.getElementById("category-list").children[1].children[1].disabled, true);
 });
 
 test("local validation reports the invalid value before sending a transaction", async () => {

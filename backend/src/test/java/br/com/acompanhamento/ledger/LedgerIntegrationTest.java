@@ -41,6 +41,74 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void categoryHierarchyRejectsCyclesAndOtherOwners() throws Exception {
+        String root = mvc.perform(post("/api/categories").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Casa\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String rootId = com.jayway.jsonpath.JsonPath.read(root, "$.id");
+        String child = mvc.perform(post("/api/categories").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Água\",\"parentId\":\"" + rootId + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String childId = com.jayway.jsonpath.JsonPath.read(child, "$.id");
+        UUID transactionId = UUID.randomUUID();
+        ledger.insert(transactionId, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),
+                "synthetic", 123, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        mvc.perform(put("/api/categories/transaction/" + transactionId).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + childId + "\",\"revision\":0}")).andExpect(status().isNoContent());
+        mvc.perform(put("/api/categories/" + rootId).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Casa alterada\"}")).andExpect(status().isNoContent());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.transactions[0].categoryId").value(childId));
+        mvc.perform(get("/api/categories").with(user(alice))).andExpect(jsonPath("$[?(@.id == '" + childId + "')].parentId").value(org.hamcrest.Matchers.hasItem(rootId)));
+        mvc.perform(post("/api/categories").with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Outro\",\"parentId\":\"" + rootId + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(post("/api/categories").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Fundo\",\"parentId\":\"" + childId + "\"}")).andExpect(status().isConflict());
+        mvc.perform(put("/api/categories/" + rootId + "/parent").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parentId\":\"" + childId + "\"}")).andExpect(status().isConflict());
+        mvc.perform(put("/api/categories/" + childId + "/parent").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parentId\":\"" + childId + "\"}")).andExpect(status().isConflict());
+        mvc.perform(delete("/api/categories/" + rootId).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(put("/api/categories/" + childId + "/parent").with(user(alice)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parentId\":null}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/categories/" + childId + "/parent").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parentId\":null}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/categories/" + rootId).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void concurrentParentChangesCannotCreateCycle() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, ?), (?, ?, ?)",
+                first, alice, "first", second, alice, "second");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> one = () -> parentStatus(first, second, start);
+            java.util.concurrent.Callable<Integer> two = () -> parentStatus(second, first, start);
+            var firstResult = pool.submit(one);
+            var secondResult = pool.submit(two);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409),
+                    java.util.Set.of(firstResult.get(15, java.util.concurrent.TimeUnit.SECONDS), secondResult.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject(
+                    "SELECT count(*) FROM manual_categories WHERE owner_id = ? AND parent_id IS NOT NULL", Long.class, alice));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int parentStatus(UUID category, UUID parent, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try {
+            categories.changeParent(category, new CategoryController.ParentChange(parent), () -> alice);
+            return 204;
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
+
+    @Test
     void concurrentCategoryAssignmentsRespectRevision() throws Exception {
         UUID transaction = UUID.randomUUID();
         UUID first = UUID.randomUUID();

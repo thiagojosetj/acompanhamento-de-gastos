@@ -24,6 +24,8 @@ let categoryVersion = 0;
 let sessionVersion = 0;
 const uncertainCategories = new Set();
 const pendingCategoryAssignments = new Set();
+const uncertainParents = new Set();
+const pendingParents = new Set();
 let monthTransactions = null;
 
 function localDate() {
@@ -74,8 +76,11 @@ function showLogin() {
   sessionVersion++;
   uncertainCategories.clear();
   pendingCategoryAssignments.clear();
+  uncertainParents.clear();
+  pendingParents.clear();
   byId("category-list").replaceChildren();
   byId("category-name").value = "";
+  byId("category-parent").value = "";
   byId("category-message").textContent = "";
   byId("categories-status").textContent = "";
   monthTransactions = null;
@@ -150,7 +155,7 @@ function renderTransactions(items) {
     const missingCategory = item.categoryId && categories && !categories.some((entry) => entry.id === item.categoryId);
     const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categories === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
     for (const entry of categories || []) {
-      const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; category.append(option);
+      const option = document.createElement("option"); option.value = entry.id; option.textContent = categoryLabel(entry); category.append(option);
     }
     category.value = uncertainCategories.has(String(item.id)) || missingCategory ? "" : item.categoryId || "";
     category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
@@ -280,6 +285,9 @@ async function loadCategories() {
     if (version !== categoryVersion || session !== sessionVersion) return;
     if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string")) throw new Error("Resposta de categorias inválida.");
     categories = loaded;
+    for (const id of uncertainParents) {
+      if (!pendingParents.has(id)) uncertainParents.delete(id);
+    }
     byId("categories-status").textContent = "";
     renderCategories();
     applyTransactionFilters();
@@ -293,9 +301,52 @@ async function loadCategories() {
 }
 
 function renderCategories() {
+  const parentSelect = byId("category-parent");
+  const currentParent = parentSelect.value;
+  const rootOption = document.createElement("option"); rootOption.value = ""; rootOption.textContent = "Nenhuma — criar categoria principal";
+  const roots = categories.filter((category) => !category.parentId && !uncertainParents.has(category.id));
+  const rootOptions = roots.map((category) => {
+    const option = document.createElement("option"); option.value = category.id; option.textContent = category.name; return option;
+  });
+  parentSelect.replaceChildren(rootOption, ...rootOptions);
+  if (roots.some((category) => category.id === currentParent)) parentSelect.value = currentParent;
   const rows = categories.map((category) => {
     const row = document.createElement("li"); row.className = "category-item";
-    const label = document.createElement("span"); label.textContent = category.name;
+    const label = document.createElement("span"); label.textContent = categoryLabel(category);
+    const parent = document.createElement("select");
+    parent.setAttribute("aria-label", `Categoria principal de ${category.name}`);
+    const none = document.createElement("option"); none.value = ""; none.textContent = uncertainParents.has(category.id) ? "Categoria principal não confirmada" : "Categoria principal"; parent.append(none);
+    for (const root of roots.filter((entry) => entry.id !== category.id)) {
+      const option = document.createElement("option"); option.value = root.id; option.textContent = root.name; parent.append(option);
+    }
+    parent.value = uncertainParents.has(category.id) ? "" : category.parentId || "";
+    parent.disabled = uncertainParents.has(category.id);
+    parent.addEventListener("change", async () => {
+      parent.disabled = true;
+      const session = sessionVersion;
+      const selectedParent = parent.value || null;
+      uncertainParents.add(category.id);
+      pendingParents.add(category.id);
+      categoryVersion++;
+      try {
+        const response = await send(`/api/categories/${encodeURIComponent(category.id)}/parent`, "PUT",
+          JSON.stringify({parentId: selectedParent}), "application/json");
+        if (session !== sessionVersion) return;
+        if (response.status === 401) { showLogin(); return; }
+        if (!response.ok) throw new Error("Categoria principal não confirmada. Atualize a lista.");
+        categoryVersion++;
+        pendingParents.delete(category.id);
+        await loadMonth();
+      } catch (error) {
+        if (session !== sessionVersion) return;
+        pendingParents.delete(category.id);
+        uncertainParents.add(category.id);
+        categoryVersion++;
+        byId("category-message").textContent = "Categoria principal não confirmada. Atualize a lista.";
+        renderCategories();
+        applyTransactionFilters();
+      }
+    });
     const rename = document.createElement("button"); rename.type = "button"; rename.className = "text-button"; rename.textContent = "Renomear"; rename.setAttribute("aria-label", `Renomear ${category.name}`);
     rename.addEventListener("click", async () => {
       const name = window.prompt("Novo nome da categoria", category.name);
@@ -308,10 +359,17 @@ function renderCategories() {
         await changeCategory(`/api/categories/${encodeURIComponent(category.id)}`, "DELETE");
       }
     });
-    row.append(label, rename, remove);
+    row.append(label, parent, rename, remove);
     return row;
   });
   byId("category-list").replaceChildren(...rows);
+}
+
+function categoryLabel(category) {
+  if (uncertainParents.has(category.id)) return `Categoria principal não confirmada / ${category.name}`;
+  if (!category.parentId) return category.name;
+  const parent = categories.find((entry) => entry.id === category.parentId);
+  return parent && !uncertainParents.has(parent.id) ? `${parent.name} / ${category.name}` : `Categoria principal indisponível / ${category.name}`;
 }
 
 async function changeCategory(url, method, payload) {
@@ -322,18 +380,20 @@ async function changeCategory(url, method, payload) {
     const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
     if (session !== sessionVersion) return;
     if (response.status === 401) { showLogin(); return; }
-    if (response.status === 409) throw new Error("Nome já utilizado ou categoria em uso.");
+    if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou hierarquia inválida.");
     if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
     byId("category-name").value = "";
     await loadMonth();
+    return true;
   } catch (error) {
     if (session === sessionVersion) message.textContent = error.message || "Não foi possível confirmar a alteração.";
+    return false;
   }
 }
 
 byId("category-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  await changeCategory("/api/categories", "POST", {name: byId("category-name").value});
+  await changeCategory("/api/categories", "POST", {name: byId("category-name").value, parentId: byId("category-parent").value || null});
 });
 
 loginForm.addEventListener("submit", async (event) => {

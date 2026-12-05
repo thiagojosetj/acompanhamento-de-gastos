@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Subcategorias em preparação
+
+A worktree `codex/subcategorias`, baseada em `58bbe97`, prepara categorias principais e subcategorias de um nível. A V12 mantém as categorias anteriores como raízes. A FK composta por proprietário impede pai de outro usuário e exclusão de categoria com filhos. A aplicação serializa alterações da hierarquia por proprietário e recusa ciclos e profundidade adicional. Alterações diretas no banco não passam por essa validação da aplicação.
+
+Três testes PostgreSQL sintéticos passaram para atualização V11–V12, propriedade, recusa de ciclos, exclusão de pai, preservação de associação ao renomear e alterações concorrentes A→B e B→A. A revisão independente identificou e confirmou a correção de respostas fora de ordem na interface.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 100 testes Java, 14 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 524 mutações, com 447 eliminadas, três timeouts, 57 sobreviventes e 17 sem cobertura. A correção final alterou somente JavaScript durante o PIT. Os 14 testes JS foram repetidos após a alteração.
+
 ## Categorias manuais em preparação
 
 A worktree `codex/categorias-gastos`, baseada em `c5adf5c`, prepara categorias por proprietário com criação, alteração de nome, exclusão e associação opcional a lançamentos. A V11 preserva lançamentos antigos sem categoria e usa chave estrangeira composta por proprietário. A associação altera a revisão do lançamento e é uma operação separada da criação, preservando o conteúdo usado na repetição idempotente. Categorias com referências, inclusive a lançamentos excluídos logicamente, não podem ser excluídas.

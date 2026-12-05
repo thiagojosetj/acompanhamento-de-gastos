@@ -29,20 +29,23 @@ public class CategoryController {
 
     @GetMapping
     public List<Category> list(Principal principal) {
-        return jdbc.query("SELECT id, name FROM manual_categories WHERE owner_id = ? ORDER BY name, id",
-                (rs, row) -> new Category(rs.getObject("id", UUID.class), rs.getString("name")), principal.getName());
+        return jdbc.query("SELECT id, name, parent_id FROM manual_categories WHERE owner_id = ? ORDER BY name, id",
+                (rs, row) -> new Category(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class)), principal.getName());
     }
 
     @PostMapping
+    @Transactional
     public ResponseEntity<Category> create(@RequestBody CategoryName input, Principal principal) {
         String name = validName(input.name());
         UUID id = UUID.randomUUID();
+        lockOwner(principal.getName());
+        validateParent(principal.getName(), id, input.parentId());
         try {
-            jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, ?)", id, principal.getName(), name);
+            jdbc.update("INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES (?, ?, ?, ?)", id, principal.getName(), name, input.parentId());
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(new Category(id, name));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Category(id, name, input.parentId()));
     }
 
     @PutMapping("/{id}")
@@ -59,7 +62,9 @@ public class CategoryController {
     }
 
     @DeleteMapping("/{id}")
+    @Transactional
     public ResponseEntity<Void> delete(@PathVariable UUID id, Principal principal) {
+        lockOwner(principal.getName());
         try {
             if (jdbc.update("DELETE FROM manual_categories WHERE id = ? AND owner_id = ?", id, principal.getName()) == 0) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -68,6 +73,32 @@ public class CategoryController {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/parent")
+    @Transactional
+    public ResponseEntity<Void> changeParent(@PathVariable UUID id, @RequestBody ParentChange input, Principal principal) {
+        String owner = principal.getName();
+        lockOwner(owner);
+        Long exists = jdbc.queryForObject("SELECT count(*) FROM manual_categories WHERE owner_id = ? AND id = ?", Long.class, owner, id);
+        if (exists == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        validateParent(owner, id, input.parentId());
+        jdbc.update("UPDATE manual_categories SET parent_id = ? WHERE owner_id = ? AND id = ?", input.parentId(), owner, id);
+        return ResponseEntity.noContent().build();
+    }
+
+    private void lockOwner(String owner) {
+        jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", owner);
+    }
+
+    private void validateParent(String owner, UUID id, UUID parentId) {
+        if (parentId == null) return;
+        if (id.equals(parentId)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        List<UUID> parents = jdbc.query("SELECT parent_id FROM manual_categories WHERE owner_id = ? AND id = ?",
+                (rs, row) -> rs.getObject("parent_id", UUID.class), owner, parentId);
+        if (parents.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Long children = jdbc.queryForObject("SELECT count(*) FROM manual_categories WHERE owner_id = ? AND parent_id = ?", Long.class, owner, id);
+        if (parents.get(0) != null || children > 0) throw new ResponseStatusException(HttpStatus.CONFLICT);
     }
 
     @PutMapping("/transaction/{id}")
@@ -98,7 +129,8 @@ public class CategoryController {
         return value.strip();
     }
 
-    public record Category(UUID id, String name) { }
-    public record CategoryName(String name) { }
+    public record Category(UUID id, String name, UUID parentId) { }
+    public record CategoryName(String name, UUID parentId) { }
+    public record ParentChange(UUID parentId) { }
     public record Assignment(UUID categoryId, Long revision) { }
 }
