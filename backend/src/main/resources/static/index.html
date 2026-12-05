@@ -69,6 +69,17 @@
         <h2 id="budget-heading">Orçamento do mês</h2>
         <p>Gasto líquido manual por categoria, incluindo compras e estornos datados no mês. O limite de uma categoria principal cobre apenas seus lançamentos diretos. Subcategorias têm limites próprios; diferença para o limite não é saldo disponível.</p>
         <p id="budget-status" role="status"></p>
+        <section id="budget-recovery" aria-labelledby="budget-recovery-heading" hidden>
+          <h3 id="budget-recovery-heading">Retomar orçamento não confirmado</h3>
+          <p id="budget-recovery-context"></p>
+          <p>Informe novamente o mesmo valor ou escolha remoção. Dados diferentes serão recusados; também é possível cancelar em Novo lançamento.</p>
+          <button type="button" id="budget-recovery-load" class="text-button">Carregar rascunho reservado</button>
+          <form id="budget-recovery-form" class="report-controls">
+            <label for="budget-recovery-action">Ação anterior</label><select id="budget-recovery-action"><option value="set">Definir limite</option><option value="remove">Remover limite</option></select>
+            <label for="budget-recovery-amount">Valor anterior em reais</label><input id="budget-recovery-amount" inputmode="decimal">
+            <button type="submit" class="button primary">Reenviar operação</button>
+          </form><p id="budget-recovery-message" role="status"></p>
+        </section>
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
         <ul id="budget-list" class="category-list"></ul>
       </section>

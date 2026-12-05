@@ -10,7 +10,7 @@ function testContext(values) {
   if (values.fetch && !values.customAccountCommitment) {
     const originalFetch = values.fetch;
     values.fetch = async (url, options = {}) => {
-      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?") || url.includes("/goal-commitment?"))) {
+      if (typeof url === "string" && (url.includes("/account-commitment?") || url.includes("/refund-commitment?") || url.includes("/goal-commitment?") || url.includes("/budget-commitment?"))) {
         const digest = createHmac("sha256", "synthetic-test-key").update(url.split("-commitment?")[0]).update(options.body || "").digest("hex");
         return {ok: true, json: async () => ({commitment: "0".repeat(32) + digest})};
       }
@@ -885,25 +885,27 @@ test("a lost budget write hides the comparison even after a delayed month respon
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") return new Promise((resolve, reject) => { failPut = reject; });
+    if (typeof url === "string" && url.startsWith("/api/ledger-operations/")) return {ok:false,status:404};
     if (url === "/api/categories" || url === "/api/accounts") return {ok: true, json: async () => []};
     monthlyCalls++;
     if (monthlyCalls > 1) return new Promise((resolve) => { finishMonth = resolve; });
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [],
-      budgets: [{categoryId: "cat", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 100, revision: 0}]})};
+      budgets: [{categoryId: "00000000-0000-4000-8000-000000000001", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 100, revision: 0}]})};
   };
+  fakeDocument.getElementById("month").value = "2026-12";
   const isolated = testContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const {save, reload} = vm.runInContext(source + "\n;({save: saveBudget, reload: loadMonth})", isolated);
   await new Promise((resolve) => setImmediate(resolve));
   const month = fakeDocument.getElementById("month").value;
-  const pendingWrite = save(month, "cat", 200, 0);
+  const pendingWrite = save(month, "00000000-0000-4000-8000-000000000001", 200, 0);
   await new Promise((resolve) => setImmediate(resolve));
   const pendingRead = reload();
   failPut(new Error("synthetic lost response"));
   await pendingWrite;
   finishMonth({ok: true, json: async () => ({month, currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 0,
     incomeMinor: 0, transactions: [], expensesByCategory: [],
-    budgets: [{categoryId: "cat", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 100, revision: 0}]})});
+    budgets: [{categoryId: "00000000-0000-4000-8000-000000000001", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 100, revision: 0}]})});
   await pendingRead;
   assert.equal(fakeDocument.getElementById("budget-list").children.length, 0);
   assert.match(fakeDocument.getElementById("budget-status").textContent, /não confirmados/);
@@ -2245,10 +2247,53 @@ test("lost budget response keeps goal history unavailable, but a definite reject
     const controls=new Map();
     function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
     const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
-    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.startsWith("/api/budgets/")){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} return new Promise(()=>{});};
+    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.endsWith("/budget-reservation"))return {ok:true,status:204}; if(typeof url==="string" && url.endsWith("/budget")){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} if(typeof url==="string" && url.endsWith("/cancel"))return {ok:true,status:204}; return new Promise(()=>{});};
     const isolated=testContext({document,fetch,console,URLSearchParams});
     const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({save:saveBudget,blocked:goalHistoryBlocked})",isolated);
-    await app.save("2026-12","synthetic",100,0);
+    await app.save("2026-12","00000000-0000-4000-8000-000000000001",100,0);
     assert.equal(app.blocked(),failure==="network",failure);
   }
+});
+
+test("lost budget reservation recovers after reload without overwriting new input", async () => {
+  const storage=new Map(), owner="00000000-0000-4000-8000-000000000099", category="00000000-0000-4000-8000-000000000001"; let saved, first=true;
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  function element(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const fetch=async(url,options={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.endsWith("/budget-reservation")){if(options.method==="PUT"){saved=JSON.parse(options.body);if(first){first=false;throw new Error("lost");}return {ok:true,status:204};} return {ok:true,json:async()=>saved};} if(typeof url==="string"&&url.endsWith("/budget"))return {ok:true,status:204}; return new Promise(()=>{});};
+  function make(){const controls=new Map(),document={getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);},createElement(){return element();}}; const isolated=testContext({document,localStorage,fetch,console,URLSearchParams}); const app=vm.runInContext(source+`\n;ledgerOwnerToken='${owner}';({write:writeLedgerOperation,load:loadBudgetReservation})`,isolated);return {app,document};}
+  const body={month:"2026-12",categoryId:category,amountMinor:200,revision:0};
+  let a=make(); await a.app.write("BUDGET_SET",body);
+  assert.match([...storage.values()][0],/^BUDGET_SET:/); assert.doesNotMatch([...storage.values()][0],/200/);
+  let b=make(); b.document.getElementById("budget-recovery-action").value="set"; await b.app.load();
+  assert.equal(b.document.getElementById("budget-recovery-amount").value,"2,00");
+  b.document.getElementById("budget-recovery-amount").value="3,00"; b.document.getElementById("budget-recovery-amount").listeners.input(); await b.app.load();
+  assert.equal(b.document.getElementById("budget-recovery-amount").value,"3,00");
+  await assert.rejects(b.app.write("BUDGET_SET",{...body,amountMinor:300}),/mesmos dados/);
+  assert.equal(await b.app.write("BUDGET_SET",body),true); assert.equal(storage.size,0);
+});
+
+test("logout during budget commitment cannot reserve or write under another session", async () => {
+  const controls=new Map(), storage=new Map(); let finish, writes=0;
+  function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const fetch=async(url,options={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string"&&url.includes("budget-commitment"))return new Promise(resolve=>{finish=resolve;}); if(options.method==="PUT")writes++;return new Promise(()=>{});};
+  const isolated=testContext({document,localStorage,fetch,console,URLSearchParams,customAccountCommitment:true});
+  const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({write:writeLedgerOperation,logout:showLogin})",isolated);
+  const promise=app.write("BUDGET_SET",{month:"2026-12",categoryId:"00000000-0000-4000-8000-000000000001",amountMinor:200,revision:0});
+  while(!finish) await new Promise(resolve=>setImmediate(resolve)); app.logout(); finish({ok:true,json:async()=>({commitment:"a".repeat(96)})});
+  await assert.rejects(promise,/Sessão alterada/); assert.equal(writes,0); assert.equal(storage.size,0);
+});
+
+test("two tabs serialize budget submission and cannot replace a pending payload", async () => {
+  const storage=new Map(), owner="00000000-0000-4000-8000-000000000099", category="00000000-0000-4000-8000-000000000001"; let finish, locked=false;
+  const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const navigator={locks:{request:async(_name,opts,cb)=>{const fn=cb||opts;if(locked)return fn(null);locked=true;try{return await fn({});}finally{locked=false;}}}};
+  function element(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
+  const fetch=async(url,options={})=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})};if(typeof url==="string"&&url.endsWith("/budget-reservation")&&options.method==="PUT")return new Promise((resolve,reject)=>{finish=reject;});return new Promise(()=>{});};
+  function make(){const controls=new Map(),document={getElementById(id){if(!controls.has(id))controls.set(id,element());return controls.get(id);},createElement(){return element();}};const isolated=testContext({document,localStorage,navigator,fetch,console,URLSearchParams});return vm.runInContext(source+`\n;ledgerOwnerToken='${owner}';({write:writeLedgerOperation})`,isolated);}
+  const body={month:"2026-12",categoryId:category,amountMinor:200,revision:0}, a=make(), b=make();
+  const first=a.write("BUDGET_SET",body); while(!finish)await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(b.write("BUDGET_SET",{...body,amountMinor:300}),/Outra aba/); finish(new Error("lost")); await first;
+  await assert.rejects(b.write("BUDGET_SET",{...body,amountMinor:300}),/mesmos dados/); assert.match([...storage.values()][0],/^BUDGET_SET:/);
 });

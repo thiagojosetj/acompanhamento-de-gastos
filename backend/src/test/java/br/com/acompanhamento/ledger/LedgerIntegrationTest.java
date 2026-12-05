@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class LedgerIntegrationTest {
     private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired MockMvc mvc;
+    @Autowired BudgetOperationService budgetOperations;
     @Autowired GoalOperationService goalService;
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconciliationRepository reconciliation;
@@ -58,6 +59,84 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void budgetWriteRollsBackWhenReceiptFails() throws Exception {
+        UUID category=UUID.randomUUID(), operation=UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories(owner_id,id,name) VALUES (?,?,?)",alice,category,"synthetic");
+        var payload=new BudgetOperationService.Input("2026-12",category,200L,null); budgetOperations.reserve(operation,payload,()->alice);
+        jdbc.execute("CREATE FUNCTION synthetic_budget_receipt_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic'; END $$");
+        jdbc.execute("CREATE TRIGGER synthetic_budget_receipt_failure BEFORE INSERT ON ledger_operations FOR EACH ROW EXECUTE FUNCTION synthetic_budget_receipt_failure()");
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class,()->budgetOperations.apply(operation,payload,()->alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM monthly_category_budgets WHERE owner_id=? AND category_id=?",Integer.class,alice,category));
+            org.junit.jupiter.api.Assertions.assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?",Integer.class,alice,operation));
+        } finally {jdbc.execute("DROP TRIGGER synthetic_budget_receipt_failure ON ledger_operations");jdbc.execute("DROP FUNCTION synthetic_budget_receipt_failure()");}
+    }
+
+    @Test
+    void durableAndLegacyBudgetUpdatesCompeteOnSameRevision() throws Exception {
+        UUID category=UUID.randomUUID(), operation=UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories(owner_id,id,name) VALUES (?,?,?)",alice,category,"synthetic");
+        budgets.save("2026-12",category,new BudgetController.BudgetInput(100L,null),()->alice);
+        var payload=new BudgetOperationService.Input("2026-12",category,200L,0L); budgetOperations.reserve(operation,payload,()->alice);
+        var start=new java.util.concurrent.CountDownLatch(1); var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var durable=pool.submit((java.util.concurrent.Callable<Integer>)()->{start.await();try {budgetOperations.apply(operation,payload,()->alice);return 204;}catch(org.springframework.web.server.ResponseStatusException e){return e.getStatusCode().value();}});
+            var legacy=pool.submit((java.util.concurrent.Callable<Integer>)()->{start.await();try {budgets.save("2026-12",category,new BudgetController.BudgetInput(300L,0L),()->alice);return 204;}catch(org.springframework.web.server.ResponseStatusException e){return e.getStatusCode().value();}});
+            start.countDown(); org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204,409),java.util.Set.of(durable.get(),legacy.get()));
+            org.junit.jupiter.api.Assertions.assertEquals(1L,jdbc.queryForObject("SELECT revision FROM monthly_category_budgets WHERE owner_id=? AND category_id=?",Long.class,alice,category));
+        } finally {pool.shutdownNow();}
+    }
+
+    @Test
+    void canceledBudgetCannotBeReservedOrAppliedLate() throws Exception {
+        UUID category=UUID.randomUUID(), operation=UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories(owner_id,id,name) VALUES (?,?,?)",alice,category,"synthetic");
+        var payload=new BudgetOperationService.Input("2026-12",category,0L,null);
+        budgetOperations.reserve(operation,payload,()->alice);
+        ledgerOperations.cancel(operation,()->alice);
+        org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?",Integer.class,alice,operation));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,()->budgetOperations.reserve(operation,payload,()->alice));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,()->budgetOperations.apply(operation,payload,()->alice));
+        org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM monthly_category_budgets WHERE owner_id=? AND category_id=?",Integer.class,alice,category));
+    }
+    @Test
+    void reservationAndCancellationRaceNeverAppliesBudget() throws Exception {
+        UUID category=UUID.randomUUID(), operation=UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories(owner_id,id,name) VALUES (?,?,?)",alice,category,"synthetic");
+        var payload=new BudgetOperationService.Input("2026-12",category,0L,null);
+        var start=new java.util.concurrent.CountDownLatch(1); var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var reserve=pool.submit(()->{start.await();try {budgetOperations.reserve(operation,payload,()->alice);}catch(org.springframework.web.server.ResponseStatusException ignored){} return null;});
+            var cancel=pool.submit(()->{start.await();ledgerOperations.cancel(operation,()->alice);return null;});
+            start.countDown(); reserve.get(); cancel.get();
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,()->budgetOperations.apply(operation,payload,()->alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM monthly_category_budgets WHERE owner_id=? AND category_id=?",Integer.class,alice,category));
+        } finally {pool.shutdownNow();}
+    }
+
+    @Test
+    void durableBudgetRetriesAndPreservesTombstoneRevision() throws Exception {
+        UUID category=UUID.randomUUID(), op=UUID.randomUUID(), remove=UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories(owner_id,id,name) VALUES (?,?,?)", alice,category,"synthetic");
+        String body="{\"month\":\"2026-12\",\"categoryId\":\""+category+"\",\"amountMinor\":0,\"revision\":null}";
+        mvc.perform(put("/api/ledger-operations/"+op+"/budget-reservation").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/ledger-operations/"+op+"/budget-reservation").with(user(bob))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/ledger-operations/"+op+"/budget-reservation").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.amountMinor").value(0));
+        mvc.perform(put("/api/ledger-operations/"+op+"/budget").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?",Integer.class,alice,op));
+        mvc.perform(put("/api/ledger-operations/"+op+"/budget-reservation").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/"+op+"/budget").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/"+op+"/budget").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace(":0,", ":1,"))).andExpect(status().isConflict());
+        String deleteBody="{\"month\":\"2026-12\",\"categoryId\":\""+category+"\",\"amountMinor\":null,\"revision\":0}";
+        mvc.perform(put("/api/ledger-operations/"+remove+"/budget-reservation").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(deleteBody)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/"+remove+"/budget").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(deleteBody)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT amount_minor FROM monthly_category_budgets WHERE owner_id=? AND category_id=?", Long.class, alice,category));
+        org.junit.jupiter.api.Assertions.assertEquals(1L,jdbc.queryForObject("SELECT revision FROM monthly_category_budgets WHERE owner_id=? AND category_id=?",Long.class,alice,category));
+        mvc.perform(put("/api/ledger-operations/"+UUID.randomUUID()+"/budget-reservation").with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/ledger-operations/"+UUID.randomUUID()+"/budget").with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+    }
 
     @Test
     void goalHistoryPagesByRevisionAndIsOwnerScoped() throws Exception {

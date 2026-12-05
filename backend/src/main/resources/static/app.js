@@ -38,7 +38,7 @@ const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
 let categoryOutcomeUnknown = false;
 const pendingBudgetMutations = new Set();
-let budgetOutcomeUnknown = false;
+let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
 let editingRecurrence = null;
@@ -141,7 +141,8 @@ let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundAmountTouc
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
-  recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false;
+  recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
+  byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
   clearGoals(""); editingGoal = null; goalCreateReady = true;
   for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
@@ -470,29 +471,13 @@ function renderBudgets(budgets, groups, month) {
 
 async function saveBudget(month, categoryId, amountMinor, revision) {
   const session = sessionVersion;
-  const operation = Symbol("budget mutation");
-  let definiteRejection = false;
-  pendingBudgetMutations.add(operation);
-  markBudgetUncertain();
-  requestVersion++;
-  byId("loading").hidden = true;
+  byId("budget-status").textContent = "Confirmando orçamento…";
   try {
-    const response = await send(`/api/budgets/${encodeURIComponent(month)}/${encodeURIComponent(categoryId)}`, "PUT",
-      JSON.stringify({amountMinor, revision}), "application/json");
+    const ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
     if (session !== sessionVersion) return;
-    if (response.status === 401) { showLogin(); return; }
-    definiteRejection = [400, 403, 404, 409, 413, 415].includes(response.status);
-    if (!response.ok) throw new Error("Orçamento não confirmado.");
-    pendingBudgetMutations.delete(operation);
-    await loadMonth();
-  } catch (error) {
-    if (session !== sessionVersion) return;
-    pendingBudgetMutations.delete(operation);
-    if (!definiteRejection) budgetOutcomeUnknown = true;
-    requestVersion++;
-    byId("loading").hidden = true;
-    markBudgetUncertain();
-  }
+    if (ok) await loadMonth();
+    else { markBudgetUncertain(); byId("budget-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; }
+  } catch (error) { if (session === sessionVersion) { markBudgetUncertain(); byId("budget-status").textContent = error.message || "Orçamento não confirmado."; } }
 }
 
 async function loadMonth() {
@@ -536,8 +521,10 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE):[0-9a-f-]{36}:[0-9a-f]{96})$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE):[0-9a-f-]{36}:[0-9a-f]{96}|BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+))$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
+    byId("budget-recovery").hidden = !(pending && pending.startsWith("BUDGET_SET:"));
+    if (pending && pending.startsWith("BUDGET_SET:")) { const parts = pending.split(":"); byId("budget-recovery-context").textContent = `Mês ${parts[3]} · categoria ${parts[4]} · revisão ${parts[5] === "n" ? "inicial" : parts[5]}.`; }
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
       if (version !== requestVersion) return;
@@ -575,6 +562,7 @@ async function loadMonth() {
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
       showApp(); markCategoryReportUncertain();
+      if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       if (pending.startsWith("GOAL_UPDATE:")) loadGoals(true);
       byId("form-message").textContent = "Operação não confirmada. Repita os mesmos dados ou cancele a operação pendente; totais estão indisponíveis.";
       return;
@@ -1919,17 +1907,21 @@ async function writeLedgerOperation(action, payload) {
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
     let digest;
     try {
-      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : action.startsWith("GOAL_") ? "goal" : "account") : await ledgerCommitment(id, payload);
-    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") ? error.message : "Este navegador não permite verificar a operação com segurança."); }
+      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action === "BUDGET_SET" ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : action.startsWith("GOAL_") ? "goal" : action === "BUDGET_SET" ? "budget" : "account") : await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action === "BUDGET_SET" ? error.message : "Este navegador não permite verificar a operação com segurança."); }
     if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
-    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_")) && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
+    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action === "BUDGET_SET") && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
-    const operation = previous || `${action}:${id}:${digest}`;
+    const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
-      const response = ["REFUND_CREATE", "REFUND_DELETE"].includes(action)
+      let response;
+      if (action === "BUDGET_SET") {
+        response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/budget-reservation`, "PUT", JSON.stringify(payload), {}, session, owner);
+        if (response && response.ok && session === sessionVersion && owner === ledgerOwnerToken) response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/budget`, "PUT", JSON.stringify(payload), {}, session, owner);
+      } else response = ["REFUND_CREATE", "REFUND_DELETE"].includes(action)
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/refund`, "PUT", JSON.stringify(payload), {}, session, owner)
         : ["GOAL_CREATE", "GOAL_UPDATE"].includes(action)
         ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/goal`, "PUT", JSON.stringify(payload), {}, session, owner)
@@ -2241,3 +2233,49 @@ saveBudget = guardGoalHistory(saveBudget);
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", event => {
   if (ledgerOwnerToken && typeof event.key === "string" && ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"].some(prefix => event.key === `${prefix}:${ledgerOwnerToken}`)) clearGoalHistory();
 });
+
+byId("budget-recovery-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  try {
+    const pending = localStorage.getItem(`gastos-ledger-operation:${owner}`);
+    if (!pending || !/^BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+)$/.test(pending)) throw new Error("Atualize o mês para conferir a operação.");
+    const parts = pending.split(":"), action = byId("budget-recovery-action").value, raw = byId("budget-recovery-amount").value;
+    const amountMinor = action === "remove" ? null : parseBalance(raw);
+    if (amountMinor !== null && amountMinor < 0) throw new Error("Informe um limite igual ou maior que zero.");
+    const revision = parts[5] === "n" ? null : Number(parts[5]);
+    if (revision !== null && (!Number.isSafeInteger(revision) || revision < 0)) throw new Error("Revisão indisponível; cancele a operação.");
+    const ok = await writeLedgerOperation("BUDGET_SET", {month:parts[3], categoryId:parts[4], amountMinor, revision});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (ok) { byId("budget-recovery-message").textContent = "Operação confirmada."; await loadMonth(); }
+    else byId("budget-recovery-message").textContent = "Resultado não confirmado. Atualize ou cancele a operação.";
+  } catch (error) { if (session === sessionVersion && owner === ledgerOwnerToken) byId("budget-recovery-message").textContent = error.message || "Operação não confirmada."; }
+});
+
+async function loadBudgetReservation() {
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  let pending; try { pending = localStorage.getItem(`gastos-ledger-operation:${owner}`); } catch (error) { return; }
+  if (!pending || !pending.startsWith("BUDGET_SET:")) return;
+  const parts = pending.split(":"), raw = byId("budget-recovery-amount").value, selected = byId("budget-recovery-action").value;
+  try {
+    const response = await fetch(`/api/ledger-operations/${encodeURIComponent(parts[1])}/budget-reservation`, {cache:"no-store"});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`) !== pending) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (response.status === 404) { byId("budget-recovery-message").textContent = "Reserva ainda não encontrada. Tente carregar novamente ou cancele a operação."; return; }
+    if (!response.ok) throw new Error("Rascunho indisponível.");
+    const body = await response.json();
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`) !== pending) return;
+    if (body.month !== parts[3] || body.categoryId !== parts[4] || String(body.revision === null ? "n" : body.revision) !== parts[5] || (body.amountMinor !== null && (!Number.isSafeInteger(body.amountMinor) || body.amountMinor < 0 || body.amountMinor > 99999999999))) throw new Error("Rascunho incompatível; preserve ou cancele a operação.");
+    if (byId("budget-recovery-amount").value === raw && byId("budget-recovery-action").value === selected && raw === "" && !budgetRecoveryDirty) {
+      byId("budget-recovery-action").value = body.amountMinor === null ? "remove" : "set";
+      byId("budget-recovery-amount").value = body.amountMinor === null ? "" : balanceInput(body.amountMinor);
+      byId("budget-recovery-message").textContent = "Rascunho recuperado do servidor. Confira e reenvie ou cancele.";
+    } else byId("budget-recovery-message").textContent = "Campos preservados. Confira-os antes de reenviar.";
+  } catch (error) { if (session === sessionVersion && owner === ledgerOwnerToken) byId("budget-recovery-message").textContent = error.message || "Rascunho indisponível."; }
+}
+byId("budget-recovery-load").addEventListener("click", loadBudgetReservation);
+
+for (const id of ["budget-recovery-amount", "budget-recovery-action"]) {
+  byId(id).addEventListener("input", () => { budgetRecoveryDirty = true; });
+  byId(id).addEventListener("change", () => { budgetRecoveryDirty = true; });
+}

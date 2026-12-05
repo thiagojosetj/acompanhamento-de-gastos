@@ -48,6 +48,7 @@ public class LedgerOperationController {
         jdbc.update("INSERT INTO ledger_operations (owner_id, id, status) VALUES (?, ?, 'CANCELED') ON CONFLICT (owner_id, id) DO NOTHING", owner, id);
         String status = jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, owner, id);
         if (!"CANCELED".equals(status)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        jdbc.update("DELETE FROM budget_operation_reservations WHERE owner_id=? AND operation_id=?", owner, id);
         return ResponseEntity.noContent().build();
     }
 
