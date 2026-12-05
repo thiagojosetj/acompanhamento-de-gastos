@@ -938,10 +938,11 @@ async function loadInvoices() {
     invoiceOwnerToken = data.ownerToken;
     const storageKey = `gastos-finance-operation:${data.ownerToken}`;
     const pending = localStorage.getItem(storageKey);
-    if (pending && !/^(?:(?:CARD|INVOICE|ITEM):[0-9a-f-]{36}:[0-9a-f]{64}|DELETE:[0-9a-f-]{36})$/.test(pending)) throw new Error("inválido");
-    byId("invoice-cancel-pending").hidden = !pending || pending.startsWith("DELETE:");
-    byId("invoice-retry-delete").hidden = !pending || !pending.startsWith("DELETE:");
-    if (pending && !pending.startsWith("DELETE:")) {
+    if (pending && !/^(?:(?:CARD|INVOICE|ITEM|PAYMENT):[0-9a-f-]{36}:[0-9a-f]{64}|(?:DELETE|UNPAY):[0-9a-f-]{36})$/.test(pending)) throw new Error("inválido");
+    const pendingDelete = pending && /^(DELETE|UNPAY):/.test(pending);
+    byId("invoice-cancel-pending").hidden = !pending || pendingDelete;
+    byId("invoice-retry-delete").hidden = !pendingDelete;
+    if (pending && !pendingDelete) {
       const receipt = await fetch(`/api/manual-finance-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
       if (version !== invoiceVersion || session !== sessionVersion) return;
       if (receipt.status === 401) { showLogin(); return; }
@@ -977,16 +978,21 @@ async function loadInvoices() {
     if (data.cards.some((card) => card.id === selected)) byId("invoice-card").value = selected;
     const rows = data.invoices.map((invoice) => {
       if (typeof invoice.id !== "string" || typeof invoice.cardName !== "string" || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd)
-          || !validBalanceDate(invoice.dueDate) || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999)) || !Array.isArray(invoice.items)) throw new Error("inválido");
+          || !validBalanceDate(invoice.dueDate) || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999)) || !Array.isArray(invoice.items) || !Array.isArray(invoice.payments)) throw new Error("inválido");
       const row = document.createElement("li"); row.className = "category-item";
       const label = document.createElement("span");
       const total = invoice.totalMinor === null ? "valor desconhecido" : `valor informado ${formatCents(invoice.totalMinor)}`;
-      label.textContent = `${invoice.cardName} · período ${invoice.periodStart} a ${invoice.periodEnd} · vencimento ${invoice.dueDate} · ${total} · cobertura e pagamento desconhecidos${pending ? " · operação não confirmada" : ""}`;
+      label.textContent = `${invoice.cardName} · período ${invoice.periodStart} a ${invoice.periodEnd} · vencimento ${invoice.dueDate} · ${total} · cobertura e quitação desconhecidas${pending ? " · operação não confirmada" : ""}`;
       row.append(label);
       for (const item of invoice.items) {
         if (typeof item.id !== "string" || typeof item.description !== "string" || !validBalanceDate(item.date) || !Number.isSafeInteger(item.amountMinor) || item.amountMinor < 1) throw new Error("inválido");
         const text = document.createElement("span"); text.textContent = pending ? "Compra vinculada: estado não confirmado" : `Compra vinculada: ${item.description} · ${item.date} · ${formatCents(item.amountMinor)}`; row.append(text);
         if (!pending) { const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = "Desvincular compra"; unlink.setAttribute("aria-label", `Desvincular ${item.description} da fatura`); unlink.addEventListener("click", () => writeFinance("DELETE", item.id)); row.append(unlink); }
+      }
+      for (const payment of invoice.payments) {
+        if (typeof payment.id !== "string" || typeof payment.description !== "string" || !validBalanceDate(payment.date) || !Number.isSafeInteger(payment.amountMinor) || payment.amountMinor < 1) throw new Error("inválido");
+        const text = document.createElement("span"); text.textContent = pending ? "Pagamento vinculado: estado não confirmado" : `Pagamento vinculado: ${payment.description} · ${payment.date} · ${formatCents(payment.amountMinor)}`; row.append(text);
+        if (!pending) { const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = "Desvincular pagamento"; unlink.setAttribute("aria-label", `Desvincular pagamento ${payment.description}`); unlink.addEventListener("click", () => writeFinance("UNPAY", payment.id)); row.append(unlink); }
       }
       if (!pending || pending.startsWith("ITEM:")) {
         const candidates = (monthTransactions || []).filter((entry) => entry.kind === "CARD_PURCHASE");
@@ -999,11 +1005,22 @@ async function loadInvoices() {
           writeFinance("ITEM", null, {invoiceId: invoice.id, transactionId: selectedItem.id, transactionRevision: selectedItem.revision}); });
         row.append(select, link);
       }
+      if (!pending || pending.startsWith("PAYMENT:")) {
+        const candidates = (monthTransactions || []).filter((entry) => entry.kind === "INVOICE_PAYMENT");
+        const select = document.createElement("select"); select.setAttribute("aria-label", `Pagamento para fatura de ${invoice.cardName}`);
+        const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha pagamento do mês"; select.append(empty);
+        for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
+        const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = "Vincular pagamento";
+        link.addEventListener("click", () => { const selectedItem = candidates.find((entry) => String(entry.id) === select.value);
+          if (!selectedItem) { byId("invoice-message").textContent = "Escolha um pagamento de fatura do mês."; return; }
+          writeFinance("PAYMENT", null, {invoiceId: invoice.id, transactionId: selectedItem.id, transactionRevision: selectedItem.revision}); });
+        row.append(select, link);
+      }
       return row;
     });
     byId("invoice-list").replaceChildren(...rows);
     byId("invoice-status").textContent = rows.length ? "" : "Nenhuma fatura cadastrada.";
-    if (pending) byId("invoice-message").textContent = pending.startsWith("DELETE:") ? "Há uma desvinculação não confirmada; repita-a." : "Há uma operação não confirmada; repita os dados originais ou cancele a tentativa.";
+    if (pending) byId("invoice-message").textContent = pendingDelete ? "Há uma desvinculação não confirmada; repita-a." : "Há uma operação não confirmada; repita os dados originais ou cancele a tentativa.";
   } catch (error) {
     if (version !== invoiceVersion || session !== sessionVersion) return;
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cartões e faturas indisponíveis. Atualize a lista.";
@@ -1020,23 +1037,24 @@ async function writeFinance(kind, id, payload) {
     try { previous = localStorage.getItem(storageKey); } catch (error) { byId("invoice-message").textContent = "Não foi possível acessar a chave de segurança."; return; }
     if (previous && !previous.startsWith(`${kind}:`)) { byId("invoice-message").textContent = "Resolva a operação anterior antes de continuar."; return; }
     const opId = previous ? previous.split(":")[1] : id || crypto.randomUUID();
-    if (kind === "DELETE" && previous && previous !== `DELETE:${id}`) { byId("invoice-message").textContent = "Repita a desvinculação pendente."; return; }
+    const deleting = kind === "DELETE" || kind === "UNPAY";
+    if (deleting && previous && previous !== `${kind}:${id}`) { byId("invoice-message").textContent = "Repita a desvinculação pendente."; return; }
     let digest = null;
-    if (kind !== "DELETE") {
+    if (!deleting) {
       try {
         digest = await financeCommitment(opId, payload);
       } catch (error) { byId("invoice-message").textContent = "Este navegador não permite verificar a operação com segurança."; return; }
       if (previous && previous.split(":")[2] !== digest) { byId("invoice-message").textContent = "Repita os mesmos dados da operação anterior ou cancele a tentativa."; return; }
     }
     if (session !== sessionVersion || ownerToken !== invoiceOwnerToken) return;
-    const operation = previous || (kind === "DELETE" ? `DELETE:${opId}` : `${kind}:${opId}:${digest}`);
+    const operation = previous || (deleting ? `${kind}:${opId}` : `${kind}:${opId}:${digest}`);
     try { localStorage.setItem(storageKey, operation); } catch (error) { byId("invoice-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
     invoiceWriting = true; invoiceVersion++;
     invoiceFields.forEach((field) => { byId(field).disabled = true; });
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Operação não confirmada. Aguarde o resultado.";
     try {
-      const endpoint = kind === "CARD" ? "manual-cards" : kind === "INVOICE" ? "manual-invoices" : "manual-invoice-items";
-      const response = await send(`/api/${endpoint}/${encodeURIComponent(opId)}`, kind === "DELETE" ? "DELETE" : "PUT", kind === "DELETE" ? null : JSON.stringify(payload), "application/json");
+      const endpoint = kind === "CARD" ? "manual-cards" : kind === "INVOICE" ? "manual-invoices" : kind === "PAYMENT" || kind === "UNPAY" ? "manual-invoice-payments" : "manual-invoice-items";
+      const response = await send(`/api/${endpoint}/${encodeURIComponent(opId)}`, deleting ? "DELETE" : "PUT", deleting ? null : JSON.stringify(payload), "application/json");
       if (session !== sessionVersion) return;
       if (response.status === 401) { showLogin(); return; }
       if (!response.ok) {
@@ -1069,7 +1087,7 @@ byId("invoice-form").addEventListener("submit", async (event) => {
 });
 byId("invoice-refresh").addEventListener("click", () => loadInvoices());
 byId("invoice-retry-delete").addEventListener("click", () => {
-  try { const pending = localStorage.getItem(`gastos-finance-operation:${invoiceOwnerToken}`); if (pending && pending.startsWith("DELETE:")) writeFinance("DELETE", pending.split(":")[1]); } catch (error) { byId("invoice-message").textContent = "Não foi possível acessar a chave de segurança."; }
+  try { const pending = localStorage.getItem(`gastos-finance-operation:${invoiceOwnerToken}`); if (pending && /^(DELETE|UNPAY):/.test(pending)) writeFinance(pending.split(":")[0], pending.split(":")[1]); } catch (error) { byId("invoice-message").textContent = "Não foi possível acessar a chave de segurança."; }
 });
 byId("invoice-cancel-pending").addEventListener("click", async () => {
   if (!invoiceOwnerToken || !navigator.locks) return;
@@ -1079,7 +1097,7 @@ byId("invoice-cancel-pending").addEventListener("click", async () => {
     const session = sessionVersion, storageKey = `gastos-finance-operation:${invoiceOwnerToken}`;
     let pending;
     try { pending = localStorage.getItem(storageKey); } catch (error) { return; }
-    if (!pending || pending.startsWith("DELETE:")) return;
+    if (!pending || /^(DELETE|UNPAY):/.test(pending)) return;
     invoiceWriting = true; invoiceVersion++;
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cancelamento não confirmado.";
     try {

@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Pagamentos de fatura em preparação
+
+Esta worktree permite associar explicitamente uma fatura a um ou mais lançamentos manuais existentes do tipo pagamento de fatura. Cada lançamento pode estar vinculado a uma única fatura ativa; a operação não cria lançamento nem soma pagamento às despesas. A interface apresenta cada pagamento por data e valor, sem somá-los nem inferir quitação ou saldo. Cobertura, encargos e estornos não são presumidos.
+
+O vínculo é isolado por dono, tem recibo/cancelamento e bloqueia edição ou exclusão do lançamento até desvinculação. A migração V20 preserva os pagamentos legados sem associação. Quatro testes PostgreSQL dirigidos passaram para múltiplos pagamentos, concorrência, cancelamento e migração. A revisão independente não encontrou novo bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 137 testes Java, 47 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 873 mutações, com 738 eliminadas, três timeouts, 110 sobreviventes e 22 sem cobertura. Os testes JavaScript foram repetidos após o acréscimo do cenário de logout.
+
 ## Cartões e faturas manuais em preparação
 
 A worktree `gastos-faturas` prepara cartões por apelido e faturas com período e vencimento informados. O valor manual em BRL admite zero e desconhecido; a lista não presume cobertura completa, pagamento ou saldo. Períodos inclusivos do mesmo cartão não podem se sobrepor. Uma compra de cartão existente pode ser vinculada sem gerar lançamento ou alterar totais; antes de editar ou excluir a compra, é preciso desvinculá-la.

@@ -55,6 +55,8 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES ('40000000-0000-0000-0000-000000000002', 'owner-a', '40000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31', '2027-01-10', 0);
             INSERT INTO manual_invoice_items (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES ('40000000-0000-0000-0000-000000000003', 'owner-a', '40000000-0000-0000-0000-000000000002', '50000000-0000-0000-0000-000000000004', 0);
             INSERT INTO manual_finance_cancellations (id, owner_id) VALUES ('40000000-0000-0000-0000-000000000004', 'owner-a');
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('40000000-0000-0000-0000-000000000005', 'owner-a', '2027-01-10', 'synthetic-invoice-payment', 10, 'INVOICE_PAYMENT');
+            INSERT INTO manual_invoice_payments (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES ('40000000-0000-0000-0000-000000000006', 'owner-a', '40000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000005', 0);
             INSERT INTO monthly_recurrences (id, owner_id, request_id, original_payload, name, kind, amount_minor, day_of_month, start_month)
             VALUES ('60000000-0000-0000-0000-000000000001', 'owner-a', '60000000-0000-0000-0000-000000000002', jsonb_build_object('name', 'synthetic-rule', 'kind', 'EXPENSE', 'amount', 123, 'day', 31, 'start', '2026-12', 'end', NULL), 'synthetic-rule', 'EXPENSE', 123, 31, '2026-12-01');
             INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES ('70000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-child', '70000000-0000-0000-0000-000000000001');
@@ -113,6 +115,7 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT total_minor::text || ':' || due_date::text FROM manual_invoices WHERE owner_id='owner-a'"), "0:2027-01-10")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_invoice_items WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_finance_cancellations WHERE owner_id='owner-a'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_invoice_payments WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "40000000-0000-0000-0000-000000000005")
         self.assertEqual(self.sql("restored_db", "SELECT name || ':' || amount_minor::text || ':' || day_of_month::text || ':' || (original_payload->>'amount') FROM monthly_recurrences WHERE owner_id='owner-a'"), "synthetic-rule:123:31:123")
         self.assertEqual(self.sql("restored_db", "SELECT a.name FROM manual_transactions t JOIN manual_accounts a ON a.id=t.account_id AND a.owner_id=t.owner_id"), "synthetic-account")
         self.assertEqual(self.sql("restored_db", "SELECT balance_minor::text || ':' || balance_date::text || ':' || balance_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "-1250:2026-12-01:1")

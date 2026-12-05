@@ -18,6 +18,78 @@ const context = vm.createContext({document, fetch: () => new Promise(() => {}), 
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+test("late payment response after logout preserves the pending receipt", async () => {
+  const controls = new Map(), storage = new Map(); let finish;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") return new Promise((resolve) => { finish = resolve; });
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices, logout: showLogin})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  await app.load();
+  const pending = app.write("PAYMENT", null, {invoiceId: "invoice", transactionId: "transaction", transactionRevision: 0});
+  while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  app.logout();
+  document.getElementById("invoice-message").textContent = "new session";
+  finish({ok: true, status: 204}); await pending;
+  assert.match([...storage.values()][0], new RegExp(`^PAYMENT:${key}:[0-9a-f]{64}$`));
+  assert.equal(document.getElementById("invoice-message").textContent, "new session");
+});
+
+test("lost payment unlink survives reload and retries the same immutable link", async () => {
+  const storage = new Map(), sent = []; let first = true;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "DELETE") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch}));
+  }
+  let app = make(); await app.load(); await app.write("UNPAY", key);
+  assert.deepEqual([...storage.values()], [`UNPAY:${key}`]);
+  app = make(); await app.load(); await app.write("UNPAY", key);
+  assert.deepEqual(sent, [`/api/manual-invoice-payments/${key}`, `/api/manual-invoice-payments/${key}`]);
+  assert.equal(storage.size, 0);
+});
+
+test("lost payment link rejects a different transaction after reload", async () => {
+  const storage = new Map(), sent = []; let first = true;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
+    if (url.startsWith("/api/manual-finance-operations/")) return {ok: false, status: 404};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  }
+  const body = {invoiceId: "synthetic-invoice", transactionId: "synthetic-payment", transactionRevision: 0};
+  let app = make(); await app.load(); await app.write("PAYMENT", null, body);
+  app = make(); await app.load(); await app.write("PAYMENT", null, {...body, transactionId: "other"});
+  assert.equal(sent.length, 1);
+  await app.write("PAYMENT", null, body);
+  assert.deepEqual(sent, [`/api/manual-invoice-payments/${key}`, `/api/manual-invoice-payments/${key}`]);
+});
+
 test("card write preserves text changed while the digest is pending", async () => {
   const controls = new Map(), storage = new Map(); let release;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
@@ -47,14 +119,29 @@ test("invoice display distinguishes unknown total and informed zero without assu
   const controls = new Map();
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-  const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null, items: []};
+  const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null, items: [], payments: []};
   const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice, {...invoice, id: "id2", totalMinor: 0}]})} : new Promise(() => {});
   const localStorage = {getItem: () => null};
   const load = vm.runInContext(source + "\n;loadInvoices", vm.createContext({document, URLSearchParams, localStorage, fetch}));
   await load();
   const rows = document.getElementById("invoice-list").children;
-  assert.match(rows[0].children[0].textContent, /valor desconhecido.*cobertura e pagamento desconhecidos/);
-  assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00.*cobertura e pagamento desconhecidos/);
+  assert.match(rows[0].children[0].textContent, /valor desconhecido.*cobertura e quitação desconhecidas/);
+  assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00.*cobertura e quitação desconhecidas/);
+});
+
+test("multiple invoice payments stay individually visible without claiming settlement", async () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const payments = [{id: "one", description: "Partial one", date: "2024-02-10", amountMinor: 30}, {id: "two", description: "Partial two", date: "2024-02-11", amountMinor: 70}];
+  const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: 100, items: [], payments};
+  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice]})} : new Promise(() => {});
+  const load = vm.runInContext(source + "\n;loadInvoices", vm.createContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch}));
+  await load();
+  const children = document.getElementById("invoice-list").children[0].children;
+  assert.match(children[0].textContent, /quitação desconhecidas/);
+  assert.match(children[1].textContent, /Partial one.*R\$ 0,30/);
+  assert.match(children[3].textContent, /Partial two.*R\$ 0,70/);
 });
 
 for (const changed of [false, true]) test(`confirmed card creation ${changed ? "preserves changed form" : "clears unchanged form"}`, async () => {

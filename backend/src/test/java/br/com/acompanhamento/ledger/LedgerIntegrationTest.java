@@ -48,6 +48,67 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void paymentAndCancellationAreSerializedAndLatePaymentCannotWin() throws Exception {
+        UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date) VALUES (?, ?, ?, '2024-01-01', '2024-01-31', '2024-02-10')", invoice, alice, card);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-10', 'synthetic', 100, 'INVOICE_PAYMENT')", transaction, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var link = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { manualInvoices.payment(operation, new ManualInvoiceController.ItemInput(invoice, transaction, 0L), () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { manualInvoices.cancel(operation, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(link.get(15, java.util.concurrent.TimeUnit.SECONDS), cancel.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void paymentCannotBeClaimedByTwoInvoicesConcurrently() throws Exception {
+        UUID card = UUID.randomUUID(), firstInvoice = UUID.randomUUID(), secondInvoice = UUID.randomUUID(), transaction = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date) VALUES (?, ?, ?, '2024-01-01', '2024-01-31', '2024-02-10'), (?, ?, ?, '2024-02-01', '2024-02-29', '2024-03-10')", firstInvoice, alice, card, secondInvoice, alice, card);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-10', 'synthetic', 100, 'INVOICE_PAYMENT')", transaction, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> paymentStatus(firstInvoice, transaction, start);
+            java.util.concurrent.Callable<Integer> second = () -> paymentStatus(secondInvoice, transaction, start);
+            var one = pool.submit(first); var two = pool.submit(second); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private int paymentStatus(UUID invoice, UUID transaction, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try { manualInvoices.payment(UUID.randomUUID(), new ManualInvoiceController.ItemInput(invoice, transaction, 0L), () -> alice); return 204; }
+        catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+    }
+
+    @Test
+    void invoiceAcceptsMultipleExplicitPaymentsWithoutCreatingExpenses() throws Exception {
+        UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID(), link1 = UUID.randomUUID(), link2 = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date) VALUES (?, ?, ?, '2024-01-01', '2024-01-31', '2024-02-10')", invoice, alice, card);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-10', 'partial one', 30, 'INVOICE_PAYMENT'), (?, ?, '2024-02-11', 'partial two', 70, 'INVOICE_PAYMENT')", first, alice, second, alice);
+        String body1 = "{\"invoiceId\":\"" + invoice + "\",\"transactionId\":\"" + first + "\",\"transactionRevision\":0}";
+        String body2 = body1.replace(first.toString(), second.toString());
+        UUID wrongType = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-10', 'synthetic', 30, 'CARD_PURCHASE')", wrongType, alice);
+        mvc.perform(put("/api/manual-invoice-payments/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1.replace(first.toString(), wrongType.toString()))).andExpect(status().isConflict());
+        mvc.perform(put("/api/manual-invoice-payments/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1.replace("\"transactionRevision\":0", "\"transactionRevision\":1"))).andExpect(status().isConflict());
+        mvc.perform(put("/api/manual-invoice-payments/" + link1).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/manual-invoice-payments/" + link1).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-invoice-payments/" + link1).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-invoice-payments/" + link2).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body2)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-invoice-payments/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body1)).andExpect(status().isConflict());
+        mvc.perform(get("/api/manual-invoices").with(user(alice))).andExpect(jsonPath("$.invoices[0].payments.length()").value(2)).andExpect(jsonPath("$.invoices[0].totalMinor").doesNotExist());
+        mvc.perform(get("/api/transactions").param("month", "2024-02").with(user(alice))).andExpect(jsonPath("$.expensesMinor").value(30));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> ledger.delete(first, alice));
+        mvc.perform(delete("/api/manual-invoice-payments/" + link1).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/manual-invoice-payments/" + link1).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(first, alice));
+    }
+
+    @Test
     void cardCreationAndCancellationAreSerialized() throws Exception {
         UUID operation = UUID.randomUUID(); var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
