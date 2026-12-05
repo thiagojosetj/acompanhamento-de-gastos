@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Navegação mensal em preparação
+
+Na worktree `codex/navegar-meses`, baseada em `0d60a0f`, botões de mês anterior e seguinte atualizam a seleção e reutilizam o carregamento e os filtros existentes. A navegação respeita janeiro de 0001 a dezembro de 9998, os limites da API. Os testes JavaScript cobrem troca de ano, extremos e mês ausente. Revisão independente conferiu limites, acessibilidade dos rótulos e descarte de respostas antigas.
+
+O portão `pwsh -NoProfile -File scripts/verify.ps1` passou com 94 testes Java, nove JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 488 mutações, com 414 eliminadas, três timeouts, 54 sobreviventes e 17 sem cobertura.
+
 ## Busca e filtro no mês em preparação
 
 A worktree `codex/filtrar-lancamentos`, baseada em `84e57b1`, acrescenta busca por descrição e filtro por tipo na lista mensal já carregada. O resumo continua mostrando todos os lançamentos do mês. A lista informa quando nenhum item corresponde aos filtros, e a limpeza da sessão descarta os dados carregados e os filtros. A busca diferencia acentos.

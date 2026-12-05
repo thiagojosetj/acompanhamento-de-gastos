@@ -35,7 +35,11 @@
     <main>
       <div class="page-heading">
         <div><div class="eyebrow"><span class="dot"></span> VISÃO GERAL</div><h1>Seu dinheiro, com clareza<span class="accent">.</span></h1><p>Um olhar simples sobre seus movimentos do mês.</p></div>
-        <label class="month-control" for="month"><span>MÊS DE REFERÊNCIA</span><input id="month" type="month" required></label>
+        <div class="month-navigation" role="group" aria-label="Navegação por mês">
+          <button id="previous-month" class="month-arrow" type="button" aria-label="Mês anterior">‹</button>
+          <label class="month-control" for="month"><span>MÊS DE REFERÊNCIA</span><input id="month" type="month" min="0001-01" max="9998-12" required></label>
+          <button id="next-month" class="month-arrow" type="button" aria-label="Próximo mês">›</button>
+        </div>
       </div>
       <div id="global-message" class="message global-message" role="alert" hidden></div>
       <section class="summary-grid" aria-label="Resumo do mês">

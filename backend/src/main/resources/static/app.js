@@ -26,6 +26,24 @@ function localDate() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+function moveMonth(offset) {
+  const input = byId("month");
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(input.value);
+  if (!match || Number(match[1]) < 1 || Number(match[1]) > 9998) {
+    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
+    return;
+  }
+  const index = Number(match[1]) * 12 + Number(match[2]) - 1 + offset;
+  if (index < 12 || index > 9998 * 12 + 11) {
+    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
+    return;
+  }
+  const year = Math.floor(index / 12);
+  const month = index % 12 + 1;
+  input.value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+  loadMonth();
+}
+
 // Parse text directly into centavos; never round a floating-point monetary value.
 function parseCents(raw) {
   const value = raw.trim();
@@ -299,6 +317,8 @@ async function deleteEntry(id, button) {
 byId("month").value = localDate().slice(0, 7);
 byId("date").value = localDate();
 byId("month").addEventListener("change", loadMonth);
+byId("previous-month").addEventListener("click", () => moveMonth(-1));
+byId("next-month").addEventListener("click", () => moveMonth(1));
 byId("search-transactions").addEventListener("input", applyTransactionFilters);
 byId("filter-kind").addEventListener("change", applyTransactionFilters);
 loadMonth();

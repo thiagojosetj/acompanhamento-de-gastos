@@ -23,6 +23,27 @@ test("converts decimal input exactly to integer cents", () => {
   assert.equal(parseCents("999999999,99"), 99999999999);
 });
 
+test("month navigation crosses years and refuses unsupported boundaries", () => {
+  const month = document.getElementById("month");
+  const previous = document.getElementById("previous-month").listeners.click;
+  const next = document.getElementById("next-month").listeners.click;
+  month.value = "2026-01";
+  previous();
+  assert.equal(month.value, "2025-12");
+  next();
+  assert.equal(month.value, "2026-01");
+  month.value = "0001-01";
+  previous();
+  assert.equal(month.value, "0001-01");
+  assert.match(document.getElementById("global-message").textContent, /mês válido/);
+  month.value = "9998-12";
+  next();
+  assert.equal(month.value, "9998-12");
+  month.value = "";
+  next();
+  assert.equal(month.value, "");
+});
+
 test("rejects zero, ambiguous formatting and amounts above server limit", () => {
   for (const value of ["0", "-1", "1,234", "1.234,56", "1e3", "1000000000,00", ""]) {
     assert.throws(() => parseCents(value));
