@@ -2067,3 +2067,20 @@ for (const failed of [false, true]) test(`superseded ledger refresh ends evoluti
   app.bump(); finish({ok: true, json: async () => ({})}); await pending;
   assert.match(document.getElementById("evolution-status").textContent, /não confirmada/); assert.equal(document.getElementById("evolution-list").children.length, 0);
 });
+
+test("evolution is submitted as a form and refund help and cancellation are discoverable", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
+  assert.match(html, /<form[^>]*id="evolution-form"/);
+  assert.match(html, /id="refund-amount"[^>]*aria-describedby="refund-amount-help"/);
+  assert.match(html, /href="#add-heading"/);
+  assert.match(html, /class="refund-controls"/);
+});
+
+test("submitting the evolution form prevents navigation and validates the period", async () => {
+  let prevented = false;
+  document.getElementById("evolution-start").value = "2026-12";
+  document.getElementById("evolution-end").value = "2026-01";
+  await document.getElementById("evolution-form").listeners.submit({preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.match(document.getElementById("evolution-status").textContent, /período em ordem/);
+});

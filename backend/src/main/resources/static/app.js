@@ -683,7 +683,7 @@ for (const id of ["evolution-start", "evolution-end"]) {
   byId(id).addEventListener("input", () => clearEvolution("Período alterado. Consulte novamente."));
   byId(id).addEventListener("change", () => clearEvolution("Período alterado. Consulte novamente."));
 }
-byId("evolution-load").addEventListener("click", loadEvolution);
+byId("evolution-form").addEventListener("submit", (event) => { event.preventDefault(); return loadEvolution(); });
 
 function clearRefunds(message) {
   refundVersion++; refundOffset = 0; refundCandidates = [];

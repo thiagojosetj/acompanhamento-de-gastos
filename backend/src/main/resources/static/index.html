@@ -52,9 +52,10 @@
       <section class="panel category-report" aria-labelledby="evolution-heading">
         <h2 id="evolution-heading">Evolução mensal</h2>
         <p>Receitas e gastos líquidos dos registros manuais, incluindo estornos em suas datas. Transferências, pagamentos, investimentos e previsões não entram nos totais. A ausência de registros não comprova ausência de movimentos fora do aplicativo.</p>
+        <form id="evolution-form" class="report-controls">
         <label for="evolution-start">Mês inicial</label><input id="evolution-start" type="month" min="0001-01" max="9998-12">
         <label for="evolution-end">Mês final</label><input id="evolution-end" type="month" min="0001-01" max="9998-12">
-        <button type="button" id="evolution-load" class="text-button">Consultar período</button><p>Escolha até 12 meses, incluindo início e fim.</p>
+        <button type="submit" id="evolution-load" class="text-button">Consultar período</button></form><p>Escolha até 12 meses, incluindo início e fim.</p>
         <p id="evolution-status" role="status"></p><ul id="evolution-list" aria-label="Evolução mensal de receitas e gastos líquidos"></ul>
       </section>
       <section class="panel category-report" aria-labelledby="category-report-heading">
@@ -74,11 +75,14 @@
       <section class="panel category-report" aria-labelledby="refund-heading">
         <h2 id="refund-heading">Estornos manuais</h2>
         <p>Vincule o estorno a uma despesa ou compra existente; o valor total estornado não pode superar o original. O estorno reduz o gasto na data informada, pode deixar o mês negativo e não é receita. Estornos desfeitos permanecem no histórico e não afetam o total. Não altera saldo, parcelas, fatura ou pagamento automaticamente.</p>
+        <div class="refund-controls">
         <label for="refund-original">Despesa ou compra original</label><select id="refund-original"></select>
         <button type="button" class="text-button" id="refund-prev" disabled>Anteriores</button><button type="button" class="text-button" id="refund-next" disabled>Mais lançamentos</button>
         <label for="refund-date">Data do estorno</label><input id="refund-date" type="date" min="0001-01-01" max="9998-12-31">
-        <label for="refund-amount">Valor do estorno (R$)</label><input id="refund-amount" type="text" inputmode="decimal"><small>Edite o valor antes de cada novo registro.</small>
+        <label for="refund-amount">Valor do estorno (R$)</label><input id="refund-amount" type="text" inputmode="decimal" aria-describedby="refund-amount-help"><small id="refund-amount-help">Edite o valor antes de cada novo registro.</small>
         <button type="button" id="refund-submit" class="button primary" disabled>Registrar estorno</button>
+        </div>
+        <p>Se uma operação ficar pendente, acesse a seção <a href="#add-heading">Novo lançamento</a> e use o botão Cancelar operação não confirmada.</p>
         <p id="refund-status" role="status"></p><ul id="refund-list" aria-label="Estornos do mês"></ul>
       </section>
       <section class="panel category-report" aria-labelledby="invoice-due-heading">
