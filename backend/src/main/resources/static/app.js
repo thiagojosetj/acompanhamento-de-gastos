@@ -17,6 +17,8 @@ const kinds = {
 let requestVersion = 0;
 let authenticated = false;
 let pendingSubmission = null;
+let editingEntry = null;
+let submissionInProgress = false;
 
 function localDate() {
   const now = new Date();
@@ -55,6 +57,14 @@ function showLogin() {
   loginForm.reset();
   entryForm.reset();
   pendingSubmission = null;
+  resetEdit();
+}
+
+function resetEdit() {
+  editingEntry = null;
+  byId("submit-entry").textContent = "Adicionar lançamento";
+  byId("cancel-edit").hidden = true;
+  byId("add-heading").textContent = "Novo lançamento";
 }
 
 function showApp() {
@@ -89,7 +99,7 @@ function renderTransactions(items) {
   const list = byId("transaction-list");
   const nodes = items.map((item) => {
     if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
-    if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED") throw new Error("Dados de lançamento inválidos.");
+    if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED" || !Number.isSafeInteger(item.revision) || item.revision < 0) throw new Error("Dados de lançamento inválidos.");
     const row = document.createElement("li");
     row.className = "transaction-item";
     const icon = document.createElement("span"); icon.className = "transaction-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.kind === "INCOME" ? "↙" : "↗";
@@ -100,7 +110,25 @@ function renderTransactions(items) {
     const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
     const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
     remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
-    row.append(icon, details, amount, remove);
+    const edit = document.createElement("button"); edit.className = "text-button"; edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar ${item.description}`);
+    edit.addEventListener("click", () => {
+      if (submissionInProgress) return;
+      if (pendingSubmission) {
+        showError("Confira o salvamento anterior antes de editar um lançamento.");
+        return;
+      }
+      editingEntry = {id: String(item.id), revision: item.revision};
+      byId("description").value = item.description;
+      byId("amount").value = `${Math.floor(item.amountMinor / 100)},${String(item.amountMinor % 100).padStart(2, "0")}`;
+      byId("date").value = item.date;
+      byId("kind").value = item.kind;
+      byId("add-heading").textContent = "Editar lançamento";
+      byId("submit-entry").textContent = "Salvar alterações";
+      byId("cancel-edit").hidden = false;
+      byId("form-message").textContent = "";
+      byId("description").focus();
+    });
+    row.append(icon, details, amount, edit, remove);
     return row;
   });
   list.replaceChildren(...nodes);
@@ -161,6 +189,7 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 byId("logout").addEventListener("click", async () => {
+  if (submissionInProgress) return;
   try {
     const response = await send("/logout", "POST");
     if (!response.ok && response.status !== 401) throw new Error("Não foi possível sair. Tente novamente.");
@@ -170,27 +199,41 @@ byId("logout").addEventListener("click", async () => {
 
 entryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (submissionInProgress) return;
+  submissionInProgress = true;
   const button = entryForm.querySelector("button");
   const message = byId("form-message");
   message.textContent = "";
   button.disabled = true;
+  const fields = ["description", "amount", "date", "kind"].map(byId);
+  fields.forEach((field) => { field.disabled = true; });
   let submissionStarted = false;
+  let refreshMonth = false;
+  const submittedEdit = editingEntry;
   try {
     const description = byId("description").value.trim();
     if (!description) throw new Error("Informe uma descrição.");
     const date = byId("date").value;
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
+    if (submittedEdit) payload.revision = submittedEdit.revision;
     const serialized = JSON.stringify(payload);
-    if (!pendingSubmission || pendingSubmission.body !== serialized) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
+    if (!submittedEdit && (!pendingSubmission || pendingSubmission.body !== serialized)) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
     submissionStarted = true;
-    const response = await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
+    const response = submittedEdit
+      ? await send(`/api/transactions/${encodeURIComponent(submittedEdit.id)}`, "PUT", serialized, "application/json")
+      : await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
     if (response.status === 401) { showLogin(); return; }
+    if (response.status === 409 && submittedEdit) {
+      message.textContent = "O lançamento foi alterado ou está vinculado a uma conciliação. Cancele a edição e atualize a lista.";
+      return;
+    }
     if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
     pendingSubmission = null;
+    resetEdit();
     entryForm.reset();
     byId("date").value = localDate();
     byId("month").value = date.slice(0, 7);
-    await loadMonth();
+    refreshMonth = true;
   } catch (error) {
     message.textContent = submissionStarted
       ? "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."
@@ -199,10 +242,24 @@ entryForm.addEventListener("submit", async (event) => {
       message.textContent += " Não foi possível confirmar o salvamento anterior. Confira a lista antes de alterar ou reenviar os dados.";
     }
   }
-  finally { button.disabled = false; }
+  finally {
+    submissionInProgress = false;
+    button.disabled = false;
+    fields.forEach((field) => { field.disabled = false; });
+  }
+  if (refreshMonth) await loadMonth();
+});
+
+byId("cancel-edit").addEventListener("click", () => {
+  if (submissionInProgress) return;
+  resetEdit();
+  entryForm.reset();
+  byId("date").value = localDate();
+  byId("form-message").textContent = "";
 });
 
 async function deleteEntry(id, button) {
+  if (submissionInProgress) return;
   if (!window.confirm("Excluir este lançamento?")) return;
   button.disabled = true;
   try {

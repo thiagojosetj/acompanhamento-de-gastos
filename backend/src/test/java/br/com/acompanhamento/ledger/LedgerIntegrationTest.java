@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,8 +35,130 @@ class LedgerIntegrationTest {
     @Autowired ConflictReviewRepository conflictReviews;
     @Autowired CredentialVaultRepository credentialVault;
     @Autowired SyntheticBatchService batches;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void editingPreservesCreationRetryAndRejectsStaleOrOtherOwnerWrites() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String original = entry("EXPENSE", 1250);
+        String created = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+        String changed = "{\"date\":\"2026-11-10\",\"description\":\"Alterado\",\"amountMinor\":2300,\"kind\":\"INCOME\",\"revision\":0}";
+        String invalid = "{\"date\":\"2026-11-10\",\"description\":\"   \",\"amountMinor\":0,\"kind\":\"INCOME\",\"revision\":0}";
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(invalid))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/transactions/" + id).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isNoContent());
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-11"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.incomeMinor").value(2300))
+                .andExpect(jsonPath("$.transactions[0].revision").value(1));
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.transactions.length()").value(0));
+        mvc.perform(delete("/api/transactions/" + id).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(original)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void linkedEntriesCannotBeEditedAndConcurrentEditsDoNotOverwrite() throws Exception {
+        UUID id = UUID.randomUUID();
+        ledger.insert(id, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 10),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        UUID source = UUID.randomUUID();
+        UUID capture = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, alice, source);
+        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.link(alice, UUID.randomUUID(), capture, id));
+        String edit = "{\"date\":\"2026-12-10\",\"description\":\"Alterado\",\"amountMinor\":200,\"kind\":\"EXPENSE\",\"revision\":0}";
+        mvc.perform(put("/api/transactions/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(edit))
+                .andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.unlink(alice, capture));
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Boolean> task = () -> {
+                start.await();
+                try {
+                    return ledger.update(id, alice, 0, java.time.LocalDate.of(2026, 12, 10),
+                            "edited", 200, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+                } catch (org.springframework.web.server.ResponseStatusException ex) {
+                    if (ex.getStatusCode().value() != 409) throw ex;
+                    return false;
+                }
+            };
+            var first = pool.submit(task);
+            var second = pool.submit(task);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertNotEquals(first.get(15, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject(
+                    "SELECT revision FROM manual_transactions WHERE owner_id = ? AND id = ?", Long.class, alice, id));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void editingWaitsForConcurrentLinkAndThenRejectsIt() throws Exception {
+        UUID id = UUID.randomUUID();
+        ledger.insert(id, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 10),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        UUID source = UUID.randomUUID();
+        UUID capture = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+        jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, alice, source);
+        var linked = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var link = pool.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+                org.junit.jupiter.api.Assertions.assertTrue(reconciliation.link(alice, UUID.randomUUID(), capture, id));
+                linked.countDown();
+                try {
+                    if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("Timed out");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return true;
+            }));
+            org.junit.jupiter.api.Assertions.assertTrue(linked.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            var editorStarted = new java.util.concurrent.CountDownLatch(1);
+            var edit = pool.submit(() -> {
+                editorStarted.countDown();
+                return ledger.update(id, alice, 0, java.time.LocalDate.of(2026, 12, 10),
+                        "changed", 200, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(editorStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> edit.get(250, java.util.concurrent.TimeUnit.MILLISECONDS));
+            release.countDown();
+            org.junit.jupiter.api.Assertions.assertTrue(link.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> edit.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertInstanceOf(org.springframework.web.server.ResponseStatusException.class, failure.getCause());
+            org.junit.jupiter.api.Assertions.assertEquals(100L, jdbc.queryForObject(
+                    "SELECT amount_minor FROM manual_transactions WHERE owner_id = ? AND id = ?", Long.class, alice, id));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
 
     @org.junit.jupiter.api.AfterEach
     void clearBatchSecurityContext() { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }

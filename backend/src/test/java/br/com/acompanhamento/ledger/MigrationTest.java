@@ -9,6 +9,32 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionNineAndPreservesOriginalRequestForRetry() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "edit_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("9").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'synthetic', '2026-12-01', 'original', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            sql.executeUpdate("UPDATE manual_transactions SET description = 'changed', amount_minor = 456");
+            try (var result = sql.executeQuery("SELECT original_description, original_amount_minor, revision FROM manual_transactions")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals("original", result.getString(1));
+                assertEquals(123, result.getLong(2));
+                assertEquals(0, result.getLong(3));
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
     void upgradesVersionOneWithoutLosingExistingData() throws Exception {
         String url = System.getenv("TEST_DB_URL");
         String user = System.getenv("TEST_DB_USERNAME");

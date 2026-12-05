@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Edição de lançamentos em preparação
+
+A edição manual está em preparação na branch local `codex/editar-movimentos`. O formulário permite alterar data, descrição, valor e tipo, com versão otimista. A API confere proprietário e recusa revisão antiga e lançamento com vínculo ativo de conciliação. A operação bloqueia a mesma linha que o vínculo usa para impedir intercalação indevida. A migração V10 preserva os dados originais das requisições existentes para que a repetição da criação use o conteúdo anterior à edição. Os centavos continuam inteiros.
+
+Em PostgreSQL sintético, os testes direcionados de isolamento, CSRF, repetição da criação e exclusão, atualização concorrente e recusa de vínculo, e migração V9–V10 passaram. Outro teste manteve o vínculo sem commit enquanto a edição aguardava a trava. Depois do commit, a edição recusou a alteração e preservou o valor original. O primeiro teste de edição falhou antes da implementação e passou depois. A revisão independente identificou e acompanhou correções para concorrência na interface. A confirmação de espera no teste de vínculo usa tempo limitado e é evidência parcial.
+
+O primeiro portão identificou que o teste de backup aplicava migrações em ordem lexicográfica, colocando V10 antes de V2. A ordenação foi corrigida para usar a versão numérica. `python scripts/backup/test_backup.py` passou com três testes sintéticos após a correção. A revisão identificou que os campos ficavam editáveis durante o PUT. Agora eles ficam desabilitados durante o envio, com verificação no teste JavaScript de resposta pendente.
+
+O portão final `pwsh -NoProfile -File scripts/verify.ps1` passou com 94 testes Java, sete JS, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 488 mutações, com 410 eliminadas, sete timeouts, 54 sobreviventes e 17 sem cobertura. A mutação que removia a validação da edição foi eliminada após adicionar teste de PUT inválido. Em uma cópia temporária, retirar a restrição do proprietário da leitura bloqueante fez o teste de isolamento falhar, com status 204 em vez de 404. O formulário libera a trava antes de atualizar a lista, com teste de GET pendente.
+
 ## Validação do lançamento manual
 
 O formulário apresenta a mensagem específica quando a descrição ou o valor falha na validação local. Quando o envio é iniciado e seu resultado não é confirmado, continua orientando a conferir a lista antes de alterar os dados, inclusive se uma validação local posterior falhar. A repetição do mesmo conteúdo conserva a chave de idempotência. Os testes de regressão do valor zero e do aviso anterior falharam antes das correções e passaram depois.

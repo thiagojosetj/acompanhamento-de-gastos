@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -53,14 +54,28 @@ public class LedgerController {
 
     @PostMapping
     public ResponseEntity<Created> create(@RequestBody NewEntry input, @RequestHeader("Idempotency-Key") UUID requestId, Principal principal) {
+        validate(input);
+        UUID id = repository.insert(UUID.randomUUID(), requestId, principal.getName(), input.date(), input.description().strip(), input.amountMinor(), input.kind());
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
+    }
+
+    private void validate(NewEntry input) {
         if (input.date() == null || input.date().getYear() < 1 || input.date().getYear() > 9998
                 || input.description() == null || input.description().isBlank()
                 || input.description().strip().length() > 120 || input.amountMinor() == null
                 || input.amountMinor() < 1 || input.amountMinor() > 99999999999L || input.kind() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        UUID id = repository.insert(UUID.randomUUID(), requestId, principal.getName(), input.date(), input.description().strip(), input.amountMinor(), input.kind());
-        return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<Void> edit(@PathVariable UUID id, @RequestBody EditEntry input, Principal principal) {
+        validate(new NewEntry(input.date(), input.description(), input.amountMinor(), input.kind()));
+        if (input.revision() == null || input.revision() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (!repository.update(id, principal.getName(), input.revision(), input.date(), input.description().strip(), input.amountMinor(), input.kind())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id}")
@@ -72,6 +87,7 @@ public class LedgerController {
     }
 
     public record NewEntry(LocalDate date, String description, Long amountMinor, Transaction.Kind kind) { }
+    public record EditEntry(LocalDate date, String description, Long amountMinor, Transaction.Kind kind, Long revision) { }
     public record Created(UUID id) { }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
             List<LedgerRepository.Entry> transactions) { }

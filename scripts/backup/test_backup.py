@@ -29,7 +29,7 @@ class BackupIntegration(unittest.TestCase):
         else:
             raise RuntimeError("synthetic database did not become ready")
         migrations = ROOT / "backend" / "src" / "main" / "resources" / "db" / "migration"
-        for migration in sorted(migrations.glob("V*.sql")):
+        for migration in sorted(migrations.glob("V*.sql"), key=lambda path: int(path.name.split("__", 1)[0][1:])):
             cls.sql("gastos_test", migration.read_text(encoding="utf-8-sig"))
         cls.probe_classes = tempfile.TemporaryDirectory(prefix="gastos-credential-probe-")
         cls.addClassCleanup(cls.probe_classes.cleanup)

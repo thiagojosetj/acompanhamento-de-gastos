@@ -104,3 +104,62 @@ test("an expired session returns the user to login", async () => {
   assert.equal(fakeDocument.getElementById("login-view").hidden, false);
   assert.equal(fakeDocument.getElementById("app-view").hidden, true);
 });
+
+test("editing sends the displayed revision and reloads the new month", async () => {
+  const controls = new Map();
+  const requests = [];
+  let finishPut;
+  function element() {
+    return {
+      value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}
+    };
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") {
+      requests.push({url, body: JSON.parse(options.body)});
+      return new Promise((resolve) => { finishPut = resolve; });
+    }
+    return new Promise(() => {});
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}, URLSearchParams});
+  const render = vm.runInContext(source + "\n;renderTransactions", isolated);
+  render([{id: "synthetic-id", description: "Original", date: "2026-12-10", amountMinor: 1234,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 3},
+  {id: "second-id", description: "Outro", date: "2026-12-11", amountMinor: 100,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 0}]);
+  const row = fakeDocument.getElementById("transaction-list").children[0];
+  const secondRow = fakeDocument.getElementById("transaction-list").children[1];
+  row.children[3].listeners.click();
+  assert.equal(fakeDocument.getElementById("description").value, "Original");
+  assert.equal(fakeDocument.getElementById("amount").value, "12,34");
+  fakeDocument.getElementById("date").value = "2026-11-10";
+  fakeDocument.getElementById("description").value = "Alterado";
+  fakeDocument.getElementById("transaction-form").listeners.submit({preventDefault() {}});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/api/transactions/synthetic-id");
+  assert.deepEqual(requests[0].body, {date: "2026-11-10", description: "Alterado", amountMinor: 1234, kind: "EXPENSE", revision: 3});
+  for (const id of ["description", "amount", "date", "kind"]) {
+    assert.equal(fakeDocument.getElementById(id).disabled, true);
+  }
+  fakeDocument.getElementById("cancel-edit").listeners.click();
+  secondRow.children[3].listeners.click();
+  assert.equal(fakeDocument.getElementById("description").value, "Alterado");
+  assert.equal(fakeDocument.getElementById("add-heading").textContent, "Editar lançamento");
+  finishPut({ok: true, status: 204});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fakeDocument.getElementById("month").value, "2026-11");
+  for (const id of ["description", "amount", "date", "kind"]) {
+    assert.equal(fakeDocument.getElementById(id).disabled, false);
+  }
+  secondRow.children[3].listeners.click();
+  assert.equal(fakeDocument.getElementById("description").value, "Outro");
+});
