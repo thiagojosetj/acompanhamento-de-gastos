@@ -33,6 +33,7 @@ class LedgerIntegrationTest {
     @Autowired LedgerRepository ledger;
     @Autowired LedgerController ledgerController;
     @Autowired LedgerOperationController ledgerOperations;
+    @Autowired TransferService transferService;
     @Autowired ManualCsvService manualCsvService;
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
@@ -49,6 +50,143 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void transferPairsCompeteForSharedMemberAndCancelIsDurable() throws Exception {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        UUID aa = UUID.randomUUID(), ab = UUID.randomUUID(), ac = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'a', 'ACCOUNT'), (?, ?, 'b', 'ACCOUNT'), (?, ?, 'c', 'ACCOUNT')", aa, alice, ab, alice, ac, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES (?, ?, '2026-01-01', 'a', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-01', 'b', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-01', 'c', 123, 'OWN_TRANSFER', ?)", a, alice, aa, b, alice, ab, c, alice, ac);
+        var one = new TransferService.Input("TRANSFER_LINK", a, 0L, b, 0L, null);
+        var two = new TransferService.Input("TRANSFER_LINK", b, 0L, c, 0L, null);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try {
+            var left = pool.submit(() -> { start.await(); try { transferService.apply(UUID.randomUUID(), one, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            var right = pool.submit(() -> { start.await(); try { transferService.apply(UUID.randomUUID(), two, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            start.countDown(); org.junit.jupiter.api.Assertions.assertNotEquals(left.get(), right.get());
+            org.junit.jupiter.api.Assertions.assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM transfer_members WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+            var reversed = new TransferService.Input("TRANSFER_LINK", b, 0L, a, 0L, null);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> transferService.apply(UUID.randomUUID(), reversed, () -> alice));
+            UUID canceled = UUID.randomUUID(); ledgerOperations.cancel(canceled, () -> alice);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> transferService.apply(canceled, one, () -> alice));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void transferPaginationExposesOldCandidatesAndOldLinks() throws Exception {
+        UUID account = UUID.randomUUID(), otherAccount = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT'), (?, ?, 'synthetic other', 'ACCOUNT')", account, alice, otherAccount, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) SELECT md5('transfer-pagination-' || i)::uuid, ?, '2026-01-01', 'synthetic', 123, 'OWN_TRANSFER', CASE WHEN i % 2 = 0 THEN ?::uuid ELSE ?::uuid END FROM generate_series(1, 603) i", alice, account, otherAccount);
+        jdbc.update("INSERT INTO transfer_links (owner_id, id, first_id, second_id) SELECT ?, md5('transfer-link-' || i)::uuid, md5('transfer-pagination-' || (i * 2))::uuid, md5('transfer-pagination-' || (i * 2 + 1))::uuid FROM generate_series(1, 201) i", alice);
+        jdbc.update("INSERT INTO transfer_members (owner_id, link_id, transaction_id) SELECT owner_id, id, first_id FROM transfer_links WHERE owner_id = ? UNION ALL SELECT owner_id, id, second_id FROM transfer_links WHERE owner_id = ?", alice, alice);
+        mvc.perform(get("/api/transfers").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.moreCandidates").value(true)).andExpect(jsonPath("$.moreLinks").value(true)).andExpect(jsonPath("$.candidates.length()").value(200)).andExpect(jsonPath("$.links.length()").value(200));
+        mvc.perform(get("/api/transfers?candidateOffset=200&linkOffset=200").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.moreCandidates").value(false)).andExpect(jsonPath("$.moreLinks").value(false)).andExpect(jsonPath("$.candidates.length()").value(1)).andExpect(jsonPath("$.links.length()").value(1));
+        mvc.perform(get("/api/transfers?candidateOffset=-1").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/transfers").with(user(bob))).andExpect(status().isOk()).andExpect(jsonPath("$.links.length()").value(0));
+    }
+
+    @Test
+    void transferLinkSerializesAgainstDeletionEditingAndAccountChange() throws Exception {
+        for (String change : new String[] {"DELETE", "EDIT", "ACCOUNT"}) {
+            UUID a = UUID.randomUUID(), b = UUID.randomUUID(), aa = UUID.randomUUID(), ab = UUID.randomUUID();
+            jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT'), (?, ?, ?, 'ACCOUNT')", aa, alice, aa.toString(), ab, alice, ab.toString());
+            jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES (?, ?, '2026-01-01', 'synthetic a', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-01', 'synthetic b', 123, 'OWN_TRANSFER', ?)", a, alice, aa, b, alice, ab);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try {
+                var link = pool.submit(() -> { start.await(); try { transferService.apply(UUID.randomUUID(), new TransferService.Input("TRANSFER_LINK", a, 0L, b, 0L, null), () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                var update = pool.submit(() -> { start.await(); try {
+                    switch (change) {
+                        case "DELETE" -> ledger.delete(a, alice);
+                        case "EDIT" -> ledger.update(a, alice, 0, java.time.LocalDate.of(2026, 1, 1), "changed", 124, Transaction.Kind.OWN_TRANSFER);
+                        default -> accounts.assign(a, new AccountController.Assignment(null, 0L), () -> alice);
+                    }
+                    return true;
+                } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                start.countDown(); org.junit.jupiter.api.Assertions.assertNotEquals(link.get(), update.get());
+            } finally { pool.shutdownNow(); }
+        }
+    }
+
+    @Test
+    void cancellationAndTransferWritesHaveOneDurableWinner() throws Exception {
+        for (boolean unlink : new boolean[] {false, true}) {
+            UUID a = UUID.randomUUID(), b = UUID.randomUUID(), aa = UUID.randomUUID(), ab = UUID.randomUUID(), initial = UUID.randomUUID(), op = UUID.randomUUID();
+            jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, ?, 'ACCOUNT'), (?, ?, ?, 'ACCOUNT')", aa, alice, aa.toString(), ab, alice, ab.toString());
+            jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES (?, ?, '2026-01-01', 'synthetic a', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-01', 'synthetic b', 123, 'OWN_TRANSFER', ?)", a, alice, aa, b, alice, ab);
+            var link = new TransferService.Input("TRANSFER_LINK", a, 0L, b, 0L, null);
+            if (unlink) transferService.apply(initial, link, () -> alice);
+            var input = unlink ? new TransferService.Input("TRANSFER_UNLINK", null, null, null, null, initial) : link;
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try {
+                var write = pool.submit(() -> { start.await(); try { transferService.apply(op, input, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                var cancel = pool.submit(() -> { start.await(); try { ledgerOperations.cancel(op, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+                start.countDown(); boolean applied = write.get(), canceled = cancel.get();
+                org.junit.jupiter.api.Assertions.assertNotEquals(applied, canceled);
+                org.junit.jupiter.api.Assertions.assertEquals(applied ? "APPLIED" : "CANCELED", jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, alice, op));
+                if (canceled) org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> transferService.apply(op, input, () -> alice));
+            } finally { pool.shutdownNow(); }
+        }
+    }
+
+    @Test
+    void transferReceiptFailureRollsBackBothLinkTables() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), aa = UUID.randomUUID(), ab = UUID.randomUUID(), op = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'a', 'ACCOUNT'), (?, ?, 'b', 'ACCOUNT')", aa, alice, ab, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES (?, ?, '2026-01-01', 'a', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-01', 'b', 123, 'OWN_TRANSFER', ?)", a, alice, aa, b, alice, ab);
+        String fn = "synthetic_fail_" + UUID.randomUUID().toString().replace("-", ""), trigger = "synthetic_trigger_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = '" + op + "'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER " + trigger + " BEFORE INSERT ON ledger_operations FOR EACH ROW EXECUTE FUNCTION " + fn + "()");
+        try {
+            var input = new TransferService.Input("TRANSFER_LINK", a, 0L, b, 0L, null);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> transferService.apply(op, input, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM transfer_links WHERE owner_id = ?", Long.class, alice));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM transfer_members WHERE owner_id = ?", Long.class, alice));
+            UUID linkId = UUID.randomUUID(); transferService.apply(linkId, input, () -> alice);
+            var unlink = new TransferService.Input("TRANSFER_UNLINK", null, null, null, null, linkId);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> transferService.apply(op, unlink, () -> alice));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM transfer_links WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+            org.junit.jupiter.api.Assertions.assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM transfer_members WHERE owner_id = ? AND unlinked_at IS NULL", Long.class, alice));
+        } finally { jdbc.execute("DROP TRIGGER " + trigger + " ON ledger_operations"); jdbc.execute("DROP FUNCTION " + fn + "()"); }
+    }
+
+    @Test
+    void explicitTransferLinkProtectsBothMembersAndCanBeUndone() throws Exception {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), accountA = UUID.randomUUID(), accountB = UUID.randomUUID(), link = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic a', 'ACCOUNT'), (?, ?, 'synthetic b', 'ACCOUNT')", accountA, alice, accountB, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES (?, ?, '2026-01-01', 'synthetic a', 123, 'OWN_TRANSFER', ?), (?, ?, '2026-01-02', 'synthetic b', 123, 'OWN_TRANSFER', ?)", a, alice, accountA, b, alice, accountB);
+        String body = "{\"action\":\"TRANSFER_LINK\",\"firstId\":\"" + a + "\",\"firstRevision\":0,\"secondId\":\"" + b + "\",\"secondRevision\":0}";
+        String endpoint = "/api/ledger-operations/" + link + "/transfer";
+        mvc.perform(put(endpoint).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(endpoint).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"firstRevision\":0", "\"firstRevision\":0.5"))).andExpect(status().isBadRequest());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"firstRevision\":0", "\"firstRevision\":0,\"firstRevision\":1"))).andExpect(status().isBadRequest());
+        jdbc.update("UPDATE manual_transactions SET account_id = ? WHERE owner_id = ? AND id = ?", accountA, alice, b);
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        jdbc.update("UPDATE manual_transactions SET account_id = ?, amount_minor = 124 WHERE owner_id = ? AND id = ?", accountB, alice, b);
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        jdbc.update("UPDATE manual_transactions SET amount_minor = 123 WHERE owner_id = ? AND id = ?", alice, b);
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"firstRevision\":0", "\"firstRevision\":1"))).andExpect(status().isConflict());
+        mvc.perform(get("/api/transfers").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.links[0].id").value(link.toString()));
+        mvc.perform(delete("/api/transactions/" + a).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(put("/api/accounts/transaction/" + b).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":null,\"revision\":0}")).andExpect(status().isConflict());
+        UUID undo = UUID.randomUUID();
+        String unlink = "{\"action\":\"TRANSFER_UNLINK\",\"linkId\":\"" + link + "\"}";
+        mvc.perform(put("/api/ledger-operations/" + undo + "/transfer").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unlink)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + undo + "/transfer").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unlink)).andExpect(status().isNoContent());
+        UUID newLink = UUID.randomUUID();
+        String reversed = "{\"action\":\"TRANSFER_LINK\",\"firstId\":\"" + b + "\",\"firstRevision\":0,\"secondId\":\"" + a + "\",\"secondRevision\":0}";
+        mvc.perform(put("/api/ledger-operations/" + newLink + "/transfer").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(reversed)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/transfer").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(unlink)).andExpect(status().isConflict());
+        mvc.perform(delete("/api/transactions/" + a).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/transfer").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"TRANSFER_UNLINK\",\"linkId\":\"" + newLink + "\"}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/transactions/" + a).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(4L, jdbc.queryForObject("SELECT count(*) FROM transfer_members WHERE owner_id = ? AND unlinked_at IS NOT NULL", Long.class, alice));
+    }
 
     @Test
     void concurrentCsvBatchesDeduplicateByOwnerAndStableRowId() throws Exception {

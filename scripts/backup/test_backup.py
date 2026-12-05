@@ -61,6 +61,10 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO ledger_operations (owner_id, id, status) VALUES ('owner-a', '90000000-0000-0000-0000-000000000002', 'CANCELED');
             INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000003', 'APPLIED', 'CATEGORY', '{"value":null}'::jsonb, '00000000-0000-0000-0000-000000000001');
             INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id) VALUES ('owner-a', 'synthetic-row', '00000000-0000-0000-0000-000000000001');
+            INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('81000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-a', 'ACCOUNT'), ('81000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-b', 'ACCOUNT');
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES ('82000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic transfer a', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000001'), ('82000000-0000-0000-0000-000000000002', 'owner-a', '2026-01-01', 'synthetic transfer b', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000002');
+            INSERT INTO transfer_links (owner_id, id, first_id, second_id) VALUES ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000002');
+            INSERT INTO transfer_members (owner_id, link_id, transaction_id) VALUES ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000001'), ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000002');
             INSERT INTO monthly_recurrences (id, owner_id, request_id, original_payload, name, kind, amount_minor, day_of_month, start_month)
             VALUES ('60000000-0000-0000-0000-000000000001', 'owner-a', '60000000-0000-0000-0000-000000000002', jsonb_build_object('name', 'synthetic-rule', 'kind', 'EXPENSE', 'amount', 123, 'day', 31, 'start', '2026-12', 'end', NULL), 'synthetic-rule', 'EXPENSE', 123, 31, '2026-12-01');
             INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES ('70000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-child', '70000000-0000-0000-0000-000000000001');
@@ -123,8 +127,9 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND status IN ('APPLIED', 'CANCELED')"), "3")
         self.assertEqual(self.sql("restored_db", "SELECT payload::text FROM ledger_operations WHERE owner_id='owner-a' AND action='CATEGORY'"), '{"value": null}')
         self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_csv_rows WHERE owner_id='owner-a' AND external_id='synthetic-row'"), "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM transfer_members WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "2")
         self.assertEqual(self.sql("restored_db", "SELECT name || ':' || amount_minor::text || ':' || day_of_month::text || ':' || (original_payload->>'amount') FROM monthly_recurrences WHERE owner_id='owner-a'"), "synthetic-rule:123:31:123")
-        self.assertEqual(self.sql("restored_db", "SELECT a.name FROM manual_transactions t JOIN manual_accounts a ON a.id=t.account_id AND a.owner_id=t.owner_id"), "synthetic-account")
+        self.assertEqual(self.sql("restored_db", "SELECT a.name FROM manual_transactions t JOIN manual_accounts a ON a.id=t.account_id AND a.owner_id=t.owner_id WHERE a.name='synthetic-account'"), "synthetic-account")
         self.assertEqual(self.sql("restored_db", "SELECT balance_minor::text || ':' || balance_date::text || ':' || balance_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "-1250:2026-12-01:1")
         self.assertEqual(self.sql("restored_db", "SELECT c.name FROM manual_transactions t JOIN manual_categories c ON c.id=t.category_id AND c.owner_id=t.owner_id"), "synthetic-category")
         self.assertEqual(self.sql("restored_db", "SELECT p.name FROM manual_categories c JOIN manual_categories p ON c.parent_id=p.id AND c.owner_id=p.owner_id WHERE c.name='synthetic-child'"), "synthetic-category")

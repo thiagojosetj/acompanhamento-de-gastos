@@ -1649,3 +1649,83 @@ test("CSV pending after reload can be canceled and another tab reconciles cancel
   for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: removed, newValue: null});
   await a.app.load(); assert.notEqual(a.document.getElementById("expenses").textContent, "—");
 });
+
+test("transfer candidates stay selected across pages and link without direction", async () => {
+  const controls = new Map(), sent = [];
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002", first = "00000000-0000-4000-8000-000000000003", second = "00000000-0000-4000-8000-000000000004";
+  const row = (id) => ({id, date: "2026-01-01", description: "synthetic", amountMinor: 123, accountName: id, revision: 0});
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/transfers?")) { const next = url.includes("candidateOffset=200"); return {ok: true, json: async () => ({candidates: [row(next ? second : first)], links: [], moreCandidates: !next, moreLinks: false})}; }
+    if (url.includes("/transfer") && options.method === "PUT") { sent.push(JSON.parse(options.body)); throw new Error("lost"); }
+    return new Promise(() => {});
+  };
+  const isolated = testContext({document, URLSearchParams, TextEncoder, fetch});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadTransfers})`, isolated);
+  await app.load(); document.getElementById("transfer-first").value = first;
+  document.getElementById("transfer-candidates-next").listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(document.getElementById("transfer-first").value, first);
+  document.getElementById("transfer-second").value = second;
+  await document.getElementById("transfer-link").listeners.click();
+  assert.equal(sent.length, 1); assert.equal(sent[0].firstId, first); assert.equal(sent[0].secondId, second);
+  assert.equal(Object.hasOwn(sent[0], "direction"), false);
+  assert.equal(document.getElementById("transfer-list").children.length, 0);
+  assert.match(document.getElementById("transfer-status").textContent, /não confirmado/);
+});
+
+test("transfer button is available after a lock error before submission", async () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const rows = ["a", "b"].map((id) => ({id, date: "2026-01-01", description: "synthetic", amountMinor: 123, accountName: id, revision: 0}));
+  const fetch = async (url) => url.startsWith("/api/transfers?") ? {ok: true, json: async () => ({candidates: rows, links: [], moreCandidates: false, moreLinks: false})} : new Promise(() => {});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadTransfers})`, testContext({document, URLSearchParams, TextEncoder, fetch, navigator: {}}));
+  await app.load(); document.getElementById("transfer-first").value = "a"; document.getElementById("transfer-second").value = "b";
+  await document.getElementById("transfer-link").listeners.click();
+  assert.equal(document.getElementById("transfer-link").disabled, false);
+  assert.match(document.getElementById("transfer-status").textContent, /navegador/);
+});
+
+for (const action of ["TRANSFER_LINK", "TRANSFER_UNLINK"]) test(`lost ${action} is hidden until canceled receipt resolves`, async () => {
+  const controls = new Map(), storage = new Map(); let canceled = false;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.endsWith("/transfer") && options.method === "PUT") throw new Error("lost");
+    if (url.endsWith("/cancel")) { canceled = true; return {ok: true}; }
+    if (url.startsWith("/api/ledger-operations/")) return canceled ? {ok: true, json: async () => ({status: "CANCELED", action: null})} : {ok: false, status: 404};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+  await app.write(action, {action, linkId: "synthetic"});
+  assert.match([...storage.values()][0], new RegExp(`^${action}:`));
+  await app.load(); assert.equal(document.getElementById("expenses").textContent, "—");
+  await document.getElementById("ledger-cancel-pending").listeners.click();
+  assert.equal(canceled, true); assert.equal(storage.size, 0);
+});
+
+test("uncertain account rename hides transfer labels and blocks old refresh", async () => {
+  const controls = new Map(); let resolveWrite, reads = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/accounts/") && options.method === "PUT") return new Promise((_resolve, reject) => { resolveWrite = reject; });
+    if (url.startsWith("/api/transfers?")) { reads++; return {ok: true, json: async () => ({candidates: [], links: [], moreCandidates: false, moreLinks: false})}; }
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({change: changeAccount, load: loadTransfers})", testContext({document, URLSearchParams, TextEncoder, fetch}));
+  const pending = app.change("/api/accounts/synthetic", "PUT", {name: "new", kind: "ACCOUNT"});
+  while (!resolveWrite) await new Promise((resolve) => setImmediate(resolve));
+  await app.load(); assert.equal(reads, 0);
+  resolveWrite(new Error("lost")); await pending; await app.load();
+  assert.equal(reads, 0); assert.match(document.getElementById("transfer-status").textContent, /indisponíveis/);
+});

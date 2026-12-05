@@ -161,6 +161,16 @@
             <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>
             <button type="button" id="csv-apply" class="button primary" disabled>Confirmar importação</button>
           </section>
+          <section class="categories-panel" aria-labelledby="transfer-heading">
+            <h2 id="transfer-heading">Vínculos de transferências próprias</h2>
+            <p>Associe dois lançamentos de mesmo valor em contas diferentes. O vínculo não define origem ou destino, não cria movimentos e não altera saldos. Consulte as páginas para acessar lançamentos e vínculos mais antigos.</p>
+            <label for="transfer-first">Primeiro lançamento</label><select id="transfer-first"></select>
+            <label for="transfer-second">Segundo lançamento</label><select id="transfer-second"></select>
+            <button type="button" id="transfer-candidates-prev" class="text-button" disabled>Candidatos anteriores</button><button type="button" id="transfer-candidates-next" class="text-button" disabled>Mais candidatos</button>
+            <button type="button" id="transfer-link" class="button primary" disabled>Vincular lançamentos</button>
+            <p id="transfer-status" role="status"></p><ul id="transfer-list" aria-label="Transferências vinculadas"></ul>
+            <button type="button" id="transfer-links-prev" class="text-button" disabled>Vínculos anteriores</button><button type="button" id="transfer-links-next" class="text-button" disabled>Mais vínculos</button>
+          </section>
           <section class="categories-panel" aria-labelledby="categories-heading">
             <h2 id="categories-heading">Categorias</h2>
             <p id="categories-status" class="message" role="status"></p>

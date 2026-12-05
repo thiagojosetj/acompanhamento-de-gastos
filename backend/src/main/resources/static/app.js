@@ -125,7 +125,13 @@ function formatCents(value) {
   return `R$ ${whole},${(cents % 100n).toString().padStart(2, "0")}`;
 }
 
+let transferVersion = 0;
+let transferCandidates = [];
+let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
+let transferAccountUncertain = false;
 function showLogin() {
+  transferAccountUncertain = false;
+  clearTransfers("");
   csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
   invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
@@ -470,6 +476,7 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
 
 async function loadMonth() {
   const version = ++requestVersion;
+  clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
   invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "Carregando faturas por vencimento…";
   invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Carregando faturas…";
@@ -506,7 +513,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -566,6 +573,7 @@ async function loadMonth() {
     showApp();
     loadCategories();
     loadAccounts();
+    loadTransfers();
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();
@@ -586,6 +594,90 @@ async function loadMonth() {
   } finally {
     if (version === requestVersion) byId("loading").hidden = true;
   }
+}
+
+function clearTransfers(message) {
+  transferVersion++; transferCandidates = [];
+  transferCandidateOffset = 0; transferLinkOffset = 0; transferFirst = null; transferSecond = null;
+  byId("transfer-first").replaceChildren(); byId("transfer-second").replaceChildren();
+  byId("transfer-list").replaceChildren(); byId("transfer-link").disabled = true;
+  for (const id of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(id).disabled = true;
+  byId("transfer-status").textContent = message;
+}
+
+async function loadTransfers() {
+  const version = ++transferVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  if (pendingAccountMutations.size || transferAccountUncertain) { byId("transfer-status").textContent = "Vínculos indisponíveis enquanto a alteração de conta não puder ser confirmada."; return; }
+  try {
+    const response = await fetch(`/api/transfers?candidateOffset=${transferCandidateOffset}&linkOffset=${transferLinkOffset}`, {cache: "no-store"});
+    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Vínculos indisponíveis. Atualize o mês.");
+    const snapshot = await response.json();
+    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!Array.isArray(snapshot.candidates) || !Array.isArray(snapshot.links)) throw new Error("Não foi possível conferir os vínculos.");
+    transferCandidates = [...snapshot.candidates];
+    for (const selected of [transferFirst, transferSecond]) if (selected && !transferCandidates.some((row) => row.id === selected.id)) transferCandidates.push(selected);
+    for (const id of ["transfer-first", "transfer-second"]) {
+      const select = byId(id); select.replaceChildren();
+      const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Selecione um lançamento"; select.append(placeholder);
+      for (const row of transferCandidates) {
+        const option = document.createElement("option"); option.value = row.id;
+        option.textContent = `${row.date} · ${row.description} · ${row.accountName} · ${formatCents(row.amountMinor)} · ${row.id}`;
+        select.append(option);
+      }
+      select.value = (id === "transfer-first" ? transferFirst : transferSecond)?.id || "";
+    }
+    byId("transfer-list").replaceChildren();
+    for (const link of snapshot.links) {
+      const item = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+      label.textContent = `${link.firstDate} · ${link.firstDescription} (${link.firstAccount}, ${link.firstId}) ↔ ${link.secondDate} · ${link.secondDescription} (${link.secondAccount}, ${link.secondId}) · ${formatCents(link.amountMinor)}`;
+      button.type = "button"; button.textContent = "Desfazer vínculo";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { const ok = await writeLedgerOperation("TRANSFER_UNLINK", {action: "TRANSFER_UNLINK", linkId: link.id}); if (session !== sessionVersion) return; if (ok) await loadMonth(); else byId("transfer-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente."; }
+        catch (error) { if (session === sessionVersion) { byId("transfer-status").textContent = error.message || "Não foi possível desfazer o vínculo."; try { if (version === transferVersion && !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) button.disabled = false; } catch (ignored) { /* Refresh when storage cannot be checked. */ } } }
+      });
+      item.append(label, button); byId("transfer-list").append(item);
+    }
+    byId("transfer-link").disabled = transferCandidates.length < 2;
+    byId("transfer-candidates-prev").disabled = transferCandidateOffset === 0;
+    byId("transfer-candidates-next").disabled = !snapshot.moreCandidates;
+    byId("transfer-links-prev").disabled = transferLinkOffset === 0;
+    byId("transfer-links-next").disabled = !snapshot.moreLinks;
+    byId("transfer-status").textContent = "Selecione os dois lançamentos e confirme a associação. Datas e direção não são inferidas.";
+  } catch (error) { if (version === transferVersion && session === sessionVersion) clearTransfers(error.message || "Vínculos indisponíveis."); }
+}
+
+byId("transfer-link").addEventListener("click", async () => {
+  const first = transferCandidates.find((row) => row.id === byId("transfer-first").value);
+  const second = transferCandidates.find((row) => row.id === byId("transfer-second").value);
+  if (!first || !second || first.id === second.id) { byId("transfer-status").textContent = "Selecione dois lançamentos diferentes."; return; }
+  const session = sessionVersion, version = transferVersion;
+  byId("transfer-link").disabled = true;
+  try {
+    const ok = await writeLedgerOperation("TRANSFER_LINK", {action: "TRANSFER_LINK", firstId: first.id, firstRevision: first.revision, secondId: second.id, secondRevision: second.revision});
+    if (session !== sessionVersion) return;
+    if (ok) await loadMonth(); else byId("transfer-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente.";
+  } catch (error) {
+    if (session === sessionVersion) {
+      byId("transfer-status").textContent = error.message || "Não foi possível vincular os lançamentos.";
+      try { if (version === transferVersion && !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) byId("transfer-link").disabled = false; } catch (ignored) { /* Refresh when storage cannot be checked. */ }
+    }
+  }
+});
+
+for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true], ["transfer-candidates-next", 1, true], ["transfer-links-prev", -1, false], ["transfer-links-next", 1, false]]) {
+  byId(id).addEventListener("click", () => {
+    if (byId(id).disabled) return;
+    transferFirst = transferCandidates.find((row) => row.id === byId("transfer-first").value) || null;
+    transferSecond = transferCandidates.find((row) => row.id === byId("transfer-second").value) || null;
+    if (candidates) transferCandidateOffset = Math.max(0, transferCandidateOffset + direction * 200);
+    else transferLinkOffset = Math.max(0, transferLinkOffset + direction * 200);
+    byId("transfer-link").disabled = true;
+    for (const key of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(key).disabled = true;
+    loadTransfers();
+  });
 }
 
 async function loadRecurrences(month) {
@@ -1369,6 +1461,7 @@ async function changeAccount(url, method, payload) {
   const session = sessionVersion;
   const operation = Symbol("account mutation");
   pendingAccountMutations.add(operation);
+  clearTransfers("Vínculos indisponíveis enquanto a conta é alterada.");
   message.textContent = "";
   accountVersion++;
   accounts = null;
@@ -1384,6 +1477,7 @@ async function changeAccount(url, method, payload) {
     if (response.status === 409) {
       message.textContent = "Dados alterados, nome já utilizado ou conta em uso. Atualize a lista.";
       loadAccounts();
+      loadTransfers();
       return;
     }
     if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
@@ -1392,6 +1486,7 @@ async function changeAccount(url, method, payload) {
   } catch (error) {
     if (session === sessionVersion) {
       pendingAccountMutations.delete(operation);
+      transferAccountUncertain = true;
       accountVersion++;
       accounts = null;
       byId("account-list").replaceChildren();
@@ -1577,6 +1672,7 @@ function hideLedgerUntilResolved() {
   requestVersion++;
   monthTransactions = null;
   byId("transaction-list").replaceChildren();
+  clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
   byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
   byId("empty").hidden = true; byId("no-matches").hidden = true; byId("loading").hidden = true;
   markCategoryReportUncertain();
@@ -1622,7 +1718,9 @@ async function writeLedgerOperation(action, payload) {
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
-      const response = action === "IMPORT"
+      const response = action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/transfer`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : action === "IMPORT"
         ? await sendLedger(`/api/manual-csv/${encodeURIComponent(id)}`, "PUT", payload, {"Content-Type": "text/csv"}, session, owner)
         : action === "CREATE"
         ? await sendLedger("/api/transactions", "POST", JSON.stringify(payload), {"Idempotency-Key": id}, session, owner)
