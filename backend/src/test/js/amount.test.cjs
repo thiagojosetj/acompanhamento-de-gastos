@@ -17,6 +17,64 @@ const context = vm.createContext({document, fetch: () => new Promise(() => {}), 
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+test("recurrence toggle preserves an unfinished edit", async () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const rule = {id: "synthetic", requestId: "synthetic-request", name: "Aluguel", kind: "EXPENSE", amountMinor: 1000,
+    day: 31, startMonth: "2024-01", endMonth: null, active: true, revision: 0, forecastDate: "2024-02-29"};
+  const isolated = vm.createContext({document: fakeDocument, URLSearchParams,
+    fetch: async (url) => url.startsWith("/api/recurrences?")
+      ? ({ok: true, json: async () => ({month: "2024-02", currency: "BRL", rules: [rule]})})
+      : new Promise(() => {})});
+  const load = vm.runInContext(source + "\n;loadRecurrences", isolated);
+  await load("2024-02");
+  const row = fakeDocument.getElementById("recurrence-list").children[0];
+  row.children[1].listeners.click();
+  fakeDocument.getElementById("recurrence-name").value = "Texto ainda não salvo";
+  await row.children[2].listeners.click();
+  assert.equal(fakeDocument.getElementById("recurrence-name").value, "Texto ainda não salvo");
+  assert.match(fakeDocument.getElementById("recurrence-message").textContent, /Salve ou cancele/);
+});
+
+for (const changed of [false, true]) test(`confirming an uncertain recurrence creation ${changed ? "preserves changed input" : "clears unchanged input"}`, async () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const fieldValues = {"recurrence-name": "Aluguel", "recurrence-kind": "EXPENSE", "recurrence-amount": "10,00",
+    "recurrence-day": "31", "recurrence-start": "2024-01", "recurrence-end": ""};
+  for (const [id, value] of Object.entries(fieldValues)) fakeDocument.getElementById(id).value = value;
+  let resetCount = 0;
+  fakeDocument.getElementById("recurrence-form").reset = () => {
+    resetCount++;
+    for (const id of Object.keys(fieldValues)) fakeDocument.getElementById(id).value = "";
+  };
+  const rule = {id: "synthetic", requestId: "synthetic-key", name: "Aluguel", kind: "EXPENSE", amountMinor: 1000,
+    day: 31, startMonth: "2024-01", endMonth: null, active: true, revision: 0, forecastDate: "2024-02-29"};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") throw new Error("synthetic lost response");
+    if (url.startsWith("/api/recurrences?")) return {ok: true, json: async () => ({month: "2024-02", currency: "BRL", rules: [rule]})};
+    return new Promise(() => {});
+  };
+  const isolated = vm.createContext({document: fakeDocument, URLSearchParams, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}});
+  const {write, load} = vm.runInContext(source + "\n;({write: writeRecurrence, load: loadRecurrences})", isolated);
+  await write(null, {name: "Aluguel", kind: "EXPENSE", amountMinor: 1000, day: 31, startMonth: "2024-01", endMonth: null});
+  if (changed) fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
+  await load("2024-02");
+  assert.equal(fakeDocument.getElementById("recurrence-name").value, changed ? "Outra ideia" : "");
+  assert.equal(resetCount, changed ? 0 : 1);
+  assert.match(fakeDocument.getElementById("recurrence-message").textContent, /confirmada/);
+});
+
 test("manual balance converts zero and negative amounts without floating point", () => {
   assert.equal(parseBalance("0"), 0);
   assert.equal(parseBalance("-25,90"), -2590);

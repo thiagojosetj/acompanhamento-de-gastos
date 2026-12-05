@@ -34,6 +34,10 @@ const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
 const pendingBudgetMutations = new Set();
 const pendingLedgerMutations = new Set();
+let recurrenceVersion = 0;
+let editingRecurrence = null;
+let recurrencePendingCreate = null;
+let recurrenceWriting = false;
 let monthTransactions = null;
 
 function localDate() {
@@ -131,6 +135,18 @@ function showLogin() {
   pendingCategoryMutations.clear();
   pendingBudgetMutations.clear();
   pendingLedgerMutations.clear();
+  recurrenceVersion++;
+  editingRecurrence = null;
+  recurrencePendingCreate = null;
+  recurrenceWriting = false;
+  byId("recurrence-form").reset();
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "";
+  byId("recurrence-message").textContent = "";
+  byId("recurrence-cancel").hidden = true;
+  byId("recurrence-submit").textContent = "Adicionar recorrência";
+  ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"]
+    .forEach((field) => { byId(field).disabled = false; });
   byId("category-list").replaceChildren();
   byId("category-name").value = "";
   byId("category-parent").value = "";
@@ -444,6 +460,9 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
 async function loadMonth() {
   const version = ++requestVersion;
   const month = byId("month").value;
+  recurrenceVersion++;
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "Carregando previsões…";
   monthTransactions = null;
   globalMessage.hidden = true;
   byId("loading").hidden = false;
@@ -494,6 +513,7 @@ async function loadMonth() {
     showApp();
     loadCategories();
     loadAccounts();
+    loadRecurrences(month);
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
@@ -503,6 +523,7 @@ async function loadMonth() {
       byId("budget-list").replaceChildren();
       byId("budget-empty").hidden = true;
       byId("budget-status").textContent = "";
+      byId("recurrence-status").textContent = "Previsões indisponíveis.";
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -510,6 +531,160 @@ async function loadMonth() {
     if (version === requestVersion) byId("loading").hidden = true;
   }
 }
+
+async function loadRecurrences(month) {
+  const version = ++recurrenceVersion;
+  const session = sessionVersion;
+  if (recurrenceWriting) {
+    byId("recurrence-status").textContent = "Previsões não confirmadas. Aguarde o resultado.";
+    return;
+  }
+  try {
+    const response = await fetch(`/api/recurrences?month=${encodeURIComponent(month)}`, {cache: "no-store"});
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Previsões indisponíveis.");
+    const data = await response.json();
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    if (data.month !== month || data.currency !== "BRL" || !Array.isArray(data.rules)) throw new Error("Previsões inválidas.");
+    const rows = data.rules.map((rule) => {
+      if (typeof rule.id !== "string" || typeof rule.requestId !== "string" || typeof rule.name !== "string" || !["EXPENSE", "INCOME"].includes(rule.kind)
+          || !Number.isSafeInteger(rule.amountMinor) || rule.amountMinor < 1 || rule.amountMinor > 99999999999
+          || !Number.isInteger(rule.day) || rule.day < 1 || rule.day > 31 || typeof rule.startMonth !== "string"
+          || (rule.endMonth !== null && typeof rule.endMonth !== "string") || typeof rule.active !== "boolean"
+          || !Number.isSafeInteger(rule.revision) || rule.revision < 0
+          || (rule.forecastDate !== null && (!validBalanceDate(rule.forecastDate) || !rule.forecastDate.startsWith(month + "-")))) throw new Error("Previsões inválidas.");
+      const row = document.createElement("li"); row.className = "category-item";
+      const text = document.createElement("span");
+      const date = rule.forecastDate === null ? (rule.active ? "Sem previsão neste mês" : "Regra desativada")
+        : `Estimativa para ${rule.forecastDate.split("-").reverse().join("/")}`;
+      text.textContent = `${rule.name} · ${rule.kind === "EXPENSE" ? "Despesa" : "Receita"} · ${formatCents(rule.amountMinor)} · ${date}`;
+      const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button"; edit.textContent = "Editar";
+      edit.setAttribute("aria-label", `Editar recorrência ${rule.name}`);
+      edit.addEventListener("click", () => {
+        if (recurrenceWriting || recurrencePendingCreate) return;
+        if (editingRecurrence) {
+          byId("recurrence-message").textContent = "Salve ou cancele a edição antes de editar outra regra.";
+          return;
+        }
+        editingRecurrence = rule;
+        byId("recurrence-name").value = rule.name;
+        byId("recurrence-kind").value = rule.kind;
+        byId("recurrence-amount").value = balanceInput(rule.amountMinor);
+        byId("recurrence-day").value = String(rule.day);
+        byId("recurrence-start").value = rule.startMonth;
+        byId("recurrence-end").value = rule.endMonth || "";
+        byId("recurrence-submit").textContent = "Salvar recorrência";
+        byId("recurrence-cancel").hidden = false;
+        byId("recurrence-name").focus();
+      });
+      const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "text-button";
+      toggle.textContent = rule.active ? "Desativar" : "Ativar";
+      toggle.setAttribute("aria-label", `${toggle.textContent} recorrência ${rule.name}`);
+      toggle.addEventListener("click", async () => {
+        if (recurrenceWriting || recurrencePendingCreate) return;
+        if (editingRecurrence) {
+          byId("recurrence-message").textContent = "Salve ou cancele a edição antes de alterar outra regra.";
+          return;
+        }
+        await writeRecurrence(rule.id, {name: rule.name, kind: rule.kind, amountMinor: rule.amountMinor, day: rule.day,
+          startMonth: rule.startMonth, endMonth: rule.endMonth, active: !rule.active, revision: rule.revision});
+      });
+      row.append(text, edit, toggle);
+      return row;
+    });
+    byId("recurrence-list").replaceChildren(...rows);
+    byId("recurrence-status").textContent = rows.length ? "" : "Nenhuma recorrência cadastrada.";
+    if (recurrencePendingCreate && data.rules.some((rule) => rule.requestId === recurrencePendingCreate.key)) {
+      try {
+        if (JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) byId("recurrence-form").reset();
+      } catch (error) {
+        // Preserve incomplete or changed input while confirming the earlier submission.
+      }
+      recurrencePendingCreate = null;
+      byId("recurrence-message").textContent = "Recorrência anterior confirmada na lista.";
+    }
+  } catch (error) {
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    byId("recurrence-list").replaceChildren();
+    byId("recurrence-status").textContent = "Previsões indisponíveis. Atualize o mês.";
+  }
+}
+
+async function writeRecurrence(id, payload) {
+  const session = sessionVersion;
+  const body = JSON.stringify(payload);
+  const message = byId("recurrence-message");
+  if (recurrenceWriting) return;
+  if (!id && recurrencePendingCreate && recurrencePendingCreate.body !== body) {
+    message.textContent = "Confira a lista antes de alterar os dados de uma recorrência com resultado não confirmado.";
+    return;
+  }
+  if (!id && !recurrencePendingCreate) recurrencePendingCreate = {body, key: crypto.randomUUID()};
+  recurrenceWriting = true;
+  recurrenceVersion++;
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "Previsões não confirmadas. Atualize o mês.";
+  const fields = ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"];
+  fields.forEach((field) => { byId(field).disabled = true; });
+  let refresh = false;
+  try {
+    const response = id
+      ? await send(`/api/recurrences/${encodeURIComponent(id)}`, "PUT", body, "application/json")
+      : await send("/api/recurrences", "POST", body, "application/json", {"Idempotency-Key": recurrencePendingCreate.key});
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível confirmar a recorrência.");
+    recurrenceVersion++;
+    recurrencePendingCreate = null;
+    editingRecurrence = null;
+    byId("recurrence-form").reset();
+    byId("recurrence-submit").textContent = "Adicionar recorrência";
+    byId("recurrence-cancel").hidden = true;
+    message.textContent = "";
+    refresh = true;
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    recurrenceVersion++;
+    message.textContent = "Não foi possível confirmar a recorrência. Confira a lista antes de alterar os dados ou reenviar.";
+  } finally {
+    if (session === sessionVersion) {
+      recurrenceWriting = false;
+      fields.forEach((field) => { byId(field).disabled = false; });
+    }
+  }
+  if (refresh && session === sessionVersion) await loadRecurrences(byId("month").value);
+}
+
+function recurrenceFormPayload() {
+    const day = Number(byId("recurrence-day").value);
+    const startMonth = byId("recurrence-start").value;
+    const endMonth = byId("recurrence-end").value || null;
+    const name = byId("recurrence-name").value.trim();
+    if (!name || !Number.isInteger(day) || day < 1 || day > 31 || !validBalanceDate(startMonth + "-01")
+        || (endMonth && (!validBalanceDate(endMonth + "-01") || endMonth < startMonth))) throw new Error("Confira descrição, dia e meses.");
+    return {name, kind: byId("recurrence-kind").value, amountMinor: parseCents(byId("recurrence-amount").value), day,
+      startMonth, endMonth};
+}
+
+byId("recurrence-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const payload = recurrenceFormPayload();
+    if (editingRecurrence) { payload.active = editingRecurrence.active; payload.revision = editingRecurrence.revision; }
+    await writeRecurrence(editingRecurrence ? editingRecurrence.id : null, payload);
+  } catch (error) { byId("recurrence-message").textContent = error.message || "Confira os dados."; }
+});
+
+byId("recurrence-cancel").addEventListener("click", () => {
+  if (recurrenceWriting) return;
+  editingRecurrence = null;
+  byId("recurrence-form").reset();
+  byId("recurrence-submit").textContent = "Adicionar recorrência";
+  byId("recurrence-cancel").hidden = true;
+});
+
+byId("recurrence-refresh").addEventListener("click", () => loadRecurrences(byId("month").value));
 
 async function loadAccounts() {
   const version = ++accountVersion;

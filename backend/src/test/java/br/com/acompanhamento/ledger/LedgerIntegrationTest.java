@@ -33,6 +33,7 @@ class LedgerIntegrationTest {
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
     @Autowired BudgetController budgets;
+    @Autowired RecurrenceController recurrences;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -41,6 +42,70 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void concurrentRecurrenceChangesRequireCurrentRevision() throws Exception {
+        var input = new RecurrenceController.RuleInput("Synthetic", "EXPENSE", 100L, 31L, "2024-01", null, null, null);
+        UUID id = recurrences.create(input, UUID.randomUUID(), () -> alice).getBody().id();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> recurrenceUpdateStatus(id, 101L, start);
+            java.util.concurrent.Callable<Integer> second = () -> recurrenceUpdateStatus(id, 102L, start);
+            var one = pool.submit(first);
+            var two = pool.submit(second);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(
+                    one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int recurrenceUpdateStatus(UUID id, Long amount, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try {
+            recurrences.update(id, new RecurrenceController.RuleInput("Synthetic", "EXPENSE", amount, 31L,
+                    "2024-01", null, true, 0L), () -> alice);
+            return 204;
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
+
+    @Test
+    void recurrenceForecastIsOwnerScopedIdempotentAndUsesCurrentRules() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body = "{\"name\":\"Synthetic rent\",\"kind\":\"EXPENSE\",\"amountMinor\":12345,\"day\":31,\"startMonth\":\"2024-01\",\"endMonth\":\"2024-03\"}";
+        var created = mvc.perform(post("/api/recurrences").with(user(alice)).with(csrf())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andReturn();
+        String id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(created.getResponse().getContentAsString()).get("id").asText();
+        for (String[] period : new String[][] {{"2024-01", "2024-01-31"}, {"2024-02", "2024-02-29"}, {"2024-03", "2024-03-31"}}) {
+            mvc.perform(get("/api/recurrences").param("month", period[0]).with(user(alice)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.rules[0].forecastDate").value(period[1]));
+        }
+        mvc.perform(get("/api/recurrences").param("month", "2024-04").with(user(alice)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rules[0].forecastDate").doesNotExist());
+        mvc.perform(get("/api/recurrences").param("month", "2024-02").with(user(bob)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rules.length()").value(0));
+        String update = "{\"name\":\"Synthetic updated\",\"kind\":\"EXPENSE\",\"amountMinor\":200,\"day\":15,\"startMonth\":\"2024-01\",\"endMonth\":\"2024-03\",\"active\":true,\"revision\":0}";
+        mvc.perform(put("/api/recurrences/" + id).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/recurrences/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/recurrences/" + id).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update)).andExpect(status().isConflict());
+        mvc.perform(get("/api/recurrences").param("month", "2024-02").with(user(alice)))
+                .andExpect(jsonPath("$.rules[0].forecastDate").value("2024-02-15")).andExpect(jsonPath("$.rules[0].amountMinor").value(200));
+        mvc.perform(post("/api/recurrences").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(post("/api/recurrences").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("12345", "12346"))).andExpect(status().isConflict());
+        mvc.perform(post("/api/recurrences").with(user(alice)).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/recurrences").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("12345", "1.5"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/recurrences").param("month", "9999-01").with(user(alice))).andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+    }
 
     @Test
     void concurrentBudgetUpdatesCannotOverwriteEachOther() throws Exception {

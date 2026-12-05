@@ -63,6 +63,24 @@
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
         <ul id="budget-list" class="category-list"></ul>
       </section>
+      <section class="panel category-report" aria-labelledby="recurrence-heading">
+        <h2 id="recurrence-heading">Recorrências mensais</h2>
+          <p>Previsões são estimativas separadas dos lançamentos realizados. São recalculadas a partir das regras atuais, inclusive para meses passados; não são um histórico. Em meses curtos, o dia ajusta para o último dia do mês.</p>
+          <button type="button" class="text-button" id="recurrence-refresh">Atualizar previsões</button>
+        <p id="recurrence-status" role="status"></p>
+        <form id="recurrence-form" class="entry-form">
+          <label for="recurrence-name">Descrição</label><input id="recurrence-name" maxlength="120" required>
+          <label for="recurrence-kind">Tipo</label><select id="recurrence-kind"><option value="EXPENSE">Despesa prevista</option><option value="INCOME">Receita prevista</option></select>
+          <label for="recurrence-amount">Valor previsto (R$)</label><input id="recurrence-amount" type="text" maxlength="15" inputmode="decimal" required placeholder="0,00">
+          <label for="recurrence-day">Dia do mês</label><input id="recurrence-day" type="number" min="1" max="31" required>
+          <label for="recurrence-start">Primeiro mês</label><input id="recurrence-start" type="month" min="0001-01" max="9998-12" required>
+          <label for="recurrence-end">Último mês (opcional)</label><input id="recurrence-end" type="month" min="0001-01" max="9998-12">
+          <button type="submit" class="button primary" id="recurrence-submit">Adicionar recorrência</button>
+          <button type="button" class="text-button" id="recurrence-cancel" hidden>Cancelar edição</button>
+          <p id="recurrence-message" class="message" role="alert"></p>
+        </form>
+        <ul id="recurrence-list" class="category-list"></ul>
+      </section>
       <div class="content-grid">
         <section class="panel transactions-panel" aria-labelledby="transactions-heading">
           <div class="panel-heading"><div><span class="eyebrow">SEUS MOVIMENTOS</span><h2 id="transactions-heading">Lançamentos</h2><p>Organizados pela data da movimentação.</p></div><span id="count" class="count-badge">—</span></div>

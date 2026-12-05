@@ -45,6 +45,8 @@ class BackupIntegration(unittest.TestCase):
             UPDATE manual_transactions SET account_id = '80000000-0000-0000-0000-000000000001' WHERE id = '00000000-0000-0000-0000-000000000001';
             INSERT INTO manual_categories (id, owner_id, name) VALUES ('70000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-category');
             INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '70000000-0000-0000-0000-000000000001', '2026-12-01', 0);
+            INSERT INTO monthly_recurrences (id, owner_id, request_id, original_payload, name, kind, amount_minor, day_of_month, start_month)
+            VALUES ('60000000-0000-0000-0000-000000000001', 'owner-a', '60000000-0000-0000-0000-000000000002', jsonb_build_object('name', 'synthetic-rule', 'kind', 'EXPENSE', 'amount', 123, 'day', 31, 'start', '2026-12', 'end', NULL), 'synthetic-rule', 'EXPENSE', 123, 31, '2026-12-01');
             INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES ('70000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-child', '70000000-0000-0000-0000-000000000001');
             UPDATE manual_transactions SET category_id = '70000000-0000-0000-0000-000000000001' WHERE id = '00000000-0000-0000-0000-000000000001';
             INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a');
@@ -94,6 +96,7 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text FROM monthly_category_budgets WHERE owner_id='owner-a'"), "0")
+        self.assertEqual(self.sql("restored_db", "SELECT name || ':' || amount_minor::text || ':' || day_of_month::text || ':' || (original_payload->>'amount') FROM monthly_recurrences WHERE owner_id='owner-a'"), "synthetic-rule:123:31:123")
         self.assertEqual(self.sql("restored_db", "SELECT a.name FROM manual_transactions t JOIN manual_accounts a ON a.id=t.account_id AND a.owner_id=t.owner_id"), "synthetic-account")
         self.assertEqual(self.sql("restored_db", "SELECT balance_minor::text || ':' || balance_date::text || ':' || balance_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "-1250:2026-12-01:1")
         self.assertEqual(self.sql("restored_db", "SELECT c.name FROM manual_transactions t JOIN manual_categories c ON c.id=t.category_id AND c.owner_id=t.owner_id"), "synthetic-category")

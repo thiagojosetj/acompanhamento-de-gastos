@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Recorrências mensais em preparação
+
+A worktree `codex/recorrencias-mensais`, baseada em `127079a`, prepara regras manuais de receita e despesa previstas em BRL, separadas dos lançamentos realizados, sem criar movimentos automaticamente. Cada regra produz no máximo uma previsão por mês dentro do período informado. Para dias 29 a 31 em meses curtos, usa-se o último dia do mês sem alterar o dia original. A consulta recalcula todos os meses a partir das regras atuais, inclusive os passados; não constitui histórico de previsões.
+
+As regras pertencem ao usuário, aceitam revisão otimista e usam chave idempotente na criação. A migração V16 cria a tabela sem preencher regras para dados existentes. Dois testes PostgreSQL sintéticos passaram para datas, propriedade, CSRF, idempotência e concorrência; outro passou para a migração V15→V16. A revisão independente identificou e confirmou correções de contexto do formulário e de repetição após resposta perdida.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 115 testes Java, 28 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 657 mutações, com 561 eliminadas, três timeouts, 74 sobreviventes e 19 sem cobertura.
+
 ## Orçamento mensal em preparação
 
 A worktree `codex/orcamento-categorias`, baseada em `97986d6`, prepara limites mensais BRL por categoria exata. O limite da categoria principal considera apenas lançamentos diretamente nela. As subcategorias têm limites próprios. Um limite zero é diferente de ausência. Ao remover um limite, a revisão é preservada para evitar que uma escrita antiga sobrescreva um novo limite. Por isso, uma categoria com histórico de orçamento, inclusive removido, não pode ser excluída.
