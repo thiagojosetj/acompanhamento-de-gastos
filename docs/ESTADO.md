@@ -1,6 +1,18 @@
 # Estado vivo
 
-Atualizado em 2026-12-04. Branch `docs/fundacao`. Consulte `git status -sb` e `git log -1` para o estado atual.
+Atualizado em 2026-12-04. A base do piloto é `docs/fundacao`. Consulte `git status -sb` e `git log -1` para o estado atual.
+
+## Piloto de CI e retomada em 2026-12-04
+
+O dono autorizou um único commit, o envio de `codex/rodada-gastos` e o primeiro PR manual em rascunho para `docs/fundacao`. Antes do envio, a consulta ao GitHub confirmou a base em `6f2eb9cdc54a4ef6439fb566fa277fed58712c6d`, nenhum PR aberto e nenhuma branch remota do piloto. A [fila de rodadas](FILA_CODEX.json) está vazia. A agenda e a publicação recorrente continuam desativadas.
+
+Na repetição antes do commit, `pwsh -NoProfile -File scripts/verify.ps1` terminou com código zero em Windows, Java 21.0.10 e Docker local. Os 11 XMLs do Surefire registraram 90 testes Java, sem falha, erro ou pulo. Passaram compilação, PMD, pacote, 3 testes JS, 15 verificações sintéticas de prontidão e 3 testes de backup com PostgreSQL 17 descartável. O XML do PIT contém 474 mutações, com 400 eliminadas, 3 timeouts, 54 sobreviventes e 17 sem cobertura. Os contêineres de teste foram removidos.
+
+Na preparação, o workflow passou em `actionlint .github/workflows/ci.yml`. Antes do commit, o resumo do workflow reproduziu as contagens dos relatórios locais. A revisão independente exercitou o resumo com seis cenários sintéticos. O controle positivo somou duas suítes. Testes ausentes, pulados, com falha ou com erro e PIT vazio encerraram o processo com erro.
+
+A descrição do [PR do piloto](https://github.com/thiagojosetj/acompanhamento-de-gastos/pulls?q=is%3Apr+head%3Acodex%2Frodada-gastos+base%3Adocs%2Ffundacao) é o registro do check hospedado em Ubuntu 24.04, com o SHA, o link do job e a situação da revisão no GitHub. Consulte esse registro ao retomar e aguarde a decisão de merge do dono. O [roteiro manual](PILOTO_CI.md) documenta a operação do piloto.
+
+Dois agentes diferentes do implementador revisaram o diff e os testes. A revisão levantou um filtro de aprovação permissivo. Após a correção, rodamos o bloco de triagem da [coordenação](COORDENACAO.md#rodada-contínua) com a fila real vazia e com arquivos temporários de sugestão, aprovação ausente, falsa ou recusada e risco alto. Todos devolveram zero candidatos. Só o controle positivo fictício devolveu seu próprio ID. O SHA-256 combinado dos conteúdos versionados e novos da worktree, status, HEAD e branches permaneceu idêntico antes e depois. Nenhum item de simulação entrou na fila. Os revisores também conferiram os XMLs de Java e PIT e repetiram os ensaios de JS, prontidão e backup sintético.
 
 ## Pronto e verificado
 Aplicativo manual local de usuário único em Java 21/Spring Boot 3.5.16 e PostgreSQL 17, com login/sessão, CSRF, isolamento por proprietário e migrações V1–V9. O perfil `remote` mantém o bind localhost e marca cookie de sessão Secure, testado via servidor HTTP real com banco sintético; o perfil não ativa rede remota por si só.
