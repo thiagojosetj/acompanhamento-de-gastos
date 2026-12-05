@@ -1,8 +1,16 @@
 # Estado vivo
 
+## Vínculo de parcelas em preparação
+
+A worktree `gastos-confirmar-parcelas` prepara o vínculo explícito de uma parcela prevista a uma compra de cartão já registrada, do mesmo usuário e valor. A data da parcela permanece uma referência e não limita a data da compra. O vínculo não cria lançamentos nem altera totais. Índices impedem vincular a mesma parcela ou lançamento duas vezes; o histórico preserva desvinculações. A edição e a exclusão de lançamento vinculado são bloqueadas até sua desvinculação explícita, sob a mesma trava.
+
+O vínculo e sua remoção têm IDs estáveis para repetição. A interface guarda um identificador opaco e, para vinculação, um compromisso criptográfico dos IDs aleatórios e da revisão, sem armazenar descrição ou valor; usa trava entre abas e, durante resultado incerto, informa que o estado não está confirmado. Uma tentativa pendente pode ser cancelada por recibo durável que impede o PUT atrasado. A seleção oferece compras do mês exibido; a API aceita datas diferentes. Sete testes PostgreSQL sintéticos passaram para vínculo, isolamento, repetição, ABA, exclusão concorrente, disputa por lançamento, cancelamento, token e migração. A revisão independente confirmou o cancelamento serializado e as correções de recuperação.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 127 testes Java, 38 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 765 mutações, com 650 eliminadas, três timeouts, 90 sobreviventes e 22 sem cobertura.
+
 ## Parcelamento manual em preparação
 
-Esta worktree prepara planos de compra parcelada como projeções BRL separadas dos lançamentos realizados. O valor total é distribuído em centavos: o quociente para todas as parcelas e um centavo adicional nas primeiras parcelas até esgotar o resto. A data é uma referência mensal informada, não vencimento de fatura; meses curtos usam o último dia e preservam a âncora para o mês seguinte. As projeções são recalculadas a partir dos dados atuais, inclusive para meses passados. Não existe ainda confirmação, vínculo a fatura ou conciliação de parcela.
+Esta worktree prepara planos de compra parcelada como projeções BRL separadas dos lançamentos realizados. O valor total é distribuído em centavos: o quociente para todas as parcelas e um centavo adicional nas primeiras parcelas até esgotar o resto. A data é uma referência mensal informada, não vencimento de fatura; meses curtos usam o último dia e preservam a âncora para o mês seguinte. As projeções são recalculadas a partir dos dados atuais, inclusive para meses passados. A etapa seguinte adicionou o vínculo a lançamento descrito acima. Vínculo a fatura ainda não existe.
 
 A migração V17 preserva instalações V16 e a criação é idempotente por usuário. Edição, desativação e confirmação foram adiadas: a revisão identificou que um PUT inconclusivo poderia terminar depois de uma leitura em outra sessão. Um token aleatório por dono e uma chave pendente, ambos opacos, são os únicos dados gravados no navegador para recuperar criação após recarga ou logout. Web Locks serializa envios entre abas da mesma origem; sem esse recurso ou acesso ao armazenamento o envio é bloqueado. Os dados originais devem ser novamente informados quando necessário. Não há garantia entre navegadores ou dispositivos distintos.
 

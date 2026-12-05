@@ -126,6 +126,8 @@ function showLogin() {
   byId("installment-list").replaceChildren();
   byId("installment-status").textContent = "";
   byId("installment-message").textContent = "";
+  byId("installment-resolve").hidden = true;
+  byId("installment-abort").hidden = true;
   byId("installment-submit").textContent = "Adicionar compra";
   installmentFields().forEach((field) => { byId(field).disabled = false; });
   requestVersion++;
@@ -474,6 +476,9 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
 async function loadMonth() {
   const version = ++requestVersion;
   const month = byId("month").value;
+  installmentVersion++;
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "Carregando parcelas…";
   recurrenceVersion++;
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = "Carregando previsões…";
@@ -731,6 +736,28 @@ async function loadInstallments() {
     if (storedKey && !/^[0-9a-f-]{36}$/.test(storedKey)) throw new Error("inválido");
     installmentOwnerToken = data.ownerToken;
     if (!installmentPending && storedKey) installmentPending = {key: storedKey, body: null};
+    const linkStorage = `gastos-installment-link:${data.ownerToken}`;
+    const pendingLink = localStorage.getItem(linkStorage);
+    if (pendingLink && !/^(?:PUT:[0-9a-f-]{36}:[0-9a-f]{64}|DELETE:[0-9a-f-]{36})$/.test(pendingLink)) throw new Error("inválido");
+    const linkUncertain = !!pendingLink;
+    byId("installment-resolve").hidden = !pendingLink || !pendingLink.startsWith("DELETE:");
+    byId("installment-abort").hidden = !pendingLink || !pendingLink.startsWith("PUT:");
+    if (pendingLink) byId("installment-message").textContent = pendingLink.startsWith("PUT:")
+      ? "Há vínculo não confirmado. Atualize a lista ou selecione novamente a mesma parcela e compra."
+      : "Há desvinculação não confirmada. Repita a desvinculação pendente.";
+    if (pendingLink && pendingLink.startsWith("PUT:")) {
+      const receipt = await fetch(`/api/installment-links/${encodeURIComponent(pendingLink.split(":")[1])}`, {cache: "no-store"});
+      if (version !== installmentVersion || session !== sessionVersion) return;
+      if (receipt.status === 401) { showLogin(); return; }
+      if (receipt.ok) {
+        if (!navigator.locks) throw new Error("sem trava");
+        let cleared = false;
+        await navigator.locks.request("gastos-installment-link", async () => {
+          if (session === sessionVersion && localStorage.getItem(linkStorage) === pendingLink) { localStorage.removeItem(linkStorage); cleared = true; }
+        });
+        if (cleared && version === installmentVersion && session === sessionVersion) { await loadInstallments(); return; }
+      } else if (receipt.status !== 404) throw new Error("indisponível");
+    }
     const rows = data.plans.map((plan) => {
       if (typeof plan.name !== "string" || typeof plan.id !== "string" || typeof plan.requestId !== "string"
           || !Number.isSafeInteger(plan.totalMinor) || plan.totalMinor < 1 || plan.totalMinor > 99999999999
@@ -741,13 +768,36 @@ async function loadInstallments() {
       const partText = plan.parts.map((part, index) => {
         if (part.number !== index + 1 || !Number.isSafeInteger(part.amountMinor) || part.amountMinor < 0 || !validBalanceDate(part.referenceDate)) throw new Error("inválido");
         sum += part.amountMinor;
-        return `${part.number}/${plan.count}: ${formatCents(part.amountMinor)} em ${part.referenceDate.split("-").reverse().join("/")}`;
+        if (part.linkId && (typeof part.transactionDescription !== "string" || !validBalanceDate(part.transactionDate))) throw new Error("inválido");
+        const state = linkUncertain ? "estado não confirmado" : part.linkId ? `vinculada a ${part.transactionDescription}, compra em ${part.transactionDate.split("-").reverse().join("/")}` : "prevista";
+        return `${part.number}/${plan.count}: ${formatCents(part.amountMinor)} em ${part.referenceDate.split("-").reverse().join("/")} (${state})`;
       });
       if (sum !== plan.totalMinor) throw new Error("inválido");
       const row = document.createElement("li"); row.className = "category-item";
       const label = document.createElement("span");
       label.textContent = `${plan.name} · Total ${formatCents(plan.totalMinor)} · ${plan.active ? "Projeções" : "Plano desativado"}: ${partText.join("; ")}`;
-      row.append(label); return row;
+      row.append(label);
+      for (const part of plan.parts) {
+        if (part.linkId && !linkUncertain) {
+          const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = `Desvincular ${part.number}/${plan.count}`;
+          unlink.setAttribute("aria-label", `Desvincular parcela ${part.number} de ${plan.name}`);
+          unlink.addEventListener("click", () => writeInstallmentLink("DELETE", part.linkId)); row.append(unlink);
+        } else if (!part.linkId && part.amountMinor > 0 && (!pendingLink || pendingLink.startsWith("PUT:"))) {
+          const candidates = (monthTransactions || []).filter((item) => item.kind === "CARD_PURCHASE" && item.amountMinor === part.amountMinor);
+          const select = document.createElement("select"); select.setAttribute("aria-label", `Compra de cartão para parcela ${part.number} de ${plan.name}`);
+          const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha compra do mês"; select.append(empty);
+          for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
+          const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = `Vincular ${part.number}/${plan.count}`;
+          link.setAttribute("aria-label", `Vincular parcela ${part.number} de ${plan.name}`);
+          link.addEventListener("click", () => {
+            const chosen = candidates.find((item) => String(item.id) === select.value);
+            if (!chosen) { byId("installment-message").textContent = "Escolha uma compra de cartão do mês com o mesmo valor."; return; }
+            writeInstallmentLink("PUT", null, {planId: plan.id, partNumber: part.number, transactionId: chosen.id, transactionRevision: chosen.revision});
+          });
+          row.append(select, link);
+        }
+      }
+      return row;
     });
     byId("installment-list").replaceChildren(...rows);
     byId("installment-status").textContent = rows.length ? "" : "Nenhuma compra parcelada cadastrada.";
@@ -841,6 +891,103 @@ byId("installment-form").addEventListener("submit", async (event) => {
   } catch (error) { byId("installment-message").textContent = error.message || "Confira os dados."; }
 });
 byId("installment-refresh").addEventListener("click", () => loadInstallments());
+
+async function writeInstallmentLink(method, id, payload) {
+  if (!installmentOwnerToken || !navigator.locks) { byId("installment-message").textContent = "Atualize a lista em um navegador com envio seguro entre abas."; return; }
+  let refreshAfter = false;
+  await navigator.locks.request("gastos-installment-link", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está alterando um vínculo."; return; }
+    const session = sessionVersion, ownerToken = installmentOwnerToken;
+    const storageKey = `gastos-installment-link:${ownerToken}`;
+    let previous;
+    try { previous = localStorage.getItem(storageKey); } catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
+    if (previous && !previous.startsWith(`${method}:`)) { byId("installment-message").textContent = "Resolva o vínculo anterior antes de iniciar outra operação."; return; }
+    if (method === "DELETE" && previous && previous !== `DELETE:${id}`) { byId("installment-message").textContent = "Repita a desvinculação pendente antes de continuar."; return; }
+    let commitment = null;
+    if (method === "PUT") {
+      try {
+        const canonical = JSON.stringify({planId: payload.planId, partNumber: payload.partNumber, transactionId: payload.transactionId, transactionRevision: payload.transactionRevision});
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+        commitment = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      } catch (error) { byId("installment-message").textContent = "Este navegador não permite verificar a operação com segurança."; return; }
+      if (previous && previous.split(":")[2] !== commitment) { byId("installment-message").textContent = "Escolha a mesma parcela e compra da operação anterior."; return; }
+    }
+    if (session !== sessionVersion || ownerToken !== installmentOwnerToken) return;
+    const operation = previous || (method === "PUT" ? `PUT:${crypto.randomUUID()}:${commitment}` : `DELETE:${id}`);
+    try { localStorage.setItem(storageKey, operation); } catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
+    installmentWriting = true; installmentVersion++;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Vínculo não confirmado. Aguarde o resultado.";
+    let refresh = false;
+    try {
+      const opId = operation.split(":")[1];
+      const response = await send(`/api/installment-links/${encodeURIComponent(opId)}`, method, method === "PUT" ? JSON.stringify(payload) : null, "application/json");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) {
+        if (!previous && [400, 404, 409].includes(response.status)) localStorage.removeItem(storageKey);
+        byId("installment-message").textContent = previous
+          ? "Vínculo anterior não confirmado. Atualize a lista ou repita os dados originais."
+          : "Não foi possível vincular. Confira valor, tipo e revisão do lançamento.";
+      } else {
+        if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+        byId("installment-message").textContent = method === "PUT" ? "Vínculo registrado." : "Vínculo removido.";
+        refresh = true;
+      }
+    } catch (error) {
+      if (session !== sessionVersion) return;
+      byId("installment-message").textContent = "Resultado do vínculo não confirmado. Atualize a lista ou repita a operação original.";
+    } finally {
+      if (session === sessionVersion) { installmentVersion++; installmentWriting = false; }
+    }
+    if (session === sessionVersion) {
+      if (refresh || previous) refreshAfter = true;
+      else byId("installment-status").textContent = "Vínculo não confirmado. Atualize a lista.";
+    }
+  });
+  if (refreshAfter) await loadInstallments();
+}
+
+byId("installment-resolve").addEventListener("click", () => {
+  try {
+    const pending = localStorage.getItem(`gastos-installment-link:${installmentOwnerToken}`);
+    if (pending && pending.startsWith("DELETE:")) writeInstallmentLink("DELETE", pending.slice(7));
+  } catch (error) { byId("installment-message").textContent = "Não foi possível acessar a chave de segurança."; }
+});
+
+byId("installment-abort").addEventListener("click", async () => {
+  if (!installmentOwnerToken || !navigator.locks) return;
+  let refresh = false;
+  await navigator.locks.request("gastos-installment-link", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está alterando um vínculo."; return; }
+    const session = sessionVersion, key = `gastos-installment-link:${installmentOwnerToken}`;
+    let pending;
+    try { pending = localStorage.getItem(key); } catch (error) { return; }
+    if (!pending || !pending.startsWith("PUT:")) return;
+    installmentWriting = true; installmentVersion++;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Cancelamento não confirmado. Aguarde o resultado.";
+    try {
+      const response = await send(`/api/installment-links/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (response.ok) {
+        if (localStorage.getItem(key) === pending) localStorage.removeItem(key);
+        byId("installment-message").textContent = "Tentativa de vínculo cancelada.";
+        refresh = true;
+      } else if (response.status === 409) refresh = true;
+      else byId("installment-message").textContent = "Cancelamento não confirmado. Atualize a lista ou tente novamente.";
+    } catch (error) {
+      if (session === sessionVersion) byId("installment-message").textContent = "Cancelamento não confirmado. Atualize a lista ou tente novamente.";
+    } finally { if (session === sessionVersion) { installmentWriting = false; installmentVersion++; } }
+  });
+  if (refresh) await loadInstallments();
+});
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
+  if (!installmentOwnerToken || event.key !== `gastos-installment-link:${installmentOwnerToken}`) return;
+  installmentVersion++;
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "Vínculos alterados em outra aba. Atualize a lista.";
+});
 
 async function loadAccounts() {
   const version = ++accountVersion;

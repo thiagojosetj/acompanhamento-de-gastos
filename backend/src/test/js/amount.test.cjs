@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const {webcrypto} = require("node:crypto");
 
 const elements = new Map();
 const document = {
@@ -16,6 +17,68 @@ const source = fs.readFileSync(path.join(__dirname, "../../main/resources/static
 const context = vm.createContext({document, fetch: () => new Promise(() => {}), console, URLSearchParams});
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
+
+test("lost installment link reuses opaque operation after reload", async () => {
+  const storage = new Map(), paths = []; let first = true;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") { paths.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
+    if (url.startsWith("/api/installment-links/")) return {ok: false, status: 404};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(); const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+    return vm.runInContext(source + "\n;({write: writeInstallmentLink, load: loadInstallments})", vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  }
+  const body = {planId: "synthetic-plan", partNumber: 1, transactionId: "synthetic-transaction", transactionRevision: 0};
+  let app = make(); await app.load(); await app.write("PUT", null, body);
+  assert.match([...storage.values()][0], new RegExp(`^PUT:${key}:[0-9a-f]{64}$`));
+  app = make(); await app.load(); await app.write("PUT", null, {...body, transactionId: "different-transaction"});
+  assert.equal(paths.length, 1);
+  app = make(); await app.load(); await app.write("PUT", null, body);
+  assert.deepEqual(paths, [`/api/installment-links/${key}`, `/api/installment-links/${key}`]);
+  assert.equal(storage.size, 0);
+});
+
+test("a pending link is not displayed as a confirmed or projected state", async () => {
+  const controls = new Map(), owner = "00000000-0000-4000-8000-000000000002", key = "00000000-0000-4000-8000-000000000001";
+  const storage = new Map([[`gastos-installment-link:${owner}`, `PUT:${key}:${"a".repeat(64)}`]]);
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const plan = {id: "id", requestId: "req", name: "Synthetic", totalMinor: 100, count: 1, firstDate: "2024-01-31", active: true, revision: 0, parts: [{number: 1, amountMinor: 100, referenceDate: "2024-01-31", linkId: null}]};
+  const fetch = async (url) => {
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: [plan]})};
+    if (url.startsWith("/api/installment-links/")) return {ok: false, status: 404};
+    return new Promise(() => {});
+  };
+  const load = vm.runInContext(source + "\n;loadInstallments", vm.createContext({document, URLSearchParams, localStorage, fetch}));
+  await load();
+  assert.match(document.getElementById("installment-list").children[0].children[0].textContent, /estado não confirmado/);
+});
+
+test("a canceled pending link is resolved by its durable receipt", async () => {
+  const controls = new Map(), owner = "00000000-0000-4000-8000-000000000002", key = "00000000-0000-4000-8000-000000000001";
+  const storage = new Map([[`gastos-installment-link:${owner}`, `PUT:${key}:${"a".repeat(64)}`]]);
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const fetch = async (url) => {
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
+    if (url.startsWith("/api/installment-links/")) return {ok: true, status: 200, json: async () => ({active: false, canceled: true})};
+    return new Promise(() => {});
+  };
+  const load = vm.runInContext(source + "\n;loadInstallments", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch}));
+  await load();
+  assert.equal(storage.size, 0);
+  assert.equal(document.getElementById("installment-abort").hidden, true);
+});
 
 for (const changed of [false, true]) test(`lost installment creation ${changed ? "preserves new input" : "clears confirmed input"}`, async () => {
   const controls = new Map();

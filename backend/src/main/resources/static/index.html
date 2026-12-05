@@ -65,8 +65,10 @@
       </section>
       <section class="panel category-report" aria-labelledby="installment-heading">
         <h2 id="installment-heading">Compras parceladas previstas</h2>
-        <p>Parcelas são projeções separadas dos lançamentos realizados. A data informada é apenas uma referência mensal, sem indicar vencimento ou fatura. O restante em centavos é distribuído nas primeiras parcelas; meses curtos usam o último dia. Ainda não é possível editar, desativar ou confirmar parcelas.</p>
+        <p>Parcelas são projeções separadas dos lançamentos realizados. A data informada é uma referência mensal, não o vencimento da fatura. O restante em centavos é distribuído nas primeiras parcelas; meses curtos usam o último dia. Vincule uma parcela a uma compra de cartão do mesmo valor já registrada no mês selecionado. O vínculo não cria lançamento nem indica pagamento de fatura. Para editar ou excluir a compra, primeiro desvincule a parcela. Ainda não é possível editar ou desativar planos.</p>
         <button type="button" class="text-button" id="installment-refresh">Atualizar parcelas</button>
+        <button type="button" class="text-button" id="installment-resolve" hidden>Repetir desvinculação pendente</button>
+        <button type="button" class="text-button" id="installment-abort" hidden>Cancelar tentativa de vínculo pendente</button>
         <p id="installment-status" role="status"></p>
         <form id="installment-form" class="entry-form">
           <label for="installment-name">Descrição</label><input id="installment-name" maxlength="120" required>

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
+import br.com.acompanhamento.domain.Transaction;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -35,6 +36,7 @@ class LedgerIntegrationTest {
     @Autowired BudgetController budgets;
     @Autowired RecurrenceController recurrences;
     @Autowired InstallmentController installments;
+    @Autowired InstallmentLinkController installmentLinks;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -43,6 +45,127 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void cancellationAndLateLinkAreSerializedByOperationId() throws Exception {
+        UUID plan = UUID.randomUUID(), transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 100, 1, '2024-01-31')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var link = pool.submit((java.util.concurrent.Callable<Integer>) () -> {
+                start.await(); try { installmentLinks.link(operation, new InstallmentLinkController.Input(plan, 1L, transaction, 0L), () -> alice); return 204; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> {
+                start.await(); try { installmentLinks.cancel(operation, () -> alice); return 204; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            });
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(link.get(15, java.util.concurrent.TimeUnit.SECONDS), cancel.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void canceledInstallmentAttemptCannotLinkLate() throws Exception {
+        UUID plan = UUID.randomUUID(), transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 100, 1, '2024-01-31')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        String url = "/api/installment-links/" + operation;
+        String body = "{\"planId\":\"" + plan + "\",\"partNumber\":1,\"transactionId\":\"" + transaction + "\",\"transactionRevision\":0}";
+        mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get(url).with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.canceled").value(true));
+        mvc.perform(get(url).with(user(bob))).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM installment_links WHERE id = ?", Long.class, operation));
+    }
+
+    @Test
+    void concurrentDeleteAndLinkCannotLeaveALinkToDeletedTransaction() throws Exception {
+        UUID plan = UUID.randomUUID(), transaction = UUID.randomUUID();
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 100, 1, '2024-01-31')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var link = pool.submit((java.util.concurrent.Callable<Integer>) () -> linkStatus(plan, transaction, 1L, start));
+            var delete = pool.submit((java.util.concurrent.Callable<Integer>) () -> {
+                start.await();
+                try { return ledger.delete(transaction, alice) ? 204 : 404; }
+                catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+            });
+            start.countDown();
+            int linked = link.get(15, java.util.concurrent.TimeUnit.SECONDS), deleted = delete.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue((linked == 204 && deleted == 409) || (linked == 404 && deleted == 204));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM installment_links l JOIN manual_transactions t ON t.owner_id = l.owner_id AND t.id = l.manual_transaction_id WHERE l.owner_id = ? AND l.unlinked_at IS NULL AND t.deleted_at IS NOT NULL", Long.class, alice));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void competingInstallmentLinksCannotClaimOneTransaction() throws Exception {
+        UUID plan = UUID.randomUUID(), transaction = UUID.randomUUID();
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 200, 2, '2024-01-31')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> first = () -> linkStatus(plan, transaction, 1L, start);
+            java.util.concurrent.Callable<Integer> second = () -> linkStatus(plan, transaction, 2L, start);
+            var one = pool.submit(first); var two = pool.submit(second); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL", Long.class, alice, transaction));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private int linkStatus(UUID plan, UUID transaction, Long number, java.util.concurrent.CountDownLatch start) throws InterruptedException {
+        start.await();
+        try { installmentLinks.link(UUID.randomUUID(), new InstallmentLinkController.Input(plan, number, transaction, 0L), () -> alice); return 204; }
+        catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); }
+    }
+
+    @Test
+    void concurrentFirstInstallmentReadsShareOwnerToken() throws Exception {
+        String owner = "synthetic-" + UUID.randomUUID();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<UUID> read = () -> { start.await(); return installments.list(() -> owner).ownerToken(); };
+            var one = pool.submit(read); var two = pool.submit(read); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void installmentLinkIsExplicitScopedIdempotentAndRemovedWithTransaction() throws Exception {
+        UUID plan = UUID.randomUUID(), transaction = UUID.randomUUID(), request = UUID.randomUUID();
+        jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) VALUES (?, ?, ?, '{}'::jsonb, 'synthetic', 100, 1, '2024-01-31')", plan, alice, UUID.randomUUID());
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE')", transaction, alice);
+        String url = "/api/installment-links/" + request;
+        String body = "{\"planId\":\"" + plan + "\",\"partNumber\":1,\"transactionId\":\"" + transaction + "\",\"transactionRevision\":0}";
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"transactionRevision\":0", "\"transactionRevision\":1"))).andExpect(status().isConflict());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"partNumber\":1", "\"partNumber\":1.5"))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(put(url).with(user(alice)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/installment-links/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body.replace("\"partNumber\":1", "\"partNumber\":2"))).andExpect(status().isConflict());
+        mvc.perform(get("/api/installment-plans").with(user(alice))).andExpect(jsonPath("$.plans[0].parts[0].linkId").value(request.toString()));
+        mvc.perform(delete(url).with(user(bob)).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(delete(url).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(delete(url).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        UUID replacement = UUID.randomUUID();
+        mvc.perform(put("/api/installment-links/" + replacement).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(delete(url).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/installment-plans").with(user(alice))).andExpect(jsonPath("$.plans[0].parts[0].linkId").value(replacement.toString()));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ledger.update(transaction, alice, 0, java.time.LocalDate.of(2024, 2, 1), "changed", 100, Transaction.Kind.CARD_PURCHASE));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> ledger.delete(transaction, alice));
+        mvc.perform(delete("/api/installment-links/" + replacement).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(transaction, alice));
+        mvc.perform(get("/api/installment-plans").with(user(alice))).andExpect(jsonPath("$.plans[0].parts[0].linkId").doesNotExist());
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM installment_links WHERE id = ? AND unlinked_at IS NOT NULL", Long.class, replacement));
+    }
 
     @Test
     void concurrentInstallmentCreatesWithSameKeyProduceOnePlan() throws Exception {
