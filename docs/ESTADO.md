@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Relatório de faturas por vencimento em preparação
+
+A worktree `gastos-relatorio-vencimento` apresenta faturas manuais cuja data informada de vencimento cai no mês selecionado. Cada linha mostra cartão, período e valor individual; zero e desconhecido são distintos. Não soma faturas, compras ou pagamentos e não afirma cobertura nem quitação. A consulta aplica filtro por proprietário e usa uma única leitura sem juntar itens ou pagamentos.
+
+Enquanto uma operação financeira estiver pendente ou inconclusiva, o relatório fica indisponível; respostas antigas, após troca de mês ou logout, são descartadas. Um teste PostgreSQL sintético passou para fronteiras, ano máximo, valor máximo, proprietário e itens/pagamentos. A revisão independente não encontrou bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 138 testes Java, 51 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 880 mutações, com 744 eliminadas, três timeouts, 111 sobreviventes e 22 sem cobertura.
+
 ## Pagamentos de fatura em preparação
 
 Esta worktree permite associar explicitamente uma fatura a um ou mais lançamentos manuais existentes do tipo pagamento de fatura. Cada lançamento pode estar vinculado a uma única fatura ativa; a operação não cria lançamento nem soma pagamento às despesas. A interface apresenta cada pagamento por data e valor, sem somá-los nem inferir quitação ou saldo. Cobertura, encargos e estornos não são presumidos.

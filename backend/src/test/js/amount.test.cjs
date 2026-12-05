@@ -18,6 +18,72 @@ const context = vm.createContext({document, fetch: () => new Promise(() => {}), 
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+test("due report distinguishes unknown and zero without summing invoices", async () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null};
+  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", invoices: [invoice, {...invoice, id: "two", totalMinor: 0}]})} : new Promise(() => {});
+  const isolated = vm.createContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
+  const load = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
+  await load("2024-02");
+  const rows = document.getElementById("invoice-due-list").children;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].children[0].textContent, /valor desconhecido/);
+  assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00/);
+});
+
+test("lost invoice creation invalidates an earlier due report response", async () => {
+  const controls = new Map(), storage = new Map(); let finishDue;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const owner = "00000000-0000-4000-8000-000000000002", key = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") throw new Error("lost");
+    if (url.startsWith("/api/manual-invoice-due?")) return new Promise((resolve) => { finishDue = resolve; });
+    return new Promise(() => {});
+  };
+  const isolated = vm.createContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}});
+  const {load, write} = vm.runInContext(source + `\n;invoiceOwnerToken = '${owner}'; ({load: loadInvoiceDue, write: writeFinance})`, isolated);
+  const pending = load("2024-02");
+  await new Promise((resolve) => setImmediate(resolve));
+  await write("CARD", null, {name: "synthetic"});
+  finishDue({ok: true, json: async () => ({month: "2024-02", currency: "BRL", invoices: []})}); await pending;
+  assert.equal(document.getElementById("invoice-due-list").children.length, 0);
+  assert.match(document.getElementById("invoice-due-status").textContent, /não confirmadas/);
+});
+
+test("due report response after logout cannot alter the new session", async () => {
+  const controls = new Map(); let finish;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? new Promise((resolve) => { finish = resolve; }) : new Promise(() => {});
+  const isolated = vm.createContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
+  const app = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; ({load: loadInvoiceDue, logout: showLogin})", isolated);
+  const pending = app.load("2024-02"); await new Promise((resolve) => setImmediate(resolve));
+  app.logout(); document.getElementById("invoice-due-status").textContent = "new session";
+  finish({ok: true, json: async () => ({month: "2024-02", currency: "BRL", invoices: []})}); await pending;
+  assert.equal(document.getElementById("invoice-due-status").textContent, "new session");
+});
+
+test("late due report cannot replace a newer month", async () => {
+  const controls = new Map(), resolvers = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? new Promise((resolve) => { resolvers.set(url, resolve); }) : new Promise(() => {});
+  const isolated = vm.createContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
+  const load = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
+  const old = load("2024-02"), current = load("2024-03");
+  await new Promise((resolve) => setImmediate(resolve));
+  resolvers.get("/api/manual-invoice-due?month=2024-03")({ok: true, json: async () => ({month: "2024-03", currency: "BRL", invoices: []})}); await current;
+  document.getElementById("invoice-due-status").textContent = "March ready";
+  resolvers.get("/api/manual-invoice-due?month=2024-02")({ok: true, json: async () => ({month: "2024-02", currency: "BRL", invoices: []})}); await old;
+  assert.equal(document.getElementById("invoice-due-status").textContent, "March ready");
+});
+
 test("late payment response after logout preserves the pending receipt", async () => {
   const controls = new Map(), storage = new Map(); let finish;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }

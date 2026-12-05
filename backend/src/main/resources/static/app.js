@@ -45,6 +45,7 @@ let installmentOwnerToken = null;
 let invoiceOwnerToken = null;
 let invoiceVersion = 0;
 let invoiceWriting = false;
+let invoiceDueVersion = 0;
 const invoiceFields = ["card-name", "invoice-card", "invoice-start", "invoice-end", "invoice-due", "invoice-total"];
 let monthTransactions = null;
 
@@ -122,6 +123,7 @@ function formatCents(value) {
 }
 
 function showLogin() {
+  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
   invoiceVersion++;
   invoiceOwnerToken = null;
   invoiceWriting = false;
@@ -488,6 +490,7 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
 async function loadMonth() {
   const version = ++requestVersion;
   const month = byId("month").value;
+  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "Carregando faturas por vencimento…";
   invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Carregando faturas…";
   installmentVersion++;
   byId("installment-list").replaceChildren();
@@ -558,6 +561,7 @@ async function loadMonth() {
       byId("budget-empty").hidden = true;
       byId("budget-status").textContent = "";
       byId("recurrence-status").textContent = "Previsões indisponíveis.";
+      invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -1021,9 +1025,48 @@ async function loadInvoices() {
     byId("invoice-list").replaceChildren(...rows);
     byId("invoice-status").textContent = rows.length ? "" : "Nenhuma fatura cadastrada.";
     if (pending) byId("invoice-message").textContent = pendingDelete ? "Há uma desvinculação não confirmada; repita-a." : "Há uma operação não confirmada; repita os dados originais ou cancele a tentativa.";
+    loadInvoiceDue(byId("month").value);
   } catch (error) {
     if (version !== invoiceVersion || session !== sessionVersion) return;
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cartões e faturas indisponíveis. Atualize a lista.";
+    invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
+  }
+}
+
+function invalidateInvoiceDue(message) {
+  invoiceDueVersion++;
+  byId("invoice-due-list").replaceChildren();
+  byId("invoice-due-status").textContent = message;
+}
+
+async function loadInvoiceDue(month) {
+  const version = ++invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
+  try {
+    if (!owner || invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
+    const response = await fetch(`/api/manual-invoice-due?month=${encodeURIComponent(month)}`, {cache: "no-store"});
+    if (version !== invoiceDueVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("indisponível");
+    const data = await response.json();
+    if (version !== invoiceDueVersion || session !== sessionVersion || owner !== invoiceOwnerToken) return;
+    if (invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
+    if (data.month !== month || data.currency !== "BRL" || !Array.isArray(data.invoices)) throw new Error("inválido");
+    const rows = data.invoices.map((invoice) => {
+      if (typeof invoice.id !== "string" || typeof invoice.cardName !== "string" || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd)
+          || !validBalanceDate(invoice.dueDate) || !invoice.dueDate.startsWith(month + "-")
+          || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999))) throw new Error("inválido");
+      const row = document.createElement("li"); row.className = "category-item";
+      const label = document.createElement("span");
+      const amount = invoice.totalMinor === null ? "valor desconhecido" : `valor informado ${formatCents(invoice.totalMinor)}`;
+      label.textContent = `${invoice.cardName} · vencimento ${invoice.dueDate.split("-").reverse().join("/")} · período ${invoice.periodStart} a ${invoice.periodEnd} · ${amount}`;
+      row.append(label); return row;
+    });
+    byId("invoice-due-list").replaceChildren(...rows);
+    byId("invoice-due-status").textContent = rows.length ? "" : "Nenhuma fatura manual com vencimento neste mês.";
+  } catch (error) {
+    if (version !== invoiceDueVersion || session !== sessionVersion) return;
+    byId("invoice-due-list").replaceChildren();
+    byId("invoice-due-status").textContent = "Faturas por vencimento indisponíveis ou não confirmadas. Atualize a lista.";
   }
 }
 
@@ -1050,6 +1093,7 @@ async function writeFinance(kind, id, payload) {
     const operation = previous || (deleting ? `${kind}:${opId}` : `${kind}:${opId}:${digest}`);
     try { localStorage.setItem(storageKey, operation); } catch (error) { byId("invoice-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
     invoiceWriting = true; invoiceVersion++;
+    invalidateInvoiceDue("Faturas por vencimento não confirmadas. Aguarde a operação.");
     invoiceFields.forEach((field) => { byId(field).disabled = true; });
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Operação não confirmada. Aguarde o resultado.";
     try {
@@ -1099,6 +1143,7 @@ byId("invoice-cancel-pending").addEventListener("click", async () => {
     try { pending = localStorage.getItem(storageKey); } catch (error) { return; }
     if (!pending || /^(DELETE|UNPAY):/.test(pending)) return;
     invoiceWriting = true; invoiceVersion++;
+    invalidateInvoiceDue("Faturas por vencimento não confirmadas. Aguarde a operação.");
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cancelamento não confirmado.";
     try {
       const response = await send(`/api/manual-finance-operations/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT");
@@ -1116,6 +1161,7 @@ byId("invoice-cancel-pending").addEventListener("click", async () => {
 });
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
   if (!invoiceOwnerToken || event.key !== `gastos-finance-operation:${invoiceOwnerToken}`) return;
+  invalidateInvoiceDue("Faturas por vencimento alteradas em outra aba. Atualize a lista.");
   invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Dados alterados em outra aba. Atualize a lista.";
 });
 

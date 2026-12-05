@@ -48,6 +48,30 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void invoiceDueReportUsesOnlyExplicitDueDateAndOwner() throws Exception {
+        UUID card = UUID.randomUUID(), secondCard = UUID.randomUUID(), first = UUID.randomUUID(), zero = UUID.randomUUID(), outside = UUID.randomUUID(), known = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic-two')", secondCard, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES (?, ?, ?, '2023-11-01', '2023-11-30', '2024-02-01', NULL), (?, ?, ?, '2023-12-01', '2023-12-31', '2024-02-29', 0), (?, ?, ?, '2024-01-01', '2024-01-31', '2024-03-01', 400)", first, alice, card, zero, alice, card, outside, alice, card);
+        mvc.perform(get("/api/manual-invoice-due").param("month", "2024-02").with(user(alice)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.currency").value("BRL"))
+                .andExpect(jsonPath("$.invoices.length()").value(2)).andExpect(jsonPath("$.invoices[0].totalMinor").doesNotExist())
+                .andExpect(jsonPath("$.invoices[1].totalMinor").value(0));
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES (?, ?, ?, '2023-11-01', '2023-11-30', '2024-02-01', 99999999999)", known, alice, secondCard);
+        UUID tx1 = UUID.randomUUID(), tx2 = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-02-01', 'synthetic', 100, 'CARD_PURCHASE'), (?, ?, '2024-02-02', 'synthetic', 200, 'INVOICE_PAYMENT')", tx1, alice, tx2, alice);
+        jdbc.update("INSERT INTO manual_invoice_items (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES (?, ?, ?, ?, 0)", UUID.randomUUID(), alice, first, tx1);
+        jdbc.update("INSERT INTO manual_invoice_payments (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES (?, ?, ?, ?, 0)", UUID.randomUUID(), alice, first, tx2);
+        mvc.perform(get("/api/manual-invoice-due").param("month", "2024-02").with(user(alice))).andExpect(jsonPath("$.invoices.length()").value(3))
+                .andExpect(jsonPath("$.invoices[1].totalMinor").value(99999999999L));
+        mvc.perform(get("/api/manual-invoice-due").param("month", "2024-02").with(user(bob))).andExpect(jsonPath("$.invoices.length()").value(0));
+        mvc.perform(get("/api/manual-invoice-due").param("month", "9999-01").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/manual-invoice-due").param("month", "2024-2").with(user(alice))).andExpect(status().isBadRequest());
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES (?, ?, ?, '9998-11-01', '9998-11-30', '9998-12-31', 1)", UUID.randomUUID(), alice, card);
+        mvc.perform(get("/api/manual-invoice-due").param("month", "9998-12").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.invoices.length()").value(1));
+    }
+
+    @Test
     void paymentAndCancellationAreSerializedAndLatePaymentCannotWin() throws Exception {
         UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), transaction = UUID.randomUUID(), operation = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
