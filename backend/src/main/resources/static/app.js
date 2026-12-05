@@ -19,6 +19,11 @@ let authenticated = false;
 let pendingSubmission = null;
 let editingEntry = null;
 let submissionInProgress = false;
+let categories = null;
+let categoryVersion = 0;
+let sessionVersion = 0;
+const uncertainCategories = new Set();
+const pendingCategoryAssignments = new Set();
 let monthTransactions = null;
 
 function localDate() {
@@ -64,6 +69,15 @@ function formatCents(value) {
 function showLogin() {
   requestVersion++;
   authenticated = false;
+  categories = null;
+  categoryVersion++;
+  sessionVersion++;
+  uncertainCategories.clear();
+  pendingCategoryAssignments.clear();
+  byId("category-list").replaceChildren();
+  byId("category-name").value = "";
+  byId("category-message").textContent = "";
+  byId("categories-status").textContent = "";
   monthTransactions = null;
   byId("search-transactions").value = "";
   byId("filter-kind").value = "";
@@ -130,6 +144,43 @@ function renderTransactions(items) {
     const name = document.createElement("div"); name.className = "transaction-name"; name.textContent = item.description;
     const meta = document.createElement("div"); meta.className = "transaction-meta"; const [year, month, day] = item.date.split("-"); meta.textContent = `${day}/${month}/${year} · ${kinds[item.kind]} · Manual`;
     details.append(name, meta);
+    const category = document.createElement("select");
+    category.className = "transaction-category";
+    category.setAttribute("aria-label", `Categoria de ${item.description}`);
+    const missingCategory = item.categoryId && categories && !categories.some((entry) => entry.id === item.categoryId);
+    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categories === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
+    for (const entry of categories || []) {
+      const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; category.append(option);
+    }
+    category.value = uncertainCategories.has(String(item.id)) || missingCategory ? "" : item.categoryId || "";
+    category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+    category.addEventListener("change", async () => {
+      category.disabled = true;
+      const session = sessionVersion;
+      uncertainCategories.add(String(item.id));
+      pendingCategoryAssignments.add(String(item.id));
+      requestVersion++;
+      byId("loading").hidden = true;
+      try {
+        const response = await send(`/api/categories/transaction/${encodeURIComponent(item.id)}`, "PUT",
+          JSON.stringify({categoryId: category.value || null, revision: item.revision}), "application/json");
+        if (session !== sessionVersion) return;
+        if (response.status === 401) { showLogin(); return; }
+        if (!response.ok) throw new Error("Não foi possível alterar a categoria. Atualize a lista e tente novamente.");
+        pendingCategoryAssignments.delete(String(item.id));
+        await loadMonth();
+      } catch (error) {
+        if (session !== sessionVersion) return;
+        pendingCategoryAssignments.delete(String(item.id));
+        uncertainCategories.add(String(item.id));
+        requestVersion++;
+        byId("loading").hidden = true;
+        showError("Não foi possível confirmar a categoria. Atualize a lista antes de tentar novamente.");
+        applyTransactionFilters();
+        return;
+      }
+    });
+    details.append(category);
     const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
     const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
     remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
@@ -198,10 +249,14 @@ async function loadMonth() {
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
     renderTransactions(monthTransactions);
+    for (const id of uncertainCategories) {
+      if (!pendingCategoryAssignments.has(id)) uncertainCategories.delete(id);
+    }
     applyTransactionFilters();
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
+    loadCategories();
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
@@ -212,6 +267,74 @@ async function loadMonth() {
     if (version === requestVersion) byId("loading").hidden = true;
   }
 }
+
+async function loadCategories() {
+  const version = ++categoryVersion;
+  const session = sessionVersion;
+  try {
+    const response = await fetch("/api/categories", {cache: "no-store"});
+    if (version !== categoryVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível carregar as categorias.");
+    const loaded = await response.json();
+    if (version !== categoryVersion || session !== sessionVersion) return;
+    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string")) throw new Error("Resposta de categorias inválida.");
+    categories = loaded;
+    byId("categories-status").textContent = "";
+    renderCategories();
+    applyTransactionFilters();
+  } catch (error) {
+    if (version !== categoryVersion || session !== sessionVersion) return;
+    categories = null;
+    byId("categories-status").textContent = "Categorias indisponíveis. Atualize a página para tentar novamente.";
+    byId("category-list").replaceChildren();
+    applyTransactionFilters();
+  }
+}
+
+function renderCategories() {
+  const rows = categories.map((category) => {
+    const row = document.createElement("li"); row.className = "category-item";
+    const label = document.createElement("span"); label.textContent = category.name;
+    const rename = document.createElement("button"); rename.type = "button"; rename.className = "text-button"; rename.textContent = "Renomear"; rename.setAttribute("aria-label", `Renomear ${category.name}`);
+    rename.addEventListener("click", async () => {
+      const name = window.prompt("Novo nome da categoria", category.name);
+      if (name === null) return;
+      await changeCategory(`/api/categories/${encodeURIComponent(category.id)}`, "PUT", {name});
+    });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
+    remove.addEventListener("click", async () => {
+      if (window.confirm("Excluir esta categoria? Categorias em uso não podem ser excluídas.")) {
+        await changeCategory(`/api/categories/${encodeURIComponent(category.id)}`, "DELETE");
+      }
+    });
+    row.append(label, rename, remove);
+    return row;
+  });
+  byId("category-list").replaceChildren(...rows);
+}
+
+async function changeCategory(url, method, payload) {
+  const message = byId("category-message");
+  const session = sessionVersion;
+  message.textContent = "";
+  try {
+    const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (response.status === 409) throw new Error("Nome já utilizado ou categoria em uso.");
+    if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
+    byId("category-name").value = "";
+    await loadMonth();
+  } catch (error) {
+    if (session === sessionVersion) message.textContent = error.message || "Não foi possível confirmar a alteração.";
+  }
+}
+
+byId("category-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await changeCategory("/api/categories", "POST", {name: byId("category-name").value});
+});
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();

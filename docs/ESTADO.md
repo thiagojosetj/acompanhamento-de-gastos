@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Categorias manuais em preparação
+
+A worktree `codex/categorias-gastos`, baseada em `c5adf5c`, prepara categorias por proprietário com criação, alteração de nome, exclusão e associação opcional a lançamentos. A V11 preserva lançamentos antigos sem categoria e usa chave estrangeira composta por proprietário. A associação altera a revisão do lançamento e é uma operação separada da criação, preservando o conteúdo usado na repetição idempotente. Categorias com referências, inclusive a lançamentos excluídos logicamente, não podem ser excluídas.
+
+Testes sintéticos de API verificaram isolamento, CSRF, repetição da criação, revisão obsoleta, renomeação, recusa de exclusão em uso e duas atribuições concorrentes. Um teste de migração V10–V11 confirmou preservação de lançamento antigo sem categoria e recusa de associação a categoria de outro proprietário no banco. O backup e a restauração sintéticos preservaram a associação de categoria. A revisão independente identificou e motivou correções no carregamento separado e na incerteza de associação. Sua passagem final não identificou novo bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 97 testes Java, 12 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 510 mutações, com 433 eliminadas, três timeouts, 56 sobreviventes e 18 sem cobertura. As correções finais afetaram somente JavaScript após o início do portão. A sintaxe e os 12 testes JavaScript foram repetidos após essas correções.
+
 ## Navegação mensal em preparação
 
 Na worktree `codex/navegar-meses`, baseada em `0d60a0f`, botões de mês anterior e seguinte atualizam a seleção e reutilizam o carregamento e os filtros existentes. A navegação respeita janeiro de 0001 a dezembro de 9998, os limites da API. Os testes JavaScript cobrem troca de ano, extremos e mês ausente. Revisão independente conferiu limites, acessibilidade dos rótulos e descarte de respostas antigas.

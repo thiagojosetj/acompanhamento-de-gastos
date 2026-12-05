@@ -73,7 +73,7 @@ test("filters only the displayed monthly transactions without changing totals", 
     {id: "1", description: "Café", date: "2026-12-01", amountMinor: 1000, kind: "EXPENSE", status: "CONFIRMED", revision: 0},
     {id: "2", description: "Café extra", date: "2026-12-02", amountMinor: 2000, kind: "INCOME", status: "CONFIRMED", revision: 0}
   ];
-  const fakeFetch = async () => ({ok: true, json: async () => ({
+  const fakeFetch = async (url) => url === "/api/categories" ? {ok: true, json: async () => []} : ({ok: true, json: async () => ({
     month: fakeDocument.getElementById("month").value, currency: "BRL", expensesMinor: 1000, incomeMinor: 2000, transactions: rows
   })});
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
@@ -99,6 +99,117 @@ test("filters only the displayed monthly transactions without changing totals", 
   assert.equal(fakeDocument.getElementById("transaction-list").children.length, 2);
 });
 
+test("category selection sends the displayed revision and reloads the list", async () => {
+  const controls = new Map();
+  const requests = [];
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const transaction = {id: "synthetic-id", description: "Café", date: "2026-12-01", amountMinor: 1000,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 3, categoryId: null};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") {
+      requests.push({url, body: JSON.parse(options.body)});
+      return {ok: true, status: 204};
+    }
+    if (url === "/api/categories") return {ok: true, json: async () => [{id: "category-id", name: "Alimentação"}]};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [transaction]})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  vm.runInContext(source, isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  const selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  selector.value = "category-id";
+  await selector.listeners.change();
+  assert.equal(requests[0].url, "/api/categories/transaction/synthetic-id");
+  assert.deepEqual(requests[0].body, {categoryId: "category-id", revision: 3});
+});
+
+test("a category outage preserves transactions and an uncertain assignment stays disabled", async () => {
+  const controls = new Map();
+  let categoriesAvailable = false;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const item = {id: "synthetic-id", description: "Café", date: "2026-12-01", amountMinor: 1000,
+    kind: "EXPENSE", status: "CONFIRMED", revision: 0, categoryId: null};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") throw new Error("synthetic network failure");
+    if (url === "/api/categories") return categoriesAvailable
+      ? {ok: true, json: async () => [{id: "category-id", name: "Alimentação"}]}
+      : {ok: false, status: 503};
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const reloadCategories = vm.runInContext(source + "\n;loadCategories", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
+  let selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  assert.equal(selector.disabled, true);
+  assert.match(fakeDocument.getElementById("categories-status").textContent, /indisponíveis/);
+  categoriesAvailable = true;
+  await reloadCategories();
+  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  selector.value = "category-id";
+  await selector.listeners.change();
+  assert.equal(selector.disabled, true);
+  assert.match(fakeDocument.getElementById("global-message").textContent, /confirmar a categoria/);
+  fakeDocument.getElementById("search-transactions").listeners.input();
+  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  assert.equal(selector.disabled, true);
+  assert.equal(selector.children[0].textContent, "Categoria não confirmada");
+  await reloadCategories();
+  selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
+  assert.equal(selector.disabled, true);
+});
+
+test("late category responses cannot alter a later session", async () => {
+  const controls = new Map();
+  let finishRequest;
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fakeFetch = async (url) => {
+    if (url === "/api/categories") return new Promise((resolve) => { finishRequest = resolve; });
+    return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const logout = vm.runInContext(source + "\n;showLogin", isolated);
+  await new Promise((resolve) => setImmediate(resolve));
+  logout();
+  fakeDocument.getElementById("category-message").textContent = "nova sessão";
+  finishRequest({ok: false, status: 401});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fakeDocument.getElementById("category-message").textContent, "nova sessão");
+  assert.equal(fakeDocument.getElementById("category-list").children.length, 0);
+});
+
 test("local validation reports the invalid value before sending a transaction", async () => {
   document.getElementById("description").value = "Teste sintético";
   document.getElementById("date").value = "2026-12-01";
@@ -120,6 +231,7 @@ test("an uncertain submission retains its idempotency key on retry", async () =>
   }};
   const fakeFetch = async (url, options = {}) => {
     if (url.startsWith("/api/transactions?")) return new Promise(() => {});
+    if (url === "/api/categories") return new Promise(() => {});
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     postKeys.push(options.headers["Idempotency-Key"]);
     throw new Error("synthetic network failure");

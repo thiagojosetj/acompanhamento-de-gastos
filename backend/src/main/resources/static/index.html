@@ -74,6 +74,16 @@
             <button class="button primary" type="submit" id="submit-entry">Adicionar lançamento</button>
             <button class="text-button" type="button" id="cancel-edit" hidden>Cancelar edição</button><p id="form-message" class="message" role="alert"></p>
           </form>
+          <section class="categories-panel" aria-labelledby="categories-heading">
+            <h2 id="categories-heading">Categorias</h2>
+            <p id="categories-status" class="message" role="status"></p>
+            <form id="category-form" class="entry-form">
+              <label for="category-name">Nome da categoria</label><input id="category-name" maxlength="80" required>
+              <button type="submit" class="button primary">Adicionar categoria</button>
+              <p id="category-message" class="message" role="alert"></p>
+            </form>
+            <ul id="category-list" class="category-list"></ul>
+          </section>
         </section>
       </div>
       <footer><span>✳ &nbsp; Seu dinheiro merece atenção.</span><span>Clara · Organização financeira pessoal</span></footer>

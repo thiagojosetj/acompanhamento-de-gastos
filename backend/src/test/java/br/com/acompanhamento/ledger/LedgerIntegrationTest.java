@@ -30,6 +30,7 @@ class LedgerIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
+    @Autowired CategoryController categories;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -38,6 +39,94 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void concurrentCategoryAssignmentsRespectRevision() throws Exception {
+        UUID transaction = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, ?), (?, ?, ?)",
+                first, alice, "first", second, alice, "second");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> assignFirst = () -> {
+                start.await();
+                try {
+                    categories.assign(transaction, new CategoryController.Assignment(first, 0L), () -> alice);
+                    return 204;
+                } catch (org.springframework.web.server.ResponseStatusException ex) {
+                    return ex.getStatusCode().value();
+                }
+            };
+            java.util.concurrent.Callable<Integer> assignSecond = () -> {
+                start.await();
+                try {
+                    categories.assign(transaction, new CategoryController.Assignment(second, 0L), () -> alice);
+                    return 204;
+                } catch (org.springframework.web.server.ResponseStatusException ex) {
+                    return ex.getStatusCode().value();
+                }
+            };
+            var one = pool.submit(assignFirst);
+            var two = pool.submit(assignSecond);
+            start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409),
+                    java.util.Set.of(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject(
+                    "SELECT revision FROM manual_transactions WHERE id = ?", Long.class, transaction));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void categoriesAreOwnerScopedAndAssignmentPreservesCreationRetry() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String original = entry("EXPENSE", 1250);
+        String transaction = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(transaction, "$.id");
+        String created = mvc.perform(post("/api/categories").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Alimentação\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String category = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+        String assignment = "{\"categoryId\":\"" + category + "\",\"revision\":0}";
+        String bobTransaction = mvc.perform(post("/api/transactions").with(user(bob)).with(csrf())
+                .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String bobId = com.jayway.jsonpath.JsonPath.read(bobTransaction, "$.id");
+        mvc.perform(get("/api/categories").with(user(bob))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(post("/api/categories").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Alimentação\"}")).andExpect(status().isConflict());
+        mvc.perform(post("/api/categories").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"  \"}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/categories/transaction/" + bobId).with(user(bob)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(assignment)).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/categories/" + category).with(user(bob)).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(put("/api/categories/transaction/" + id).with(user(alice))
+                .contentType(MediaType.APPLICATION_JSON).content(assignment)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/categories/transaction/" + id).with(user(bob)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(assignment)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/categories/transaction/" + id).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(assignment)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/categories/transaction/" + id).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(assignment)).andExpect(status().isConflict());
+        mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.transactions[0].categoryId").value(category));
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(delete("/api/categories/" + category).with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(put("/api/categories/" + category).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Mercado\"}")).andExpect(status().isNoContent());
+        mvc.perform(put("/api/categories/transaction/" + id).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":null,\"revision\":1}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/categories/" + category).with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+    }
 
     @Test
     void editingPreservesCreationRetryAndRejectsStaleOrOtherOwnerWrites() throws Exception {
