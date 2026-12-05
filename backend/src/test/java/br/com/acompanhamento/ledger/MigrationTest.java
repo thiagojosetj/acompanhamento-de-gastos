@@ -9,6 +9,457 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionTwentyEightCategoriesAndKeepsIdentities() throws Exception {
+        String url=System.getenv("TEST_DB_URL"),user=System.getenv("TEST_DB_USERNAME"),password=System.getenv("TEST_DB_PASSWORD");
+        if(url==null || !url.endsWith("/gastos_test"))throw new IllegalStateException("Expected dedicated test database");
+        String schema="category_ops_"+UUID.randomUUID().toString().replace("-","");
+        try {
+            Flyway.configure().dataSource(url,user,password).schemas(schema).target("28").load().migrate();
+            try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()){
+                sql.execute("SET search_path TO "+schema);
+                sql.executeUpdate("INSERT INTO manual_categories(owner_id,id,name) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','synthetic')");
+                assertEquals(1,Flyway.configure().dataSource(url,user,password).schemas(schema).target("29").load().migrate().migrationsExecuted);
+                assertEquals(0,Flyway.configure().dataSource(url,user,password).schemas(schema).target("29").load().migrate().migrationsExecuted);
+                sql.executeUpdate("UPDATE manual_categories SET name='synthetic edit' WHERE id='00000000-0000-0000-0000-000000000001'");
+                try(var rows=sql.executeQuery("SELECT revision,(SELECT count(*) FROM category_identity_tombstones) FROM manual_categories")){org.junit.jupiter.api.Assertions.assertTrue(rows.next());assertEquals(1L,rows.getLong(1));assertEquals(1L,rows.getLong(2));}
+            }
+        } finally {try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()){sql.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE");}}
+    }
+    @Test
+    void upgradesVersionTwentySevenToDurableBudgets() throws Exception {
+        String url=System.getenv("TEST_DB_URL"), user=System.getenv("TEST_DB_USERNAME"), password=System.getenv("TEST_DB_PASSWORD");
+        if(url==null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema="budget_ops_"+UUID.randomUUID().toString().replace("-","");
+        try {
+            Flyway.configure().dataSource(url,user,password).schemas(schema).target("27").load().migrate();
+            try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()) {
+                sql.execute("SET search_path TO "+schema);
+                sql.executeUpdate("INSERT INTO manual_categories(owner_id,id,name) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','synthetic')");
+                sql.executeUpdate("INSERT INTO monthly_category_budgets(owner_id,category_id,budget_month,amount_minor,revision) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','2026-12-01',NULL,7)");
+                sql.executeUpdate("INSERT INTO ledger_operations(owner_id,id,status) VALUES ('owner-a','00000000-0000-0000-0000-000000000002','CANCELED')");
+                assertEquals(1,Flyway.configure().dataSource(url,user,password).schemas(schema).target("28").load().migrate().migrationsExecuted);
+                assertEquals(0,Flyway.configure().dataSource(url,user,password).schemas(schema).target("28").load().migrate().migrationsExecuted);
+                try(var rows=sql.executeQuery("SELECT revision,amount_minor FROM monthly_category_budgets")){org.junit.jupiter.api.Assertions.assertTrue(rows.next());assertEquals(7L,rows.getLong(1));org.junit.jupiter.api.Assertions.assertNull(rows.getObject(2));}
+                try(var rows=sql.executeQuery("SELECT status FROM ledger_operations")){org.junit.jupiter.api.Assertions.assertTrue(rows.next());assertEquals("CANCELED",rows.getString(1));}
+            }
+        } finally {try(var connection=DriverManager.getConnection(url,user,password);var sql=connection.createStatement()){sql.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE");}}
+    }
+    @Test
+    void upgradesVersionTwentySixToGoalsPreservingLedger() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "goals_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("26").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic', 123, 'EXPENSE')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("27").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("27").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions WHERE owner_id = 'owner-a'), (SELECT count(*) FROM manual_goals)")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(123L, rows.getLong(1)); assertEquals(0L, rows.getLong(2)); }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionTwentyFiveWithoutInventingRefunds() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "refund_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("25").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic', 123, 'EXPENSE')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("26").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("26").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions WHERE owner_id = 'owner-a'), (SELECT count(*) FROM manual_refunds)")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(123L, rows.getLong(1)); assertEquals(0L, rows.getLong(2)); }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionTwentyFourAccountsToDurableOperations() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "account_ops_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("24").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_accounts (id, owner_id, name, kind, balance_minor, balance_date, balance_revision) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic', 'ACCOUNT', -123, '2026-01-01', 7)");
+                sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status) VALUES ('owner-a', '00000000-0000-0000-0000-000000000002', 'CANCELED')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("25").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("25").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT balance_minor, balance_revision, metadata_revision FROM manual_accounts WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(-123L, rows.getLong(1)); assertEquals(7L, rows.getLong(2)); assertEquals(0L, rows.getLong(3)); }
+                try (var rows = sql.executeQuery("SELECT status FROM ledger_operations WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("CANCELED", rows.getString(1)); }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionTwentyThreeToTransferLinksWithoutChangingExistingData() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "transfer_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("23").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic', 123, 'OWN_TRANSFER')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("24").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("24").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT amount_minor, description FROM manual_transactions WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(123L, rows.getLong(1)); assertEquals("synthetic", rows.getString(2)); }
+                try (var rows = sql.executeQuery("SELECT count(*) FROM transfer_links")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(0L, rows.getLong(1)); }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionTwentyTwoToCsvWithoutChangingExistingData() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "csv_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("22").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic', 123, 'EXPENSE')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("23").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("23").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT amount_minor, description FROM manual_transactions WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(123L, rows.getLong(1)); assertEquals("synthetic", rows.getString(2)); }
+                try (var rows = sql.executeQuery("SELECT count(*) FROM manual_csv_rows")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(0L, rows.getLong(1)); }
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); }
+        }
+    }
+    @Test
+    void upgradesRichVersionNineInstallationThroughVersionTwentyNine() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "integrated_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("9").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, deleted_at) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic active', 123, 'CARD_PURCHASE', NULL), "
+                    + "('00000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'owner-a', '2024-01-02', 'synthetic removed', 456, 'EXPENSE', '2024-02-01'), "
+                    + "('00000000-0000-0000-0000-000000000003', NULL, 'owner-b', '2024-01-03', 'synthetic other owner', 789, 'INCOME', NULL)");
+            sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a')");
+            sql.executeUpdate("INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002')");
+            sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING')");
+            sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000002', 'owner-a', '30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')");
+            sql.executeUpdate("INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_amount_minor, incoming_currency, incoming_state, review_state, revision) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', '30000000-0000-0000-0000-000000000001', -124, 'BRL', 'PENDING', 'ACKNOWLEDGED', 1)");
+            sql.executeUpdate("INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('40000000-0000-0000-0000-000000000002', 'owner-a', '40000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE')");
+            sql.executeUpdate("INSERT INTO credential_nonce_registry (key_version, nonce, owner_id, source_id) VALUES (1, decode(repeat('01',12),'hex'), 'owner-a', '20000000-0000-0000-0000-000000000001')");
+            sql.executeUpdate("INSERT INTO credential_envelopes (owner_id, source_id, key_version, revision, envelope) VALUES ('owner-a', '20000000-0000-0000-0000-000000000001', 1, 1, decode(repeat('01',30),'hex'))");
+            Flyway latest = Flyway.configure().dataSource(url, user, password).schemas(schema).target("22").load();
+            assertEquals(13, latest.migrate().migrationsExecuted);
+            assertEquals(0, latest.migrate().migrationsExecuted);
+            try (var rows = sql.executeQuery("SELECT count(*), sum(amount_minor) FROM manual_transactions")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(3L, rows.getLong(1)); assertEquals(1368L, rows.getLong(2)); }
+            // Current repository code requires all current migrations; keep V22 verification above.
+            Flyway current = Flyway.configure().dataSource(url, user, password).schemas(schema).target("29").load();
+            assertEquals(7, current.migrate().migrationsExecuted);
+            assertEquals(0, current.migrate().migrationsExecuted);
+            var repository = new LedgerRepository(new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)));
+            UUID original = UUID.fromString("00000000-0000-0000-0000-000000000001"), request = UUID.fromString("10000000-0000-0000-0000-000000000001");
+            assertEquals(original, repository.insert(UUID.randomUUID(), request, "owner-a", java.time.LocalDate.of(2024, 1, 1), "synthetic active", 123, br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE));
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> repository.insert(UUID.randomUUID(), request, "owner-a", java.time.LocalDate.of(2024, 1, 1), "synthetic active", 124, br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE));
+            try (var rows = sql.executeQuery("SELECT owner_id, description, amount_minor, deleted_at IS NOT NULL, original_description, original_amount_minor, revision, category_id, account_id FROM manual_transactions ORDER BY id")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-a", rows.getString(1)); assertEquals("synthetic active", rows.getString(2)); assertEquals(123, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertFalse(rows.getBoolean(4)); assertEquals("synthetic active", rows.getString(5)); assertEquals(123, rows.getLong(6)); assertEquals(0, rows.getLong(7)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(8)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(9));
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-a", rows.getString(1)); assertEquals(456, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertTrue(rows.getBoolean(4)); assertEquals("synthetic removed", rows.getString(5));
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("owner-b", rows.getString(1)); assertEquals(789, rows.getLong(3)); org.junit.jupiter.api.Assertions.assertNull(rows.getObject(5)); org.junit.jupiter.api.Assertions.assertFalse(rows.next());
+            }
+            try (var rows = sql.executeQuery("SELECT (SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL), (SELECT count(*) FROM synthetic_source_bindings), (SELECT count(*) FROM reconciliation_conflict_reviews), (SELECT count(*) FROM credential_nonce_registry), (SELECT count(*) FROM credential_envelopes), (SELECT local_consent_active FROM reconciliation_sources), (SELECT count(*) FROM manual_accounts), (SELECT count(*) FROM manual_categories), (SELECT count(*) FROM monthly_recurrences), (SELECT count(*) FROM installment_plans), (SELECT count(*) FROM manual_invoices), (SELECT count(*) FROM manual_invoice_payments)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); for (int column = 1; column <= 5; column++) assertEquals(1, rows.getLong(column)); org.junit.jupiter.api.Assertions.assertFalse(rows.getBoolean(6)); for (int column = 7; column <= 12; column++) assertEquals(0, rows.getLong(column));
+            }
+            try (var rows = sql.executeQuery("SELECT amount_minor, currency, capture_state, external_account_key, external_record_key FROM reconciliation_captures WHERE id = '30000000-0000-0000-0000-000000000001'")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(-123, rows.getLong(1)); assertEquals("BRL", rows.getString(2)); assertEquals("PENDING", rows.getString(3)); assertEquals("synthetic-account", rows.getString(4)); assertEquals("synthetic-record", rows.getString(5));
+            }
+            try (var rows = sql.executeQuery("SELECT encode(envelope, 'hex'), encode(envelope_nonce, 'hex'), revision FROM credential_envelopes WHERE owner_id = 'owner-a'")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals("01".repeat(30), rows.getString(1)); assertEquals("01".repeat(12), rows.getString(2)); assertEquals(1, rows.getLong(3));
+            }
+            assertEquals(0L, new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)).queryForObject("SELECT count(*) FROM ledger_operations", Long.class));
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '50000000-0000-0000-0000-000000000001', 'APPLIED', 'CATEGORY', '{\"value\":null}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000003', 'owner-a', '30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003')"));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesLedgerReceiptsFromVersionTwentyOne() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "assignment_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("21").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic', 100, 'EXPENSE')");
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '00000000-0000-0000-0000-000000000002', 'APPLIED', 'EDIT', '{}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT action, status FROM ledger_operations")) { org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals("EDIT", result.getString(1)); assertEquals("APPLIED", result.getString(2)); }
+            sql.executeUpdate("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '00000000-0000-0000-0000-000000000003', 'APPLIED', 'CATEGORY', '{\"value\":null}'::jsonb, '00000000-0000-0000-0000-000000000001')");
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionTwentyWithoutInventingLedgerReceipts() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "ledger_ops_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("20").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, original_occurred_on, original_description, original_amount_minor, original_kind) VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE', '2026-12-01', 'synthetic', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM ledger_operations)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals(123, result.getLong(1)); assertEquals(0, result.getLong(2));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionNineteenWithoutInventingPayments() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "payments_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("19").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'INVOICE_PAYMENT')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM manual_invoice_payments)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals(123, result.getLong(1)); assertEquals(0, result.getLong(2));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionEighteenWithoutInventingInvoices() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "invoices_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("18").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'CARD_PURCHASE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM manual_invoices), (SELECT count(*) FROM manual_invoice_items)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals(123, result.getLong(1)); assertEquals(0, result.getLong(2)); assertEquals(0, result.getLong(3));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionSeventeenWithoutInventingLinks() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "links_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("17").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'CARD_PURCHASE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM installment_links)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next()); assertEquals(123, result.getLong(1)); assertEquals(0, result.getLong(2));
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); } }
+    }
+    @Test
+    void upgradesVersionSixteenWithoutInventingInstallments() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "installment_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("16").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM installment_plans)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(123, result.getLong(1)); assertEquals(0, result.getLong(2));
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA " + schema + " CASCADE"); }
+        }
+    }
+    @Test
+    void upgradesVersionFifteenWithoutInventingRecurrences() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "recurrence_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("15").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT amount_minor FROM manual_transactions), (SELECT count(*) FROM monthly_recurrences)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(123, result.getLong(1));
+                assertEquals(0, result.getLong(2));
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionFourteenWithoutInventingBudgets() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "budget_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("14").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_categories (id, owner_id, name) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT (SELECT count(*) FROM manual_categories), (SELECT count(*) FROM monthly_category_budgets)")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals(1, result.getInt(1));
+                assertEquals(0, result.getInt(2));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-b', '10000000-0000-0000-0000-000000000001', '2026-12-01', 0)"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '2026-12-02', 0)"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '2026-12-01', -1)"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionThirteenWithoutInventingABalance() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "balance_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("13").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic', 'ACCOUNT')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT balance_minor, balance_date, balance_revision FROM manual_accounts")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                org.junit.jupiter.api.Assertions.assertNull(result.getObject(1));
+                org.junit.jupiter.api.Assertions.assertNull(result.getObject(2));
+                assertEquals(0, result.getLong(3));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate("UPDATE manual_accounts SET balance_minor = 0"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionTwelveWithoutInventingAnAccount() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "account_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("12").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT account_id, amount_minor FROM manual_transactions")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                org.junit.jupiter.api.Assertions.assertNull(result.getObject(1));
+                assertEquals(123, result.getLong(2));
+            }
+            sql.executeUpdate("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-b', 'synthetic', 'ACCOUNT')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "UPDATE manual_transactions SET account_id = '10000000-0000-0000-0000-000000000001'"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionElevenAndKeepsCategoriesAsRoots() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "hierarchy_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("11").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_categories (id, owner_id, name) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT parent_id, name FROM manual_categories")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                org.junit.jupiter.api.Assertions.assertNull(result.getObject(1));
+                assertEquals("synthetic", result.getString(2));
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "UPDATE manual_categories SET parent_id = id"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionTenWithoutAssigningExistingTransactions() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "category_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("10").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            try (var result = sql.executeQuery("SELECT category_id, amount_minor FROM manual_transactions")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                org.junit.jupiter.api.Assertions.assertNull(result.getObject(1));
+                assertEquals(123, result.getLong(2));
+            }
+            sql.executeUpdate("INSERT INTO manual_categories (id, owner_id, name) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-b', 'synthetic')");
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(
+                    "UPDATE manual_transactions SET category_id = '10000000-0000-0000-0000-000000000001'"));
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
+    void upgradesVersionNineAndPreservesOriginalRequestForRetry() throws Exception {
+        String url = System.getenv("TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USERNAME");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "edit_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(url, user, password).schemas(schema).target("9").load().migrate();
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            sql.execute("SET search_path TO " + schema);
+            sql.executeUpdate("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                    + "('00000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'synthetic', '2026-12-01', 'original', 123, 'EXPENSE')");
+            Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate();
+            sql.executeUpdate("UPDATE manual_transactions SET description = 'changed', amount_minor = 456");
+            try (var result = sql.executeQuery("SELECT original_description, original_amount_minor, revision FROM manual_transactions")) {
+                org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                assertEquals("original", result.getString(1));
+                assertEquals(123, result.getLong(2));
+                assertEquals(0, result.getLong(3));
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+    @Test
     void upgradesVersionOneWithoutLosingExistingData() throws Exception {
         String url = System.getenv("TEST_DB_URL");
         String user = System.getenv("TEST_DB_USERNAME");

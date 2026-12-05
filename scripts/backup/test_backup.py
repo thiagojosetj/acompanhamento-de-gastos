@@ -29,7 +29,7 @@ class BackupIntegration(unittest.TestCase):
         else:
             raise RuntimeError("synthetic database did not become ready")
         migrations = ROOT / "backend" / "src" / "main" / "resources" / "db" / "migration"
-        for migration in sorted(migrations.glob("V*.sql")):
+        for migration in sorted(migrations.glob("V*.sql"), key=lambda path: int(path.name.split("__", 1)[0][1:])):
             cls.sql("gastos_test", migration.read_text(encoding="utf-8-sig"))
         cls.probe_classes = tempfile.TemporaryDirectory(prefix="gastos-credential-probe-")
         cls.addClassCleanup(cls.probe_classes.cleanup)
@@ -40,6 +40,45 @@ class BackupIntegration(unittest.TestCase):
         cls.sql("gastos_test", """
             INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind)
             VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2026-12-01', 'synthetic', 123, 'EXPENSE');
+            INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('80000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-account', 'ACCOUNT');
+            UPDATE manual_accounts SET balance_minor = -1250, balance_date = '2026-12-01', balance_revision = 1 WHERE id = '80000000-0000-0000-0000-000000000001';
+            UPDATE manual_accounts SET metadata_revision = 3 WHERE id = '80000000-0000-0000-0000-000000000001';
+            INSERT INTO account_commitment_keys (owner_id, key_id, secret) VALUES ('owner-a', '84000000-0000-0000-0000-000000000001', decode(repeat('ab', 32), 'hex'));
+            UPDATE manual_transactions SET account_id = '80000000-0000-0000-0000-000000000001' WHERE id = '00000000-0000-0000-0000-000000000001';
+            INSERT INTO manual_categories (id, owner_id, name) VALUES ('70000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-category');
+            INSERT INTO monthly_category_budgets (owner_id, category_id, budget_month, amount_minor) VALUES ('owner-a', '70000000-0000-0000-0000-000000000001', '2026-12-01', 0);
+            INSERT INTO installment_owner_tokens (owner_id, token) VALUES ('owner-a', '50000000-0000-0000-0000-000000000003');
+            INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date)
+            VALUES ('50000000-0000-0000-0000-000000000001', 'owner-a', '50000000-0000-0000-0000-000000000002', jsonb_build_object('name', 'synthetic-plan', 'total', 100, 'count', 3, 'first', '2026-12-31'), 'synthetic-plan', 100, 3, '2026-12-31');
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('50000000-0000-0000-0000-000000000004', 'owner-a', '2026-12-31', 'synthetic-card-purchase', 34, 'CARD_PURCHASE');
+            INSERT INTO installment_links (id, owner_id, plan_id, part_number, manual_transaction_id, transaction_revision) VALUES ('50000000-0000-0000-0000-000000000005', 'owner-a', '50000000-0000-0000-0000-000000000001', 1, '50000000-0000-0000-0000-000000000004', 0);
+            INSERT INTO installment_link_cancellations (id, owner_id) VALUES ('50000000-0000-0000-0000-000000000006', 'owner-a');
+            INSERT INTO manual_cards (id, owner_id, name) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-card');
+            INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES ('40000000-0000-0000-0000-000000000002', 'owner-a', '40000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31', '2027-01-10', 0);
+            INSERT INTO manual_invoice_items (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES ('40000000-0000-0000-0000-000000000003', 'owner-a', '40000000-0000-0000-0000-000000000002', '50000000-0000-0000-0000-000000000004', 0);
+            INSERT INTO manual_finance_cancellations (id, owner_id) VALUES ('40000000-0000-0000-0000-000000000004', 'owner-a');
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('40000000-0000-0000-0000-000000000005', 'owner-a', '2027-01-10', 'synthetic-invoice-payment', 10, 'INVOICE_PAYMENT');
+            INSERT INTO manual_invoice_payments (id, owner_id, invoice_id, transaction_id, transaction_revision) VALUES ('40000000-0000-0000-0000-000000000006', 'owner-a', '40000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000005', 0);
+            INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000001', 'APPLIED', 'CREATE', '{"synthetic":true}'::jsonb, '00000000-0000-0000-0000-000000000001');
+            INSERT INTO ledger_operations (owner_id, id, status) VALUES ('owner-a', '90000000-0000-0000-0000-000000000002', 'CANCELED');
+            INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000003', 'APPLIED', 'CATEGORY', '{"value":null}'::jsonb, '00000000-0000-0000-0000-000000000001');
+            INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES ('owner-a', '90000000-0000-0000-0000-000000000004', 'APPLIED', 'ACCOUNT_DELETE', '{"synthetic":true}'::jsonb, NULL);
+            INSERT INTO manual_refunds (owner_id, id, original_id, occurred_on, amount_minor, original_date, original_description, original_amount_minor, original_kind, voided_at) VALUES ('owner-a', '85000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', '2027-01-01', 50, '2026-12-01', 'synthetic', 123, 'EXPENSE', NULL), ('owner-a', '85000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', '2027-01-02', 20, '2026-12-01', 'synthetic', 123, 'EXPENSE', CURRENT_TIMESTAMP);
+            INSERT INTO manual_goals (owner_id,id,name,target_minor,deadline,progress_minor,progress_date,archived,revision) VALUES ('owner-a','86000000-0000-0000-0000-000000000001','synthetic-goal',9007199254740993,'2028-02-29',0,'2026-12-05',true,1), ('owner-a','86000000-0000-0000-0000-000000000002','synthetic-unknown',1,NULL,NULL,NULL,false,0);
+            INSERT INTO manual_goal_history (owner_id,goal_id,revision,name,target_minor,deadline,progress_minor,progress_date,archived) VALUES ('owner-a','86000000-0000-0000-0000-000000000001',0,'synthetic-goal',100,NULL,NULL,NULL,false), ('owner-a','86000000-0000-0000-0000-000000000001',1,'synthetic-goal',9007199254740993,'2028-02-29',0,'2026-12-05',true);
+            INSERT INTO ledger_operations (owner_id,id,status,action,payload,transaction_id) VALUES ('owner-a','86000000-0000-0000-0000-000000000003','APPLIED','GOAL_UPDATE','{"synthetic":true}'::jsonb,NULL);
+            INSERT INTO budget_operation_reservations(owner_id,operation_id,budget_month,category_id,amount_minor,revision) VALUES ('owner-a','87000000-0000-0000-0000-000000000001','2026-12-01','00000000-0000-0000-0000-000000000002',0,7);
+            INSERT INTO category_operation_reservations(owner_id,operation_id,action,category_id,revision,name,parent_id) VALUES ('owner-a','88000000-0000-0000-0000-000000000001','CATEGORY_CREATE',NULL,NULL,'synthetic-pending',NULL);
+            INSERT INTO category_identity_tombstones(id,owner_id) VALUES ('88000000-0000-0000-0000-000000000002','owner-a');
+            INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id) VALUES ('owner-a', 'synthetic-row', '00000000-0000-0000-0000-000000000001');
+            INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES ('81000000-0000-0000-0000-000000000001', 'owner-a', 'synthetic-a', 'ACCOUNT'), ('81000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-b', 'ACCOUNT');
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) VALUES ('82000000-0000-0000-0000-000000000001', 'owner-a', '2026-01-01', 'synthetic transfer a', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000001'), ('82000000-0000-0000-0000-000000000002', 'owner-a', '2026-01-01', 'synthetic transfer b', 123, 'OWN_TRANSFER', '81000000-0000-0000-0000-000000000002');
+            INSERT INTO transfer_links (owner_id, id, first_id, second_id) VALUES ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000002');
+            INSERT INTO transfer_members (owner_id, link_id, transaction_id) VALUES ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000001'), ('owner-a', '83000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000002');
+            INSERT INTO monthly_recurrences (id, owner_id, request_id, original_payload, name, kind, amount_minor, day_of_month, start_month)
+            VALUES ('60000000-0000-0000-0000-000000000001', 'owner-a', '60000000-0000-0000-0000-000000000002', jsonb_build_object('name', 'synthetic-rule', 'kind', 'EXPENSE', 'amount', 123, 'day', 31, 'start', '2026-12', 'end', NULL), 'synthetic-rule', 'EXPENSE', 123, 31, '2026-12-01');
+            INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES ('70000000-0000-0000-0000-000000000002', 'owner-a', 'synthetic-child', '70000000-0000-0000-0000-000000000001');
+            UPDATE manual_transactions SET category_id = '70000000-0000-0000-0000-000000000001' WHERE id = '00000000-0000-0000-0000-000000000001';
             INSERT INTO reconciliation_sources (id, owner_id) VALUES ('10000000-0000-0000-0000-000000000001', 'owner-a');
             INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a', '10000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
@@ -86,6 +125,36 @@ class BackupIntegration(unittest.TestCase):
         result = self.call("restore", *common, "--target-db", "restored_db", "--input", str(archive))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
+        self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text FROM monthly_category_budgets WHERE owner_id='owner-a'"), "0")
+        self.assertEqual(self.sql("restored_db", "SELECT name || ':' || total_minor::text || ':' || part_count::text || ':' || (original_payload->>'total') FROM installment_plans WHERE owner_id='owner-a'"), "synthetic-plan:100:3:100")
+        self.assertEqual(self.sql("restored_db", "SELECT token::text FROM installment_owner_tokens WHERE owner_id='owner-a'"), "50000000-0000-0000-0000-000000000003")
+        self.assertEqual(self.sql("restored_db", "SELECT part_number::text || ':' || manual_transaction_id::text FROM installment_links WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "1:50000000-0000-0000-0000-000000000004")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM installment_link_cancellations WHERE owner_id='owner-a' AND id='50000000-0000-0000-0000-000000000006'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT total_minor::text || ':' || due_date::text FROM manual_invoices WHERE owner_id='owner-a'"), "0:2027-01-10")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_invoice_items WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_finance_cancellations WHERE owner_id='owner-a'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_invoice_payments WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "40000000-0000-0000-0000-000000000005")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND status IN ('APPLIED', 'CANCELED')"), "5")
+        self.assertEqual(self.sql("restored_db", "SELECT metadata_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "3")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*)::text || ':' || sum(amount_minor)::text FROM manual_refunds WHERE owner_id='owner-a' AND voided_at IS NULL"), "1:50")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_refunds WHERE owner_id='owner-a' AND voided_at IS NOT NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT original_description || ':' || original_date::text || ':' || original_amount_minor::text || ':' || original_kind FROM manual_refunds WHERE owner_id='owner-a' AND voided_at IS NOT NULL"), "synthetic:2026-12-01:123:EXPENSE")
+        self.assertEqual(self.sql("restored_db", "SELECT target_minor::text || ':' || progress_minor::text || ':' || progress_date::text || ':' || archived::text FROM manual_goals WHERE owner_id='owner-a' AND name='synthetic-goal'"), "9007199254740993:0:2026-12-05:true")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_goals WHERE owner_id='owner-a' AND progress_minor IS NULL AND progress_date IS NULL"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM manual_goal_history WHERE owner_id='owner-a'"), "2")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM ledger_operations WHERE owner_id='owner-a' AND action='GOAL_UPDATE'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT budget_month::text || ':' || amount_minor::text || ':' || revision::text FROM budget_operation_reservations WHERE owner_id='owner-a'"), "2026-12-01:0:7")
+        self.assertEqual(self.sql("restored_db", "SELECT name FROM category_operation_reservations WHERE owner_id='owner-a'"), "synthetic-pending")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM category_identity_tombstones WHERE id='88000000-0000-0000-0000-000000000002'"), "1")
+        self.assertEqual(self.sql("restored_db", "SELECT key_id::text || ':' || encode(secret, 'hex') FROM account_commitment_keys WHERE owner_id='owner-a'"), "84000000-0000-0000-0000-000000000001:" + "ab" * 32)
+        self.assertEqual(self.sql("restored_db", "SELECT payload::text FROM ledger_operations WHERE owner_id='owner-a' AND action='CATEGORY'"), '{"value": null}')
+        self.assertEqual(self.sql("restored_db", "SELECT transaction_id::text FROM manual_csv_rows WHERE owner_id='owner-a' AND external_id='synthetic-row'"), "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM transfer_members WHERE owner_id='owner-a' AND unlinked_at IS NULL"), "2")
+        self.assertEqual(self.sql("restored_db", "SELECT name || ':' || amount_minor::text || ':' || day_of_month::text || ':' || (original_payload->>'amount') FROM monthly_recurrences WHERE owner_id='owner-a'"), "synthetic-rule:123:31:123")
+        self.assertEqual(self.sql("restored_db", "SELECT a.name FROM manual_transactions t JOIN manual_accounts a ON a.id=t.account_id AND a.owner_id=t.owner_id WHERE a.name='synthetic-account'"), "synthetic-account")
+        self.assertEqual(self.sql("restored_db", "SELECT balance_minor::text || ':' || balance_date::text || ':' || balance_revision::text FROM manual_accounts WHERE name='synthetic-account'"), "-1250:2026-12-01:1")
+        self.assertEqual(self.sql("restored_db", "SELECT c.name FROM manual_transactions t JOIN manual_categories c ON c.id=t.category_id AND c.owner_id=t.owner_id"), "synthetic-category")
+        self.assertEqual(self.sql("restored_db", "SELECT p.name FROM manual_categories c JOIN manual_categories p ON c.parent_id=p.id AND c.owner_id=p.owner_id WHERE c.name='synthetic-child'"), "synthetic-category")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_source_bindings WHERE owner_id='owner-a'"), "1")
         restored_envelope = self.sql("restored_db", "SELECT encode(envelope, 'hex') FROM credential_envelopes WHERE owner_id='owner-a'")

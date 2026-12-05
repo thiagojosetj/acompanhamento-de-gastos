@@ -1,5 +1,183 @@
 # Estado vivo
 
+## Integração manual autorizada em 2026-12-05
+
+O piloto de CI foi integrado em `docs/fundacao` pelo [PR #1](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/1), merge `c364e891fd357717e540226bcfd6d02558700f93`. Em seguida, vários incrementos foram preparados localmente; o dono autorizou concluir a alteração em curso, enviar as branches necessárias, abrir, revisar e integrar os PRs. Essa autorização não ativa a fila nem a publicação recorrente ou a agenda. Antes do envio, conferir o SHA remoto, o diff e a revisão, e executar o portão com dados sintéticos; acompanhar os checks no SHA do PR antes do merge.
+
+A revisão acumulada identificou colisão de identificadores entre reservas de operações; a correção foi integrada à preparação e será validada no portão final. Os resultados históricos abaixo se referem às worktrees e aos estados em que foram registrados, e não implicam publicação individual de cada incremento.
+
+## Navegação e mensagens do painel em preparação
+
+Um atalho no início da visão geral leva diretamente ao campo de descrição de novo lançamento. Os cartões de contas e faturas levam às respectivas seções e explicam os dados manuais disponíveis. Os textos não afirmam que há um saldo consolidado ou uma fatura completa.
+
+Uma leitura estrutural confirmou os três destinos internos únicos e as regras de foco e layout responsivo. A conferência visual em viewport de 360 pixels ficou pendente porque não havia navegador disponível na sessão.
+
+O teste integrado atualiza uma instalação sintética com dois usuários, exclusão lógica, conciliação e credenciais de V9 a V22; uma segunda execução não aplica migrações adicionais. O backup e a restauração foram exercitados em instalação sintética separada. A revisão independente conferiu o teste e a limpeza do schema.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 153 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 990 mutações, com 851 eliminadas, três timeouts, 113 sobreviventes e 23 sem cobertura.
+
+## Leitura de atribuições antes da transação em preparação
+
+A worktree `gastos-leitura-antes-transacao` move a aplicação e o recibo das atribuições para um serviço transacional separado. O controller lê e valida o corpo limitado antes de abrir a transação; a trava da operação, a validação e atualização do lançamento e o recibo permanecem atômicos. A leitura lenta ainda ocupa uma thread HTTP e depende dos limites e timeouts do servidor.
+
+Um teste reproduziu transação ativa durante a leitura anterior e passou após a mudança. O conjunto dirigido passou oito testes, incluindo falha injetada no recibo com rollback, idempotência, corridas e HTTP real: envio chunked excedente retornou 413; com envio pausado no handler, o pool mostrou zero conexões ativas e a operação concluiu após o restante do corpo. O schema sintético do teste HTTP foi removido e a ausência dele foi conferida. A revisão independente não encontrou bloqueador na atomicidade.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 152 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 990 mutações, com 851 eliminadas, três timeouts, 113 sobreviventes e 23 sem cobertura.
+
+## Atribuições duráveis em preparação
+
+A worktree `gastos-atribuicoes-duraveis` prepara atribuição e desvinculação de categoria e conta por operação com recibo, cancelamento e revisão do lançamento. O identificador é obrigatório no pedido, e `null` explícito desvincula. A interface usa a mesma pendência durável das operações centrais e mantém lista e totais indisponíveis até resolução, inclusive após troca de aba ou sessão. Não há sincronização instantânea entre navegadores ou dispositivos diferentes.
+
+A migração V22 preserva recibos anteriores e inclui as duas ações. Seis testes PostgreSQL sintéticos dirigidos passaram para isolamento, null, repetição, concorrência, migração e limite de corpo inclusive sem Content-Length. O novo endpoint limita a leitura a 4097 bytes, rejeita corpos acima de 4096 bytes e recusa UTF-8 inválido e chaves JSON duplicadas sem alterar o parser global. O teste sem comprimento usou mock, não transporte chunked real. A transação começa antes da leitura do corpo e pode ocupar conexão durante envio lento. Os endpoints legados de atribuição permanecem disponíveis sem a garantia durável para clientes antigos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 149 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 989 mutações, com 842 eliminadas, três timeouts, 121 sobreviventes e 23 sem cobertura. A revisão independente confirmou a leitura limitada e a rejeição de JSON ambíguo.
+
+## Operações manuais de lançamento em preparação
+
+A worktree `gastos-idempotencia-lancamentos` prepara recibos e cancelamentos duráveis por dono para criação, edição e exclusão feitas pela interface atual. O POST existente compartilha a trava com o cancelamento e mantém compatibilidade com chaves e lançamentos legados. Edição e exclusão pela interface usam nova operação com revisão e repetição idempotente. Após resposta inconclusiva, a interface mantém lista e totais indisponíveis até recibo ou cancelamento conclusivo; armazena apenas UUID e compromisso criptográfico, e coordena abas.
+
+Limites históricos dessa etapa: clientes antigos que usam os PUT/DELETE legados não recebem a nova garantia, pois permanecem disponíveis por compatibilidade. As associações de categoria e conta foram tratadas na etapa posterior descrita acima; seus endpoints legados continuam sem a garantia durável.
+
+Cinco testes PostgreSQL sintéticos dirigidos passaram para compatibilidade, concorrência de criação/edição/exclusão com cancelamento e migração V20→V21. A revisão independente encontrou e confirmou a correção de uma pendência presa entre abas após rejeição inicial.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 143 testes Java, 61 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 952 mutações, com 806 eliminadas, três timeouts, 120 sobreviventes e 23 sem cobertura. As alterações finais afetaram somente JavaScript durante o portão; sintaxe e 61 testes JS foram repetidos após as correções.
+
+## Relatório de faturas por vencimento em preparação
+
+A worktree `gastos-relatorio-vencimento` apresenta faturas manuais cuja data informada de vencimento cai no mês selecionado. Cada linha mostra cartão, período e valor individual; zero e desconhecido são distintos. Não soma faturas, compras ou pagamentos e não afirma cobertura nem quitação. A consulta aplica filtro por proprietário e usa uma única leitura sem juntar itens ou pagamentos.
+
+Enquanto uma operação financeira estiver pendente ou inconclusiva, o relatório fica indisponível; respostas antigas, após troca de mês ou logout, são descartadas. Um teste PostgreSQL sintético passou para fronteiras, ano máximo, valor máximo, proprietário e itens/pagamentos. A revisão independente não encontrou bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 138 testes Java, 51 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 880 mutações, com 744 eliminadas, três timeouts, 111 sobreviventes e 22 sem cobertura.
+
+## Pagamentos de fatura em preparação
+
+Esta worktree permite associar explicitamente uma fatura a um ou mais lançamentos manuais existentes do tipo pagamento de fatura. Cada lançamento pode estar vinculado a uma única fatura ativa; a operação não cria lançamento nem soma pagamento às despesas. A interface apresenta cada pagamento por data e valor, sem somá-los nem inferir quitação ou saldo. Cobertura, encargos e estornos não são presumidos.
+
+O vínculo é isolado por dono, tem recibo/cancelamento e bloqueia edição ou exclusão do lançamento até desvinculação. A migração V20 preserva os pagamentos legados sem associação. Quatro testes PostgreSQL dirigidos passaram para múltiplos pagamentos, concorrência, cancelamento e migração. A revisão independente não encontrou novo bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 137 testes Java, 47 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 873 mutações, com 738 eliminadas, três timeouts, 110 sobreviventes e 22 sem cobertura. Os testes JavaScript foram repetidos após o acréscimo do cenário de logout.
+
+## Cartões e faturas manuais em preparação
+
+A worktree `gastos-faturas` prepara cartões por apelido e faturas com período e vencimento informados. O valor manual em BRL admite zero e desconhecido; a lista não presume cobertura completa, pagamento ou saldo. Períodos inclusivos do mesmo cartão não podem se sobrepor. Uma compra de cartão existente pode ser vinculada sem gerar lançamento ou alterar totais; antes de editar ou excluir a compra, é preciso desvinculá-la.
+
+As operações usam UUID, recibo e cancelamento durável; o navegador guarda identificadores opacos e compromissos criptográficos, sem valores ou descrições em texto, e coordena abas. A seleção oferece compras do mês exibido. Cartões não têm vínculo com conta nesta fatia, e não há edição de cartão/fatura, quitação ou relatório por vencimento. Seis testes PostgreSQL sintéticos dirigidos passaram para isolamento, datas, valor desconhecido/zero, concorrência, vínculo e migração. A revisão independente identificou e confirmou correções para períodos sobrepostos e respostas perdidas.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 133 testes Java, 43 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 843 mutações, com 712 eliminadas, três timeouts, 106 sobreviventes e 22 sem cobertura.
+
+## Vínculo de parcelas em preparação
+
+A worktree `gastos-confirmar-parcelas` prepara o vínculo explícito de uma parcela prevista a uma compra de cartão já registrada, do mesmo usuário e valor. A data da parcela permanece uma referência e não limita a data da compra. O vínculo não cria lançamentos nem altera totais. Índices impedem vincular a mesma parcela ou lançamento duas vezes; o histórico preserva desvinculações. A edição e a exclusão de lançamento vinculado são bloqueadas até sua desvinculação explícita, sob a mesma trava.
+
+O vínculo e sua remoção têm IDs estáveis para repetição. A interface guarda um identificador opaco e, para vinculação, um compromisso criptográfico dos IDs aleatórios e da revisão, sem armazenar descrição ou valor; usa trava entre abas e, durante resultado incerto, informa que o estado não está confirmado. Uma tentativa pendente pode ser cancelada por recibo durável que impede o PUT atrasado. A seleção oferece compras do mês exibido; a API aceita datas diferentes. Sete testes PostgreSQL sintéticos passaram para vínculo, isolamento, repetição, ABA, exclusão concorrente, disputa por lançamento, cancelamento, token e migração. A revisão independente confirmou o cancelamento serializado e as correções de recuperação.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 127 testes Java, 38 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 765 mutações, com 650 eliminadas, três timeouts, 90 sobreviventes e 22 sem cobertura.
+
+## Parcelamento manual em preparação
+
+Esta worktree prepara planos de compra parcelada como projeções BRL separadas dos lançamentos realizados. O valor total é distribuído em centavos: o quociente para todas as parcelas e um centavo adicional nas primeiras parcelas até esgotar o resto. A data é uma referência mensal informada, não vencimento de fatura; meses curtos usam o último dia e preservam a âncora para o mês seguinte. As projeções são recalculadas a partir dos dados atuais, inclusive para meses passados. A etapa seguinte adicionou o vínculo a lançamento descrito acima. Vínculo a fatura ainda não existe.
+
+A migração V17 preserva instalações V16 e a criação é idempotente por usuário. Edição, desativação e confirmação foram adiadas: a revisão identificou que um PUT inconclusivo poderia terminar depois de uma leitura em outra sessão. Um token aleatório por dono e uma chave pendente, ambos opacos, são os únicos dados gravados no navegador para recuperar criação após recarga ou logout. Web Locks serializa envios entre abas da mesma origem; sem esse recurso ou acesso ao armazenamento o envio é bloqueado. Os dados originais devem ser novamente informados quando necessário. Não há garantia entre navegadores ou dispositivos distintos.
+
+Cinco testes Java dirigidos passaram para rateio, calendário, API, criação concorrente e migração. A revisão independente identificou e confirmou correções nas corridas entre abas e no tratamento de rejeição conhecida.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 120 testes Java, 35 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 700 mutações, com 593 eliminadas, três timeouts, 85 sobreviventes e 19 sem cobertura.
+
+## Recorrências mensais em preparação
+
+A worktree `codex/recorrencias-mensais`, baseada em `127079a`, prepara regras manuais de receita e despesa previstas em BRL, separadas dos lançamentos realizados, sem criar movimentos automaticamente. Cada regra produz no máximo uma previsão por mês dentro do período informado. Para dias 29 a 31 em meses curtos, usa-se o último dia do mês sem alterar o dia original. A consulta recalcula todos os meses a partir das regras atuais, inclusive os passados; não constitui histórico de previsões.
+
+As regras pertencem ao usuário, aceitam revisão otimista e usam chave idempotente na criação. A migração V16 cria a tabela sem preencher regras para dados existentes. Dois testes PostgreSQL sintéticos passaram para datas, propriedade, CSRF, idempotência e concorrência; outro passou para a migração V15→V16. A revisão independente identificou e confirmou correções de contexto do formulário e de repetição após resposta perdida.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 115 testes Java, 28 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 657 mutações, com 561 eliminadas, três timeouts, 74 sobreviventes e 19 sem cobertura.
+
+## Orçamento mensal em preparação
+
+A worktree `codex/orcamento-categorias`, baseada em `97986d6`, prepara limites mensais BRL por categoria exata. O limite da categoria principal considera apenas lançamentos diretamente nela. As subcategorias têm limites próprios. Um limite zero é diferente de ausência. Ao remover um limite, a revisão é preservada para evitar que uma escrita antiga sobrescreva um novo limite. Por isso, uma categoria com histórico de orçamento, inclusive removido, não pode ser excluída.
+
+Gastos e limites são lidos no mesmo snapshot e os gastos reutilizam `MonthlyTotals`. A interface identifica se restam valores, se o limite foi atingido ou ultrapassado. Enquanto o resultado de alterações de orçamento, categoria ou lançamento for inconclusivo, o comparativo fica indisponível até leitura mensal posterior.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para V14–V15, propriedade, CSRF, limite zero, ausência, concorrência e histórico. Três testes de backup passaram com limite zero restaurado. A revisão independente identificou a necessidade de invalidar o comparativo durante escritas de lançamentos, corrigida com testes de POST, PUT e DELETE e respostas tardias.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 112 testes Java, 25 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 603 mutações, com 515 eliminadas, três timeouts, 67 sobreviventes e 18 sem cobertura.
+
+## Gastos por categoria em preparação
+
+A worktree `codex/relatorio-categorias`, baseada em `0f07190`, prepara um resumo mensal por categoria ou subcategoria. Despesas e compras no cartão seguem a mesma regra de `MonthlyTotals`, enquanto transferências, pagamentos de fatura e movimentos de investimento permanecem fora dos gastos. A categoria principal atribuída diretamente e suas subcategorias aparecem em linhas distintas, com uma linha para lançamentos não categorizados. O resumo cobre todos os lançamentos manuais do mês e não muda com os filtros da lista.
+
+A consulta dos lançamentos e nomes usa um único SELECT por proprietário e mês. O teste PostgreSQL sintético cobriu soma, isolamento, datas de início e fim, exclusão lógica, renomeação, categorias, ausência de categoria e tipos fora dos gastos. A revisão independente identificou e confirmou a correção de relatório desatualizado após alteração de categoria inconclusiva.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 109 testes Java, 22 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 579 mutações, com 494 eliminadas, três timeouts, 64 sobreviventes e 18 sem cobertura.
+
+## Validação de inteiros e presença em preparação
+
+A worktree `codex/centavos-inteiros`, baseada em `2794cab`, aplica o deserializador estrito existente aos centavos e às revisões de lançamentos, categorias e contas. A configuração global já recusava números fracionários, mas aceitava strings numéricas. Os IDs em PUT de associação de conta, categoria e categoria principal agora precisam estar presentes. `null` explícito continua permitindo desvincular.
+
+Antes da correção, testes sintéticos reproduziram aceitação de centavos como string com 201 e desvinculação por ID omitido com 204. Após a correção, os dois testes PostgreSQL passaram, cobrindo strings, frações, expoentes, booleanos, estouro de inteiro, propriedade, CSRF, `null` explícito e preservação dos dados. A revisão independente conferiu os clientes existentes e não identificou bloqueadores.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 108 testes Java, 20 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 576 mutações, com 492 eliminadas, três timeouts, 63 sobreviventes e 18 sem cobertura.
+
+## Saldo manual por conta em preparação
+
+A worktree `codex/saldo-manual`, baseada em `3a897b5`, prepara saldo declarado por conta ou carteira, em centavos inteiros BRL, com data de referência, origem manual e revisão otimista. O saldo pode ser zero ou negativo. Sem informação, permanece desconhecido. Lançamentos não alteram o saldo e não há soma entre contas. A V14 preserva contas existentes com saldo desconhecido.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para migração V13–V14, ausência, zero, valor negativo, CSRF, proprietário, validação e concorrência. O backup sintético restaurou valor negativo, data e revisão. A revisão independente levou a correções de data e de coerção JSON. O endpoint rejeita frações e texto numérico no valor e na revisão, e exige valor e data presentes, aceitando `null` explícito para remover o saldo.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` após as correções. Passaram 106 testes Java, 20 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 576 mutações, com 492 eliminadas, três timeouts, 63 sobreviventes e 18 sem cobertura.
+
+## Contas e carteiras manuais em preparação
+
+A worktree `codex/contas-manuais`, baseada em `9eec43f`, prepara cadastro, renomeação e exclusão de contas e carteiras por proprietário. Nenhum saldo é calculado ou presumido. A API informa `UNKNOWN` e a interface mostra saldo desconhecido. A V13 preserva lançamentos antigos sem conta e protege associações com FK composta. A associação é separada da criação, usa revisão otimista e preserva a repetição idempotente. Uma conta com referências, inclusive a lançamentos excluídos logicamente, não pode ser excluída.
+
+Três testes PostgreSQL sintéticos dirigidos passaram para atualização V12–V13, isolamento, CSRF, idempotência e associações concorrentes. O backup sintético restaurou uma conta associada. A revisão independente identificou e confirmou correções de concorrência na interface.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 103 testes Java, 18 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 550 mutações, com 471 eliminadas, três timeouts, 59 sobreviventes e 17 sem cobertura. A correção final afetou apenas JavaScript durante o portão. Sintaxe e 18 testes JS foram repetidos após a alteração.
+
+## Subcategorias em preparação
+
+A worktree `codex/subcategorias`, baseada em `58bbe97`, prepara categorias principais e subcategorias de um nível. A V12 mantém as categorias anteriores como raízes. A FK composta por proprietário impede pai de outro usuário e exclusão de categoria com filhos. A aplicação serializa alterações da hierarquia por proprietário e recusa ciclos e profundidade adicional. Alterações diretas no banco não passam por essa validação da aplicação.
+
+Três testes PostgreSQL sintéticos passaram para atualização V11–V12, propriedade, recusa de ciclos, exclusão de pai, preservação de associação ao renomear e alterações concorrentes A→B e B→A. A revisão independente identificou e confirmou a correção de respostas fora de ordem na interface.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 100 testes Java, 14 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 524 mutações, com 447 eliminadas, três timeouts, 57 sobreviventes e 17 sem cobertura. A correção final alterou somente JavaScript durante o PIT. Os 14 testes JS foram repetidos após a alteração.
+
+## Categorias manuais em preparação
+
+A worktree `codex/categorias-gastos`, baseada em `c5adf5c`, prepara categorias por proprietário com criação, alteração de nome, exclusão e associação opcional a lançamentos. A V11 preserva lançamentos antigos sem categoria e usa chave estrangeira composta por proprietário. A associação altera a revisão do lançamento e é uma operação separada da criação, preservando o conteúdo usado na repetição idempotente. Categorias com referências, inclusive a lançamentos excluídos logicamente, não podem ser excluídas.
+
+Testes sintéticos de API verificaram isolamento, CSRF, repetição da criação, revisão obsoleta, renomeação, recusa de exclusão em uso e duas atribuições concorrentes. Um teste de migração V10–V11 confirmou preservação de lançamento antigo sem categoria e recusa de associação a categoria de outro proprietário no banco. O backup e a restauração sintéticos preservaram a associação de categoria. A revisão independente identificou e motivou correções no carregamento separado e na incerteza de associação. Sua passagem final não identificou novo bloqueador.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 97 testes Java, 12 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 510 mutações, com 433 eliminadas, três timeouts, 56 sobreviventes e 18 sem cobertura. As correções finais afetaram somente JavaScript após o início do portão. A sintaxe e os 12 testes JavaScript foram repetidos após essas correções.
+
+## Navegação mensal em preparação
+
+Na worktree `codex/navegar-meses`, baseada em `0d60a0f`, botões de mês anterior e seguinte atualizam a seleção e reutilizam o carregamento e os filtros existentes. A navegação respeita janeiro de 0001 a dezembro de 9998, os limites da API. Os testes JavaScript cobrem troca de ano, extremos e mês ausente. Revisão independente conferiu limites, acessibilidade dos rótulos e descarte de respostas antigas.
+
+O portão `pwsh -NoProfile -File scripts/verify.ps1` passou com 94 testes Java, nove JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 488 mutações, com 414 eliminadas, três timeouts, 54 sobreviventes e 17 sem cobertura.
+
+## Busca e filtro no mês em preparação
+
+A worktree `codex/filtrar-lancamentos`, baseada em `84e57b1`, acrescenta busca por descrição e filtro por tipo na lista mensal já carregada. O resumo continua mostrando todos os lançamentos do mês. A lista informa quando nenhum item corresponde aos filtros, e a limpeza da sessão descarta os dados carregados e os filtros. A busca diferencia acentos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 94 testes Java, oito JavaScript, 15 verificações de prontidão e três testes de backup, além do PMD e build. O PIT registrou 488 mutações, com 414 eliminadas, três timeouts, 54 sobreviventes e 17 sem cobertura. Revisão independente conferiu filtros, troca de mês, respostas atrasadas, logout e totais.
+
+## Edição de lançamentos em preparação
+
+A edição manual está em preparação na branch local `codex/editar-movimentos`. O formulário permite alterar data, descrição, valor e tipo, com versão otimista. A API confere proprietário e recusa revisão antiga e lançamento com vínculo ativo de conciliação. A operação bloqueia a mesma linha que o vínculo usa para impedir intercalação indevida. A migração V10 preserva os dados originais das requisições existentes para que a repetição da criação use o conteúdo anterior à edição. Os centavos continuam inteiros.
+
+Em PostgreSQL sintético, os testes direcionados de isolamento, CSRF, repetição da criação e exclusão, atualização concorrente e recusa de vínculo, e migração V9–V10 passaram. Outro teste manteve o vínculo sem commit enquanto a edição aguardava a trava. Depois do commit, a edição recusou a alteração e preservou o valor original. O primeiro teste de edição falhou antes da implementação e passou depois. A revisão independente identificou e acompanhou correções para concorrência na interface. A confirmação de espera no teste de vínculo usa tempo limitado e é evidência parcial.
+
+O primeiro portão identificou que o teste de backup aplicava migrações em ordem lexicográfica, colocando V10 antes de V2. A ordenação foi corrigida para usar a versão numérica. `python scripts/backup/test_backup.py` passou com três testes sintéticos após a correção. A revisão identificou que os campos ficavam editáveis durante o PUT. Agora eles ficam desabilitados durante o envio, com verificação no teste JavaScript de resposta pendente.
+
+O portão final `pwsh -NoProfile -File scripts/verify.ps1` passou com 94 testes Java, sete JS, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 488 mutações, com 410 eliminadas, sete timeouts, 54 sobreviventes e 17 sem cobertura. A mutação que removia a validação da edição foi eliminada após adicionar teste de PUT inválido. Em uma cópia temporária, retirar a restrição do proprietário da leitura bloqueante fez o teste de isolamento falhar, com status 204 em vez de 404. O formulário libera a trava antes de atualizar a lista, com teste de GET pendente.
+
+## Validação do lançamento manual
+
+O formulário apresenta a mensagem específica quando a descrição ou o valor falha na validação local. Quando o envio é iniciado e seu resultado não é confirmado, continua orientando a conferir a lista antes de alterar os dados, inclusive se uma validação local posterior falhar. A repetição do mesmo conteúdo conserva a chave de idempotência. Os testes de regressão do valor zero e do aviso anterior falharam antes das correções e passaram depois.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1` com dados sintéticos. Passaram 90 testes Java sem falhas ou pulos, seis testes JS, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 474 mutações, com 400 eliminadas, quatro timeouts, 53 sobreviventes e 17 sem cobertura. A alteração JS foi ajustada durante a análise PIT e seus seis testes e a sintaxe foram repetidos após o ajuste. Uma revisão independente identificou a perda do aviso após falha de rede e o caso foi corrigido.
+
 Atualizado em 2026-12-04. A base do piloto é `docs/fundacao`. Consulte `git status -sb` e `git log -1` para o estado atual.
 
 ## Piloto de CI e retomada em 2026-12-04
@@ -184,3 +362,75 @@ O portão `pwsh -NoProfile -File scripts/verify.ps1` passou com 90 testes Java, 
 Em uma cópia temporária, o coordenador acrescentou à consulta de vínculo uma condição SQL que exigia exatamente uma fonte vinculada por proprietário. Com PostgreSQL de teste, executou `mvn -o -B -f backend/pom.xml '-Dtest=SandboxFlowIntegrationTest#onlyTheBoundItemCanStoreTheSamePopulatedBatch+itemBoundToAnotherSourceOfTheSameOwnerCannotWriteHere' test`. O teste com uma fonte passou e o de duas fontes detectou a recusa indevida na primeira gravação legítima.
 
 A preparação sintética de reconciliação segue autorizada. Sugere-se testar a reimportação depois de gravar a mesma chave externa de conta e registro nas duas fontes. Repetir o valor original em A e enviar um valor alterado para B. Conferir a repetição em A, uma única divergência ligada à captura de B e os valores originais preservados nas duas fontes.
+
+### Trabalho local: importação CSV própria
+
+Na worktree isolada sobre `8c13423`, a importação de texto manual usa formato próprio, prévia e confirmação atômica com IDs estáveis por dono; V23 acrescenta os vínculos. Não há suporte afirmado a formatos bancários nem conciliação com outros lançamentos. O protocolo reutiliza recibo/cancelamento de operações do ledger; detalhes e limitações estão em [DATABASE.md](DATABASE.md). A revisão independente encontrou e verificou a correção do reconhecimento de importações pendentes; não encontrou novo bloqueador. A prévia e os testes usam exclusivamente dados sintéticos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 159 testes Java, 67 JavaScript, 15 verificações de prontidão e três testes de backup/restauração passaram, assim como PMD e build. O XML do PIT registrou 1.066 mutações: 915 KILLED, três TIMED_OUT, 124 SURVIVED e 24 NO_COVERAGE. A contagem resumida do PIT inclui os timeouts entre as detectadas. A migração V22→V23 e corridas de importação e cancelamento foram exercitadas em PostgreSQL sintético. Os incrementos posteriores à base remota continuam locais; integrar exige observar as autorizações de publicação vigentes.
+
+### Trabalho local: vínculo de transferências próprias
+
+A worktree isolada baseada em `ef3d3b6` prepara V24, vínculo explícito e reversível entre dois lançamentos `OWN_TRANSFER` de mesmo valor e contas distintas. Preserva histórico e bloqueia alteração ou exclusão dos lados vinculados. Não infere sentido nem saldo. Há paginação, recibos/cancelamento e testes sintéticos; os limites de concorrência entre páginas estão em [DATABASE.md](DATABASE.md). A revisão independente identificou a necessidade de paginação, corrigida com testes além de 200 registros; também revisou travas e recuperação. Paginação não é snapshot entre páginas, e a gestão legada de contas não possui recibo durável após troca de aba ou sessão.
+
+O primeiro portão falhou no teste V22→V23 que aplicava também V24; os alvos das duas migrações foram fixados explicitamente e a classe completa de migrações passou. Na repetição, `pwsh -NoProfile -File scripts/verify.ps1` passou com 166 testes Java, 72 JavaScript, 15 verificações de prontidão, três testes de backup/restauração sintéticos, PMD e build. O XML do PIT registrou 1.136 mutações: 982 KILLED, três TIMED_OUT, 127 SURVIVED e 24 NO_COVERAGE. A contagem resumida inclui os timeouts entre as detectadas. O trabalho permanece local; a integração depende das autorizações de publicação vigentes.
+
+### Trabalho local: operações duráveis de contas
+
+A worktree isolada sobre `f90d484` prepara V25 com revisão de metadados, recibos e cancelamento para criação, edição, exclusão e saldo manual na interface. As rotas antigas permanecem disponíveis sem as mesmas garantias; veja [DATABASE.md](DATABASE.md). A revisão independente verificou as travas, recibos e o compromisso HMAC por dono; apontou uma imprecisão documental sobre resolução por recibo conclusivo, corrigida e testada. O HMAC reduz testes offline por quem obtém apenas o armazenamento do navegador, mas não protege contra acesso ao banco/backup ou sessão autorizada; não há rotação multiversão e outros fluxos ainda usam hash simples.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 175 testes Java, 83 JavaScript, 15 verificações de prontidão e três testes de backup/restauração sintéticos passaram, assim como PMD e build. O XML PIT registrou 1.224 mutações: 1.054 KILLED, três TIMED_OUT, 142 SURVIVED e 25 NO_COVERAGE. A contagem resumida inclui os timeouts entre as detectadas. A V24→V25 e a restauração da chave foram exercitadas em PostgreSQL sintético. O trabalho permanece local e a integração depende das autorizações de publicação vigentes.
+
+### Trabalho local: estornos manuais
+
+A worktree isolada baseada em `2427bf3` prepara V26 para estornos explícitos, parciais e reversíveis de despesas ou compras, com teto sob trava e histórico. Totais, categorias e orçamentos mostram o líquido na data do estorno, inclusive negativo; faturas, pagamentos, parcelas e saldos não são alterados automaticamente. O fluxo usa recibos e HMAC de domínio próprio. Detalhes e limites em [DATABASE.md](DATABASE.md). A revisão independente identificou risco de reenvio involuntário após resposta perdida e retenção de categoria histórica; ambos foram tratados e cobertos por testes. O histórico desfeito é preservado e não entra nos totais. A paginação não é snapshot entre consultas.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 189 testes Java, 89 JavaScript, 15 verificações de prontidão e três testes sintéticos de backup/restauração passaram, assim como PMD e build. O XML PIT registrou 1.318 mutações: 1.129 KILLED, três TIMED_OUT, 150 SURVIVED e 36 NO_COVERAGE. A contagem resumida inclui os timeouts entre as detectadas. Foram exercitados em PostgreSQL sintético parciais concorrentes, rollback, V25→V26, histórico e preservação de fatura/parcela. O trabalho permanece local; a integração depende das autorizações de publicação vigentes.
+
+### Trabalho local: evolução mensal
+
+A worktree isolada baseada em `a29c0f2` prepara relatório manual de até 12 meses, incluindo estornos na data própria e distinguindo ausência de registros de zero. O endpoint usa snapshot único e centavos em strings para apresentação exata; detalhes e limites em [DATABASE.md](DATABASE.md). A revisão independente identificou carregamento preso após leitura invalidada e falha tardia; a correção foi reconferida e testada. Não há migração de esquema. A leitura é manual, não garante cobertura financeira completa nem sincronização instantânea entre dispositivos.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 193 testes Java, 97 JavaScript, 15 verificações de prontidão e três testes sintéticos de backup/restauração passaram, assim como PMD e build. O XML PIT registrou 1.339 mutações: 1.147 KILLED, três TIMED_OUT, 151 SURVIVED e 38 NO_COVERAGE. A contagem resumida inclui os timeouts entre as detectadas. Testes sintéticos cobriram snapshot, fronteiras de ano e centavos acima do limite exato de Number. O trabalho permanece local; a integração depende das autorizações de publicação vigentes.
+
+### Ensaio sintético de usabilidade
+
+Na worktree isolada, o acesso e uma despesa sintética de R$ 100,00 foram observados no Edge desktop, com o mesmo valor no resumo e na evolução. O controle de navegador interrompeu o ensaio antes do estorno, da recarga e da avaliação em 360 px; essas etapas continuam pendentes. Os controles de estorno foram reorganizados, a ajuda do valor associada ao campo e o caminho ao cancelamento esclarecido; a consulta da evolução aceita envio pelo formulário. O registro de estorno permanece por botão explícito. A revisão independente conferiu a semântica e o acesso ao cancelamento; não houve verificação visual das correções. O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 193 testes Java, 99 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup/restauração, PMD e build passaram. O XML PIT registrou 1.339 mutações: 1.147 KILLED, três TIMED_OUT, 151 SURVIVED e 38 NO_COVERAGE; o resumo inclui os timeouts entre as detectadas. A inspeção visual em 360 px, o estorno e a recarga em navegador seguem pendentes. Nenhuma publicação foi feita.
+
+### Metas financeiras manuais (alterações locais ainda em validação)
+
+A proposta armazena alvo positivo em centavos BRL e progresso manual opcional com data; ausência não equivale a zero, e o progresso pode superar o alvo. Prazo é informado, não indica atingimento. Não são calculados depósitos, saldos ou percentuais. A V27 preserva uma fotografia por revisão, inclusive ao arquivar ou reativar; a interface inicial mostra somente a fotografia atual. O envio usa compromisso HMAC por proprietário e recibo cancelável. Continuidade em outra aba vale para a mesma origem e navegador, não sincronização instantânea entre dispositivos. A edição de dados anteriores e a visualização do histórico ainda não estão disponíveis.
+
+A migração V26→V27, reaplicação e fluxo sintético de criação, edição, idempotência, CSRF e proprietário foram testados pontualmente. A restauração sintética por `pg_dump`/`psql` preservou a meta, revisões e valores acima do limite exato de `Number`; o utilitário de backup criptografado foi posteriormente exercitado no portão final descrito abaixo.
+
+Ensaios dirigidos posteriores também cobriram concorrência de duas edições na mesma revisão e disputa entre criação e cancelamento, ambos em PostgreSQL sintético. O conjunto JavaScript passou 104 testes, incluindo valor exato acima de `Number`, resposta perdida e rejeição de reenvio divergente, sessão encerrada e rascunho preservado. A revisão final e o resultado do portão estão descritos abaixo.
+
+Revisão adversarial independente por leitura concluída após proteger rascunhos em todos os campos; nenhum novo bloqueador foi identificado nessa passagem. A avaliação visual em navegador continua pendente.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 199 testes Java, 104 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup criptografado/restauração, PMD e build passaram. O XML PIT registrou 1.405 mutações: 1.206 KILLED, três TIMED_OUT, 157 SURVIVED e 39 NO_COVERAGE; o resumo inclui os timeouts entre as detectadas. O backup sintético incluiu metas, revisões e recibo. O trabalho permanece local; a integração depende das autorizações de publicação vigentes.
+
+### Histórico de metas (alterações locais em validação)
+
+Cada página mostra fotografias por revisão, ordenadas por cursor decrescente, inclusive estados arquivados, valores exatos em centavos e progresso desconhecido distinto de zero. A data de registro é apresentada em UTC; prazo e data de progresso são datas civis. A leitura usa o proprietário autenticado e não coloca nomes na URL. Respostas tardias são descartadas após mudança de sessão, seleção ou operação conhecida; pendências compartilhadas do ledger, faturas e parcelas bloqueiam a visualização no mesmo navegador. Mutações de categoria, orçamento e recorrências conhecidas na sessão também a bloqueiam; uma resposta perdida nesses fluxos legados mantém o bloqueio até sair da sessão. Rotas legadas de recorrência/categoria não têm recibo durável em todos os casos; após resultado perdido e logout ou recarga, não é possível garantir sua detecção, nem sincronização instantânea entre dispositivos.
+
+Testes dirigidos sintéticos cobriram 25 revisões em duas páginas, inserção entre páginas, dono, valores acima de `Number`, datas UTC, 401/404, cursor inválido e respostas tardias. A suíte JavaScript passou 111 testes, incluindo resposta perdida e rejeição conhecida em categoria e orçamento. A revisão independente identificou e acompanhou correções de respostas perdidas em categoria, orçamento e categoria-pai; não encontrou novo bloqueador. O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 200 testes Java, 111 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup/restauração, PMD e build passaram. O XML PIT registrou 1.414 mutações: 1.214 KILLED, três TIMED_OUT, 158 SURVIVED e 39 NO_COVERAGE; o resumo inclui os timeouts entre as detectadas. Não houve validação visual; sem publicação.
+
+### Orçamento durável (alterações locais em validação)
+
+A V28 acrescenta reserva inerte e recibo cancelável às alterações de orçamento. Zero continua distinto de remoção, e a revisão do tombstone evita ABA. O conteúdo reservado no servidor é acessível somente ao dono, removido após aplicação/cancelamento e preservado no backup enquanto pendente. No navegador ficam UUID, mês, UUID de categoria, revisão e HMAC, sem valor ou nome. A perda da sessão antes de a reserva chegar ao servidor pode perder o rascunho, mas não executar o orçamento; a rota legada continua sem garantia de recibo. Não há garantia de sincronização instantânea entre dispositivos.
+
+Testes dirigidos cobriram criação/retry, remoção e tombstone, owner/CSRF, cancelamento e disputa com reserva, migração V27→V28/reaplicação, recuperação de resposta perdida e preservação de campo editado. A revisão final e o portão completo são registrados abaixo; sem publicação.
+
+A revisão adversarial por leitura não apontou novo bloqueador. Passaram 114 testes JavaScript, parser estrito, PostgreSQL sintético dirigido (incluindo disputa legado/durável e rollback antes de recibo), migração V27→V28/reaplicação e teste dirigido de backup criptografado/restauração. A avaliação visual ainda falta. A reserva pode não existir se a sessão terminar antes de ela chegar ao servidor; nessa janela o rascunho pode ser perdido, mas não houve aplicação.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 207 testes Java, 114 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup criptografado/restauração, PMD e build passaram. O XML PIT registrou 1.472 mutações: 1.264 KILLED, três TIMED_OUT, 163 SURVIVED e 42 NO_COVERAGE; o resumo inclui timeouts entre as detectadas. A integração dos incrementos permanece sujeita às autorizações de publicação vigentes.
+
+### Categorias duráveis (alterações locais em validação)
+
+A V29 acrescenta revisão também para mudanças legadas, reserva/recibo cancelável e tombstones permanentes de identidades para impedir reutilização após exclusão. A interface recupera a reserva do dono sem guardar nome no navegador e preserva alterações digitadas durante o envio; rejeições conclusivas são diferenciadas de resposta perdida. Antes de a reserva chegar ao servidor, uma sessão interrompida pode perder o rascunho, sem aplicar alteração. Clientes legados não têm garantia de recibo ou CAS; o registro e a chave permanecem sujeitos ao acesso ao banco/backup e a sincronização não é instantânea entre dispositivos.
+
+Testes sintéticos dirigidos passaram para migração V28→V29/reaplicação, identidade e rollback ao falhar criação, concorrência hierárquica e com rename legado, referência impeditiva, cancelamento e tentativa tardia, isolamento, parser estrito e backup criptografado. A suíte JavaScript passou 119 testes, incluindo rascunho, perda de resposta, logout e disputa entre abas. Revisão independente por leitura sem novo bloqueador nessa etapa; a avaliação visual continua pendente.
+
+Correção isolada de colisão de UUID: guardas na mesma trava impedem reservas de famílias diferentes ou lançamento legado com o mesmo identificador; os escritores do ledger também recusam uma reserva de outra família. Recibo conclusivo de ação distinta libera a chave local verificada sem apagar rascunho. Testes sintéticos dirigidos cobriram concorrência, retry, cancelamento, colisão legada e migração V9→V22→V29; a correção foi integrada antes do portão final descrito abaixo.
+
+Portão final após integrar a correção: `pwsh -NoProfile -File scripts/verify.ps1` passou com 217 testes Java, 120 JavaScript, 15 verificações de prontidão, três testes sintéticos de backup/restauração, PMD e build. O XML PIT registrou 1.568 mutações: 1.329 KILLED, oito TIMED_OUT, 177 SURVIVED e 54 NO_COVERAGE; o resumo inclui timeouts entre as detectadas. A revisão acumulada foi dirigida, sem afirmar auditoria de segurança exaustiva. A verificação visual de estorno, recarga e viewport de 360 pixels continua pendente.

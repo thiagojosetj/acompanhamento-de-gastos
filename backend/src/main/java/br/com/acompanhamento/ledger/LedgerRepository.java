@@ -19,14 +19,19 @@ public class LedgerRepository {
 
     public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind) {
-        jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
-                id, requestId, owner, Date.valueOf(date), description, amountMinor, kind.name());
-        return jdbc.queryForObject("SELECT id, occurred_on, description, amount_minor, kind, deleted_at FROM manual_transactions "
+        // Imported rows also receive request IDs; reserve that identity under the same lock.
+        LedgerOperationController.lock(jdbc, owner, requestId);
+        LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
+        jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
+                + "original_occurred_on, original_description, original_amount_minor, original_kind) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
+                id, requestId, owner, Date.valueOf(date), description, amountMinor, kind.name(),
+                Date.valueOf(date), description, amountMinor, kind.name());
+        return jdbc.queryForObject("SELECT id, original_occurred_on, original_description, original_amount_minor, original_kind, deleted_at FROM manual_transactions "
                 + "WHERE owner_id = ? AND request_id = ?", (rs, row) -> {
-                    if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getDate("occurred_on").toLocalDate())
-                            || !description.equals(rs.getString("description")) || amountMinor != rs.getLong("amount_minor")
-                            || !kind.name().equals(rs.getString("kind"))) {
+                    if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getDate("original_occurred_on").toLocalDate())
+                            || !description.equals(rs.getString("original_description")) || amountMinor != rs.getLong("original_amount_minor")
+                            || !kind.name().equals(rs.getString("original_kind"))) {
                         throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
                     }
                     return rs.getObject("id", UUID.class);
@@ -34,15 +39,39 @@ public class LedgerRepository {
     }
 
     public List<Entry> findMonth(String owner, YearMonth month) {
-        return jdbc.query("SELECT id, occurred_on, description, amount_minor, kind FROM manual_transactions "
-                + "WHERE owner_id = ? AND occurred_on >= ? AND occurred_on < ? AND deleted_at IS NULL ORDER BY occurred_on DESC, id",
+        return jdbc.query("SELECT t.id, t.occurred_on, t.description, t.amount_minor, t.kind, t.revision, t.category_id, t.account_id, "
+                + "c.name AS category_name, c.parent_id, p.name AS parent_name FROM manual_transactions t "
+                + "LEFT JOIN manual_categories c ON c.owner_id = t.owner_id AND c.id = t.category_id "
+                + "LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
+                + "WHERE t.owner_id = ? AND t.occurred_on >= ? AND t.occurred_on < ? AND t.deleted_at IS NULL ORDER BY t.occurred_on DESC, t.id",
                 (rs, row) -> new Entry(rs.getObject("id", UUID.class), rs.getDate("occurred_on").toLocalDate(),
-                        rs.getString("description"), rs.getLong("amount_minor"), Transaction.Kind.valueOf(rs.getString("kind")), Transaction.Status.CONFIRMED),
+                        rs.getString("description"), rs.getLong("amount_minor"), Transaction.Kind.valueOf(rs.getString("kind")), Transaction.Status.CONFIRMED, rs.getLong("revision"), rs.getObject("category_id", UUID.class), rs.getObject("account_id", UUID.class),
+                        rs.getString("category_name"), rs.getObject("parent_id", UUID.class), rs.getString("parent_name")),
                 owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+    }
+
+    public List<Budget> findBudgets(String owner, YearMonth month) {
+        return jdbc.query("SELECT c.id, c.name, c.parent_id, p.name AS parent_name, b.amount_minor, b.revision "
+                + "FROM manual_categories c LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
+                + "LEFT JOIN monthly_category_budgets b ON b.owner_id = c.owner_id AND b.category_id = c.id AND b.budget_month = ? "
+                + "WHERE c.owner_id = ? ORDER BY c.name, c.id",
+                (rs, row) -> new Budget(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class),
+                        rs.getString("parent_name"), rs.getObject("amount_minor", Long.class), rs.getObject("revision", Long.class)),
+                Date.valueOf(month.atDay(1)), owner);
+    }
+
+    public List<Refund> findRefunds(String owner, YearMonth month) {
+        return jdbc.query("SELECT r.id, r.original_id, r.occurred_on, r.original_description, r.amount_minor, r.category_id, c.name, c.parent_id, p.name, r.voided_at IS NOT NULL, r.original_date, r.original_amount_minor, r.original_kind FROM manual_refunds r LEFT JOIN manual_categories c ON c.owner_id = r.owner_id AND c.id = r.category_id LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id WHERE r.owner_id = ? AND r.occurred_on >= ? AND r.occurred_on < ? ORDER BY r.occurred_on DESC, r.id", (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDate(3).toLocalDate(), rs.getString(4), rs.getLong(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getBoolean(10), rs.getDate(11).toLocalDate(), rs.getLong(12), rs.getString(13)), owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
     }
 
     @org.springframework.transaction.annotation.Transactional
     public boolean delete(UUID id, String owner) {
+        var locked = jdbc.query("SELECT id FROM manual_transactions WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE", (rs, row) -> rs.getObject(1, UUID.class), id, owner);
+        if (locked.isEmpty()) return false;
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        boolean linkedInstallment = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id));
+        if (linkedInstallment) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         int updated = jdbc.update("UPDATE manual_transactions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ? AND deleted_at IS NULL", id, owner);
         if (updated == 0) return false;
         jdbc.update("UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp()) "
@@ -50,5 +79,27 @@ public class LedgerRepository {
         return true;
     }
 
-    public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status) { }
+    @org.springframework.transaction.annotation.Transactional
+    public boolean update(UUID id, String owner, long revision, LocalDate date, String description,
+            long amountMinor, Transaction.Kind kind) {
+        List<Long> revisions = jdbc.query("SELECT revision FROM manual_transactions "
+                + "WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE",
+                (rs, row) -> rs.getLong("revision"), id, owner);
+        if (revisions.isEmpty()) return false;
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        boolean linked = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_links "
+                + "WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id, owner, id));
+        if (revisions.get(0) != revision || linked || revision == Long.MAX_VALUE) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        }
+        jdbc.update("UPDATE manual_transactions SET occurred_on = ?, description = ?, amount_minor = ?, kind = ?, revision = revision + 1 "
+                + "WHERE id = ? AND owner_id = ?", Date.valueOf(date), description, amountMinor, kind.name(), id, owner);
+        return true;
+    }
+
+    public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
+            String categoryName, UUID parentCategoryId, String parentCategoryName) { }
+    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) { }
+    public record Refund(UUID id, UUID originalId, LocalDate date, String originalDescription, long amountMinor, UUID categoryId, String categoryName, UUID parentCategoryId, String parentCategoryName, boolean voided, LocalDate originalDate, long originalAmountMinor, String originalKind) { @Override public String toString() { return "Refund[redacted]"; } }
 }

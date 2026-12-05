@@ -10,9 +10,19 @@ public record MonthlyTotals(YearMonth month, Currency currency, long expensesMin
     public MonthlyTotals {
         Objects.requireNonNull(month, "month");
         Objects.requireNonNull(currency, "currency");
-        if (expensesMinor < 0 || incomeMinor < 0) {
-            throw new IllegalArgumentException("totals must not be negative");
+        if (incomeMinor < 0) {
+            throw new IllegalArgumentException("income must not be negative");
         }
+    }
+
+    public static MonthlyTotals calculateWithRefunds(YearMonth month, Currency currency, List<Transaction> transactions, List<Long> refunds) {
+        MonthlyTotals gross = calculate(month, currency, transactions);
+        long expenses = gross.expensesMinor();
+        for (Long refund : Objects.requireNonNull(refunds, "refunds")) {
+            if (refund == null || refund <= 0) throw new IllegalArgumentException("refund must be positive");
+            expenses = Math.subtractExact(expenses, refund);
+        }
+        return new MonthlyTotals(month, currency, expenses, gross.incomeMinor());
     }
 
     public static MonthlyTotals calculate(YearMonth month, Currency currency, List<Transaction> transactions) {

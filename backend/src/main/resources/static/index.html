@@ -34,22 +34,168 @@
     </header>
     <main>
       <div class="page-heading">
-        <div><div class="eyebrow"><span class="dot"></span> VISÃO GERAL</div><h1>Seu dinheiro, com clareza<span class="accent">.</span></h1><p>Um olhar simples sobre seus movimentos do mês.</p></div>
-        <label class="month-control" for="month"><span>MÊS DE REFERÊNCIA</span><input id="month" type="month" required></label>
+        <div><div class="eyebrow"><span class="dot"></span> VISÃO GERAL</div><h1>Seu dinheiro, com clareza<span class="accent">.</span></h1><p>Um olhar simples sobre seus movimentos do mês.</p><a class="quick-add" href="#description">Adicionar lançamento</a></div>
+        <div class="month-navigation" role="group" aria-label="Navegação por mês">
+          <button id="previous-month" class="month-arrow" type="button" aria-label="Mês anterior">‹</button>
+          <label class="month-control" for="month"><span>MÊS DE REFERÊNCIA</span><input id="month" type="month" min="0001-01" max="9998-12" required></label>
+          <button id="next-month" class="month-arrow" type="button" aria-label="Próximo mês">›</button>
+        </div>
       </div>
       <div id="global-message" class="message global-message" role="alert" hidden></div>
       <section class="summary-grid" aria-label="Resumo do mês">
-        <article class="summary-card main-card"><div class="card-top"><span>GASTOS DO MÊS</span><span class="card-icon" aria-hidden="true">↗</span></div><strong id="expenses">—</strong><p>Lançamentos manuais confirmados</p><div class="card-foot">Por data da compra <span aria-hidden="true">↗</span></div></article>
+        <article class="summary-card main-card"><div class="card-top"><span>GASTO LÍQUIDO DO MÊS</span><span class="card-icon" aria-hidden="true">↗</span></div><strong id="expenses">—</strong><p>Compras e despesas, menos estornos manuais</p><div class="card-foot">Pela data de cada registro <span aria-hidden="true">↗</span></div></article>
         <article class="summary-card"><div class="card-top"><span>RECEITAS DO MÊS</span><span class="soft-icon" aria-hidden="true">↙</span></div><strong id="income">—</strong><p>Lançamentos manuais confirmados</p><div class="card-foot">Neste mês</div></article>
-        <article class="summary-card"><div class="card-top"><span>SALDO ATUAL</span><span class="soft-icon" aria-hidden="true">◌</span></div><strong class="unavailable">Indisponível</strong><p>Conecte uma fonte de saldo quando estiver disponível.</p><div class="card-foot muted">Não informado</div></article>
-        <article class="summary-card"><div class="card-top"><span>FATURA ATUAL</span><span class="soft-icon" aria-hidden="true">▤</span></div><strong class="unavailable">Indisponível</strong><p>Acompanhar faturas ainda não está disponível.</p><div class="card-foot muted">Não informado</div></article>
+        <article class="summary-card"><div class="card-top"><span>SALDOS DAS CONTAS</span><span class="soft-icon" aria-hidden="true">◌</span></div><strong class="unavailable">Por conta</strong><p>Consulte ou informe manualmente o saldo de cada conta ou carteira.</p><a class="card-foot" href="#accounts-heading">Ver contas e carteiras</a></article>
+        <article class="summary-card"><div class="card-top"><span>FATURAS</span><span class="soft-icon" aria-hidden="true">▤</span></div><strong class="unavailable">Por cartão</strong><p>Consulte as faturas informadas manualmente.</p><a class="card-foot" href="#invoice-due-heading">Ver faturas por vencimento</a></article>
       </section>
       <div class="info-strip"><span class="info-icon" aria-hidden="true">i</span><p><strong>Por enquanto, seus lançamentos são manuais.</strong> Nenhum banco está conectado. Os totais mostram apenas os itens registrados aqui e podem não refletir todos os seus gastos.</p></div>
+      <section class="panel category-report" aria-labelledby="evolution-heading">
+        <h2 id="evolution-heading">Evolução mensal</h2>
+        <p>Receitas e gastos líquidos dos registros manuais, incluindo estornos em suas datas. Transferências, pagamentos, investimentos e previsões não entram nos totais. A ausência de registros não comprova ausência de movimentos fora do aplicativo.</p>
+        <form id="evolution-form" class="report-controls">
+        <label for="evolution-start">Mês inicial</label><input id="evolution-start" type="month" min="0001-01" max="9998-12">
+        <label for="evolution-end">Mês final</label><input id="evolution-end" type="month" min="0001-01" max="9998-12">
+        <button type="submit" id="evolution-load" class="text-button">Consultar período</button></form><p>Escolha até 12 meses, incluindo início e fim.</p>
+        <p id="evolution-status" role="status"></p><ul id="evolution-list" aria-label="Evolução mensal de receitas e gastos líquidos"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="category-report-heading">
+        <h2 id="category-report-heading">Gastos por categoria</h2>
+        <p>Despesas e compras registradas no mês, menos estornos datados neste mês. Os filtros da lista não alteram este resumo; o líquido pode ser negativo.</p>
+        <p id="category-report-status" role="status"></p>
+        <p id="category-report-empty" hidden>Nenhum gasto líquido por categoria neste mês.</p>
+        <ul id="category-report-list" class="category-list"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="budget-heading">
+        <h2 id="budget-heading">Orçamento do mês</h2>
+        <p>Gasto líquido manual por categoria, incluindo compras e estornos datados no mês. O limite de uma categoria principal cobre apenas seus lançamentos diretos. Subcategorias têm limites próprios; diferença para o limite não é saldo disponível.</p>
+        <p id="budget-status" role="status"></p>
+        <section id="budget-recovery" aria-labelledby="budget-recovery-heading" hidden>
+          <h3 id="budget-recovery-heading">Retomar orçamento não confirmado</h3>
+          <p id="budget-recovery-context"></p>
+          <p>Informe novamente o mesmo valor ou escolha remoção. Dados diferentes serão recusados; também é possível cancelar em Novo lançamento.</p>
+          <button type="button" id="budget-recovery-load" class="text-button">Carregar rascunho reservado</button>
+          <form id="budget-recovery-form" class="report-controls">
+            <label for="budget-recovery-action">Ação anterior</label><select id="budget-recovery-action"><option value="set">Definir limite</option><option value="remove">Remover limite</option></select>
+            <label for="budget-recovery-amount">Valor anterior em reais</label><input id="budget-recovery-amount" inputmode="decimal">
+            <button type="submit" class="button primary">Reenviar operação</button>
+          </form><p id="budget-recovery-message" role="status"></p>
+        </section>
+        <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
+        <ul id="budget-list" class="category-list"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="goal-heading">
+        <h2 id="goal-heading">Metas financeiras manuais</h2>
+        <p>Alvo e progresso são informados manualmente em BRL, sem vínculo com contas ou saldos. Um prazo vencido não significa que a meta foi atingida. Progresso vazio é desconhecido, diferente de zero.</p>
+        <form id="goal-form" class="report-controls">
+          <label for="goal-name">Nome</label><input id="goal-name" maxlength="120" required>
+          <label for="goal-target">Alvo (R$)</label><input id="goal-target" inputmode="decimal" required>
+          <label for="goal-deadline">Prazo opcional</label><input id="goal-deadline" type="date" min="0001-01-01" max="9998-12-31">
+          <label for="goal-progress">Progresso manual (R$, opcional)</label><input id="goal-progress" inputmode="decimal">
+          <label for="goal-progress-date">Data do progresso informado</label><input id="goal-progress-date" type="date" min="0001-01-01" max="9998-12-31">
+          <button type="submit" class="button primary" id="goal-submit">Adicionar meta</button>
+          <button type="button" class="text-button" id="goal-cancel-edit">Limpar formulário</button>
+        </form>
+        <p id="goal-status" role="status"></p><p>Se uma operação estiver pendente, acesse <a href="#add-heading">Novo lançamento</a> para cancelá-la.</p>
+        <ul id="goal-list" aria-label="Metas financeiras"></ul>
+        <section id="goal-history" aria-labelledby="goal-history-heading" hidden>
+          <h3 id="goal-history-heading">Histórico da meta</h3>
+          <p>Cada registro mostra os dados informados naquela revisão. O horário de registro está em UTC; prazo e data de progresso são datas civis. Operações antigas com resultado desconhecido podem não ser detectadas após sair ou recarregar.</p>
+          <p id="goal-history-status" role="status"></p>
+          <ul id="goal-history-list" aria-label="Revisões da meta"></ul>
+          <button type="button" id="goal-history-prev" class="text-button" disabled>Revisões mais recentes</button>
+          <button type="button" id="goal-history-next" class="text-button" disabled>Revisões mais antigas</button>
+          <button type="button" id="goal-history-close" class="text-button">Fechar histórico</button>
+        </section>
+      </section>
+      <section class="panel category-report" aria-labelledby="refund-heading">
+        <h2 id="refund-heading">Estornos manuais</h2>
+        <p>Vincule o estorno a uma despesa ou compra existente; o valor total estornado não pode superar o original. O estorno reduz o gasto na data informada, pode deixar o mês negativo e não é receita. Estornos desfeitos permanecem no histórico e não afetam o total. Não altera saldo, parcelas, fatura ou pagamento automaticamente.</p>
+        <div class="refund-controls">
+        <label for="refund-original">Despesa ou compra original</label><select id="refund-original"></select>
+        <button type="button" class="text-button" id="refund-prev" disabled>Anteriores</button><button type="button" class="text-button" id="refund-next" disabled>Mais lançamentos</button>
+        <label for="refund-date">Data do estorno</label><input id="refund-date" type="date" min="0001-01-01" max="9998-12-31">
+        <label for="refund-amount">Valor do estorno (R$)</label><input id="refund-amount" type="text" inputmode="decimal" aria-describedby="refund-amount-help"><small id="refund-amount-help">Edite o valor antes de cada novo registro.</small>
+        <button type="button" id="refund-submit" class="button primary" disabled>Registrar estorno</button>
+        </div>
+        <p>Se uma operação ficar pendente, acesse a seção <a href="#add-heading">Novo lançamento</a> e use o botão Cancelar operação não confirmada.</p>
+        <p id="refund-status" role="status"></p><ul id="refund-list" aria-label="Estornos do mês"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="invoice-due-heading">
+        <h2 id="invoice-due-heading">Faturas por vencimento</h2>
+        <p>Faturas manuais com vencimento no mês selecionado. Valores individuais informados; a cobertura e a quitação são desconhecidas. Esta lista não altera gastos e pode estar incompleta.</p>
+        <p id="invoice-due-status" role="status"></p>
+        <ul id="invoice-due-list" class="category-list"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="invoice-heading">
+        <h2 id="invoice-heading">Cartões e faturas manuais</h2>
+        <p>Informe somente apelidos de cartão, sem números ou credenciais. Período, vencimento e valor são informados manualmente; compras e pagamentos vinculados podem estar incompletos. Valor desconhecido é diferente de zero. Pagamentos vinculados não comprovam quitação nem saldo. Para editar ou excluir um lançamento vinculado, desvincule-o antes.</p>
+        <button type="button" class="text-button" id="invoice-refresh">Atualizar cartões e faturas</button>
+        <button type="button" class="text-button" id="invoice-cancel-pending" hidden>Cancelar tentativa pendente</button>
+        <button type="button" class="text-button" id="invoice-retry-delete" hidden>Repetir desvinculação pendente</button>
+        <p id="invoice-status" role="status"></p>
+        <form id="card-form" class="entry-form">
+          <label for="card-name">Apelido do cartão</label><input id="card-name" maxlength="120" required>
+          <button type="submit" class="button primary">Adicionar cartão</button>
+        </form>
+        <form id="invoice-form" class="entry-form">
+          <label for="invoice-card">Cartão</label><select id="invoice-card" required></select>
+          <label for="invoice-start">Início do período</label><input id="invoice-start" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-end">Fim do período</label><input id="invoice-end" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-due">Vencimento informado</label><input id="invoice-due" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="invoice-total">Valor informado (R$, deixe vazio se desconhecido)</label><input id="invoice-total" inputmode="decimal">
+          <button type="submit" class="button primary">Adicionar fatura</button>
+        </form>
+        <p id="invoice-message" class="message" role="alert"></p>
+        <ul id="invoice-list" class="category-list"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="installment-heading">
+        <h2 id="installment-heading">Compras parceladas previstas</h2>
+        <p>Parcelas são projeções separadas dos lançamentos realizados. A data informada é uma referência mensal, não o vencimento da fatura. O restante em centavos é distribuído nas primeiras parcelas; meses curtos usam o último dia. Vincule uma parcela a uma compra de cartão do mesmo valor já registrada no mês selecionado. O vínculo não cria lançamento nem indica pagamento de fatura. Para editar ou excluir a compra, primeiro desvincule a parcela. Ainda não é possível editar ou desativar planos.</p>
+        <button type="button" class="text-button" id="installment-refresh">Atualizar parcelas</button>
+        <button type="button" class="text-button" id="installment-resolve" hidden>Repetir desvinculação pendente</button>
+        <button type="button" class="text-button" id="installment-abort" hidden>Cancelar tentativa de vínculo pendente</button>
+        <p id="installment-status" role="status"></p>
+        <form id="installment-form" class="entry-form">
+          <label for="installment-name">Descrição</label><input id="installment-name" maxlength="120" required>
+          <label for="installment-total">Valor total (R$)</label><input id="installment-total" type="text" inputmode="decimal" required>
+          <label for="installment-count">Número de parcelas</label><input id="installment-count" type="number" min="1" max="120" required>
+          <label for="installment-date">Data de referência da primeira parcela</label><input id="installment-date" type="date" min="0001-01-01" max="9998-12-31" required>
+          <button type="submit" class="button primary" id="installment-submit">Adicionar compra</button>
+          <p id="installment-message" class="message" role="alert"></p>
+        </form>
+        <ul id="installment-list" class="category-list"></ul>
+      </section>
+      <section class="panel category-report" aria-labelledby="recurrence-heading">
+        <h2 id="recurrence-heading">Recorrências mensais</h2>
+          <p>Previsões são estimativas separadas dos lançamentos realizados. São recalculadas a partir das regras atuais, inclusive para meses passados; não são um histórico. Em meses curtos, o dia ajusta para o último dia do mês.</p>
+          <button type="button" class="text-button" id="recurrence-refresh">Atualizar previsões</button>
+        <p id="recurrence-status" role="status"></p>
+        <form id="recurrence-form" class="entry-form">
+          <label for="recurrence-name">Descrição</label><input id="recurrence-name" maxlength="120" required>
+          <label for="recurrence-kind">Tipo</label><select id="recurrence-kind"><option value="EXPENSE">Despesa prevista</option><option value="INCOME">Receita prevista</option></select>
+          <label for="recurrence-amount">Valor previsto (R$)</label><input id="recurrence-amount" type="text" maxlength="15" inputmode="decimal" required placeholder="0,00">
+          <label for="recurrence-day">Dia do mês</label><input id="recurrence-day" type="number" min="1" max="31" required>
+          <label for="recurrence-start">Primeiro mês</label><input id="recurrence-start" type="month" min="0001-01" max="9998-12" required>
+          <label for="recurrence-end">Último mês (opcional)</label><input id="recurrence-end" type="month" min="0001-01" max="9998-12">
+          <button type="submit" class="button primary" id="recurrence-submit">Adicionar recorrência</button>
+          <button type="button" class="text-button" id="recurrence-cancel" hidden>Cancelar edição</button>
+          <p id="recurrence-message" class="message" role="alert"></p>
+        </form>
+        <ul id="recurrence-list" class="category-list"></ul>
+      </section>
       <div class="content-grid">
         <section class="panel transactions-panel" aria-labelledby="transactions-heading">
           <div class="panel-heading"><div><span class="eyebrow">SEUS MOVIMENTOS</span><h2 id="transactions-heading">Lançamentos</h2><p>Organizados pela data da movimentação.</p></div><span id="count" class="count-badge">—</span></div>
+          <div class="transaction-filters">
+            <label for="search-transactions">Buscar descrição</label>
+            <input id="search-transactions" type="search" maxlength="120" autocomplete="off" placeholder="Buscar no mês">
+            <label for="filter-kind">Tipo de lançamento</label>
+            <select id="filter-kind"><option value="">Todos os tipos</option><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option><option value="CARD_PURCHASE">Compra no cartão</option><option value="OWN_TRANSFER">Transferência própria</option><option value="INVOICE_PAYMENT">Pagamento de fatura</option><option value="INVESTMENT_MOVEMENT">Movimento de investimento</option></select>
+            <p>Os totais acima consideram todos os lançamentos do mês.</p>
+          </div>
           <div id="loading" class="empty-state">Carregando lançamentos…</div>
-          <div id="empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">↗</span><strong>Seu mês começa aqui</strong><p>Adicione um lançamento para começar a acompanhar seus movimentos.</p></div>
+          <div id="empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">↗</span><strong>Nenhum lançamento nesta lista</strong><p>Os estornos do mês aparecem na seção separada acima.</p></div>
+          <div id="no-matches" class="empty-state" hidden>Nenhum lançamento corresponde aos filtros.</div>
           <ul id="transaction-list" class="transaction-list" aria-label="Lista de lançamentos"></ul>
         </section>
         <section class="panel add-panel" aria-labelledby="add-heading">
@@ -59,8 +205,59 @@
             <div class="form-row"><div><label for="amount">Valor (R$)</label><input id="amount" type="text" maxlength="15" inputmode="decimal" autocomplete="off" placeholder="0,00" required aria-describedby="amount-help"><small id="amount-help">Ex.: 25,90</small></div><div><label for="date">Data</label><input id="date" type="date" required></div></div>
             <label for="kind">Tipo</label><select id="kind" required><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option><option value="CARD_PURCHASE">Compra no cartão</option><option value="OWN_TRANSFER">Transferência entre contas próprias</option><option value="INVOICE_PAYMENT">Pagamento de fatura</option><option value="INVESTMENT_MOVEMENT">Movimento de investimento</option></select>
             <p class="form-hint">Transferências, pagamentos de fatura e investimentos não entram nos totais de gastos ou receitas.</p>
-            <button class="button primary" type="submit">Adicionar lançamento <span aria-hidden="true">＋</span></button><p id="form-message" class="message" role="alert"></p>
+            <button class="button primary" type="submit" id="submit-entry">Adicionar lançamento</button>
+              <button class="text-button" type="button" id="cancel-edit" hidden>Cancelar edição</button>
+              <button class="text-button" type="button" id="ledger-cancel-pending" hidden>Cancelar operação não confirmada</button><p id="form-message" class="message" role="alert"></p>
           </form>
+          <section class="categories-panel" aria-labelledby="csv-heading">
+            <h2 id="csv-heading">Importação manual</h2>
+            <p>Formato próprio, não compatível automaticamente com arquivos bancários. Use UTF-8, uma linha por registro e quebras LF; CRLF, aspas, vírgulas nas descrições e campos multilinha não são aceitos. Máximo: 200 linhas e 64 KiB.</p>
+            <p>Cabeçalho: <code>id,date,description,amount_minor,kind</code>. Use data AAAA-MM-DD, centavos inteiros positivos e tipo do aplicativo. Cada ID deve ser único em todos os seus arquivos e instituições e permanecer o mesmo na reimportação. IDs diferentes podem representar movimentos iguais; confira lançamentos manuais existentes para evitar duplicação.</p>
+            <label for="csv-input">Conteúdo CSV</label><textarea id="csv-input" rows="6" spellcheck="false"></textarea>
+            <button type="button" id="csv-preview" class="text-button">Conferir prévia</button>
+            <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>
+            <button type="button" id="csv-apply" class="button primary" disabled>Confirmar importação</button>
+          </section>
+          <section class="categories-panel" aria-labelledby="transfer-heading">
+            <h2 id="transfer-heading">Vínculos de transferências próprias</h2>
+            <p>Associe dois lançamentos de mesmo valor em contas diferentes. O vínculo não define origem ou destino, não cria movimentos e não altera saldos. Consulte as páginas para acessar lançamentos e vínculos mais antigos.</p>
+            <label for="transfer-first">Primeiro lançamento</label><select id="transfer-first"></select>
+            <label for="transfer-second">Segundo lançamento</label><select id="transfer-second"></select>
+            <button type="button" id="transfer-candidates-prev" class="text-button" disabled>Candidatos anteriores</button><button type="button" id="transfer-candidates-next" class="text-button" disabled>Mais candidatos</button>
+            <button type="button" id="transfer-link" class="button primary" disabled>Vincular lançamentos</button>
+            <p id="transfer-status" role="status"></p><ul id="transfer-list" aria-label="Transferências vinculadas"></ul>
+            <button type="button" id="transfer-links-prev" class="text-button" disabled>Vínculos anteriores</button><button type="button" id="transfer-links-next" class="text-button" disabled>Mais vínculos</button>
+          </section>
+          <section class="categories-panel" aria-labelledby="categories-heading">
+            <h2 id="categories-heading">Categorias</h2>
+            <section id="category-recovery" aria-labelledby="category-recovery-heading" hidden>
+              <h3 id="category-recovery-heading">Retomar categoria não confirmada</h3>
+              <p id="category-recovery-status" role="status"></p><p id="category-recovery-details"></p>
+              <button type="button" id="category-recovery-load" class="text-button">Carregar rascunho reservado</button>
+              <button type="button" id="category-recovery-retry" class="text-button" disabled>Reenviar operação</button>
+              <p>Para cancelar, acesse o botão de operação não confirmada no formulário de lançamento.</p>
+            </section>
+            <p id="categories-status" class="message" role="status"></p>
+            <form id="category-form" class="entry-form">
+              <label for="category-name">Nome da categoria</label><input id="category-name" maxlength="80" required>
+              <label for="category-parent">Categoria principal</label><select id="category-parent"><option value="">Nenhuma — criar categoria principal</option></select>
+              <button type="submit" class="button primary">Adicionar categoria</button>
+              <p id="category-message" class="message" role="alert"></p>
+            </form>
+            <ul id="category-list" class="category-list"></ul>
+          </section>
+          <section class="categories-panel" aria-labelledby="accounts-heading">
+            <h2 id="accounts-heading">Contas e carteiras</h2>
+            <p>O saldo de cada conta ainda não foi informado.</p>
+            <p id="accounts-status" class="message" role="status"></p>
+            <form id="account-form" class="entry-form">
+              <label for="account-name">Nome</label><input id="account-name" maxlength="80" required>
+              <label for="account-kind">Tipo</label><select id="account-kind"><option value="ACCOUNT">Conta</option><option value="WALLET">Carteira</option></select>
+              <button type="submit" class="button primary">Adicionar</button>
+              <p id="account-message" class="message" role="alert"></p>
+            </form>
+            <ul id="account-list" class="category-list"></ul>
+          </section>
         </section>
       </div>
       <footer><span>✳ &nbsp; Seu dinheiro merece atenção.</span><span>Clara · Organização financeira pessoal</span></footer>

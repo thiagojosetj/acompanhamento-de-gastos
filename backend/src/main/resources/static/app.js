@@ -15,12 +15,67 @@ const kinds = {
   INVESTMENT_MOVEMENT: "Movimento de investimento"
 };
 let requestVersion = 0;
+let evolutionVersion = 0;
 let authenticated = false;
 let pendingSubmission = null;
+let ledgerOwnerToken = null;
+let ledgerExternalResolved = null;
+let ledgerRefreshRequired = false;
+let editingEntry = null;
+let submissionInProgress = false;
+let categories = null;
+let accounts = null;
+let accountVersion = 0;
+const uncertainAccounts = new Set();
+const pendingAccountAssignments = new Set();
+const pendingAccountMutations = new Set();
+let categoryVersion = 0, categoryRecoveryPayload = null, categoryCreateReady = true;
+let sessionVersion = 0;
+const uncertainCategories = new Set();
+const pendingCategoryAssignments = new Set();
+const uncertainParents = new Set();
+const pendingParents = new Set();
+const pendingCategoryMutations = new Set();
+let categoryOutcomeUnknown = false;
+const pendingBudgetMutations = new Set();
+let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
+const pendingLedgerMutations = new Set();
+let recurrenceVersion = 0;
+let editingRecurrence = null;
+let recurrencePendingCreate = null;
+let recurrenceWriting = false, recurrenceOutcomeUnknown = false;
+let installmentVersion = 0;
+let installmentPending = null;
+let installmentWriting = false;
+let installmentOwnerToken = null;
+let invoiceOwnerToken = null;
+let invoiceVersion = 0;
+let invoiceWriting = false;
+let invoiceDueVersion = 0;
+const invoiceFields = ["card-name", "invoice-card", "invoice-start", "invoice-end", "invoice-due", "invoice-total"];
+let monthTransactions = null;
 
 function localDate() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function moveMonth(offset) {
+  const input = byId("month");
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(input.value);
+  if (!match || Number(match[1]) < 1 || Number(match[1]) > 9998) {
+    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
+    return;
+  }
+  const index = Number(match[1]) * 12 + Number(match[2]) - 1 + offset;
+  if (index < 12 || index > 9998 * 12 + 11) {
+    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
+    return;
+  }
+  const year = Math.floor(index / 12);
+  const month = index % 12 + 1;
+  input.value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+  loadMonth();
 }
 
 // Parse text directly into centavos; never round a floating-point monetary value.
@@ -33,6 +88,39 @@ function parseCents(raw) {
   return Number(cents);
 }
 
+function parseBalance(raw) {
+  const value = raw.trim();
+  if (!/^-?\d+(?:[,.]\d{1,2})?$/.test(value)) throw new Error("Informe saldo como -25,90, 0 ou 25,90.");
+  const negative = value.startsWith("-");
+  const [whole, fraction = ""] = (negative ? value.slice(1) : value).split(/[,.]/);
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  if (cents > 99999999999n) throw new Error("Informe saldo dentro do limite permitido.");
+  return Number(negative ? -cents : cents);
+}
+
+function formatBalance(value) {
+  if (!Number.isSafeInteger(value)) throw new Error("Saldo recebido inválido.");
+  return value < 0 ? `- ${formatCents(-value)}` : formatCents(value);
+}
+
+function balanceInput(value) {
+  const cents = BigInt(value);
+  const absolute = cents < 0n ? -cents : cents;
+  return `${cents < 0n ? "-" : ""}${absolute / 100n},${String(absolute % 100n).padStart(2, "0")}`;
+}
+
+function validBalanceDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1 || year > 9998 || month < 1 || month > 12) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= days[month - 1];
+}
+
 function formatCents(value) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error("Valor recebido inválido.");
   const cents = BigInt(value);
@@ -40,21 +128,124 @@ function formatCents(value) {
   return `R$ ${whole},${(cents % 100n).toString().padStart(2, "0")}`;
 }
 
+function formatBigCents(cents) {
+  if (cents < 0n) throw new Error("Valor recebido inválido.");
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `R$ ${whole},${String(cents % 100n).padStart(2, "0")}`;
+}
+
+let goalVersion = 0, editingGoal = null, goalCreateReady = true;
+let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
+let transferVersion = 0;
+let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundAmountTouched = false, refundConfirmedNotice = false;
+let transferCandidates = [];
+let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
+  categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
+  byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
+  clearGoals(""); editingGoal = null; goalCreateReady = true;
+  for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
+  byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
+  clearEvolution(""); byId("evolution-start").value = ""; byId("evolution-end").value = "";
+  clearRefunds("");
+  byId("refund-amount").value = ""; byId("refund-date").value = "";
+  refundAmountTouched = false; refundConfirmedNotice = false;
+  clearTransfers("");
+  csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
+  ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
+  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
+  invoiceVersion++;
+  invoiceOwnerToken = null;
+  invoiceWriting = false;
+  invoiceFields.forEach((id) => { byId(id).disabled = false; });
+  byId("card-form").reset(); byId("invoice-form").reset();
+  byId("invoice-list").replaceChildren(); byId("invoice-card").replaceChildren();
+  byId("invoice-status").textContent = ""; byId("invoice-message").textContent = "";
+  byId("invoice-cancel-pending").hidden = true; byId("invoice-retry-delete").hidden = true;
+  installmentVersion++;
+  installmentPending = null;
+  installmentWriting = false;
+  installmentOwnerToken = null;
+  byId("installment-form").reset();
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "";
+  byId("installment-message").textContent = "";
+  byId("installment-resolve").hidden = true;
+  byId("installment-abort").hidden = true;
+  byId("installment-submit").textContent = "Adicionar compra";
+  installmentFields().forEach((field) => { byId(field).disabled = false; });
   requestVersion++;
   authenticated = false;
+  categories = null;
+  accounts = null;
+  accountVersion++;
+  uncertainAccounts.clear();
+  pendingAccountAssignments.clear();
+  pendingAccountMutations.clear();
+  byId("account-list").replaceChildren();
+  byId("account-name").value = "";
+  byId("account-message").textContent = "";
+  byId("accounts-status").textContent = "";
+  categoryVersion++;
+  sessionVersion++;
+  uncertainCategories.clear();
+  pendingCategoryAssignments.clear();
+  uncertainParents.clear();
+  pendingParents.clear();
+  pendingCategoryMutations.clear();
+  pendingBudgetMutations.clear();
+  pendingLedgerMutations.clear();
+  recurrenceVersion++;
+  editingRecurrence = null;
+  recurrencePendingCreate = null;
+  recurrenceWriting = false;
+  byId("recurrence-form").reset();
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "";
+  byId("recurrence-message").textContent = "";
+  byId("recurrence-cancel").hidden = true;
+  byId("recurrence-submit").textContent = "Adicionar recorrência";
+  ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"]
+    .forEach((field) => { byId(field).disabled = false; });
+  byId("category-list").replaceChildren();
+  byId("category-name").value = "";
+  byId("category-parent").value = "";
+  byId("category-message").textContent = "";
+  byId("categories-status").textContent = "";
+  monthTransactions = null;
+  byId("search-transactions").value = "";
+  byId("filter-kind").value = "";
+  byId("no-matches").hidden = true;
   appView.hidden = true;
   loginView.hidden = false;
   byId("transaction-list").replaceChildren();
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "";
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "";
   byId("empty").hidden = true;
   byId("loading").hidden = true;
   globalMessage.hidden = true;
   loginForm.reset();
   entryForm.reset();
+  submissionInProgress = false;
+  entryForm.querySelector("button").disabled = false;
+  ["description", "amount", "date", "kind"].forEach((id) => { byId(id).disabled = false; });
   pendingSubmission = null;
+  resetEdit();
+}
+
+function resetEdit() {
+  editingEntry = null;
+  byId("submit-entry").textContent = "Adicionar lançamento";
+  byId("cancel-edit").hidden = true;
+  byId("add-heading").textContent = "Novo lançamento";
 }
 
 function showApp() {
@@ -89,7 +280,7 @@ function renderTransactions(items) {
   const list = byId("transaction-list");
   const nodes = items.map((item) => {
     if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
-    if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED") throw new Error("Dados de lançamento inválidos.");
+    if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED" || !Number.isSafeInteger(item.revision) || item.revision < 0) throw new Error("Dados de lançamento inválidos.");
     const row = document.createElement("li");
     row.className = "transaction-item";
     const icon = document.createElement("span"); icon.className = "transaction-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.kind === "INCOME" ? "↙" : "↗";
@@ -97,27 +288,228 @@ function renderTransactions(items) {
     const name = document.createElement("div"); name.className = "transaction-name"; name.textContent = item.description;
     const meta = document.createElement("div"); meta.className = "transaction-meta"; const [year, month, day] = item.date.split("-"); meta.textContent = `${day}/${month}/${year} · ${kinds[item.kind]} · Manual`;
     details.append(name, meta);
+    const category = document.createElement("select");
+    category.className = "transaction-category";
+    category.setAttribute("aria-label", `Categoria de ${item.description}`);
+    const missingCategory = item.categoryId && categories && !categories.some((entry) => entry.id === item.categoryId);
+    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categories === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
+    for (const entry of categories || []) {
+      const option = document.createElement("option"); option.value = entry.id; option.textContent = categoryLabel(entry); category.append(option);
+    }
+    category.value = uncertainCategories.has(String(item.id)) || missingCategory ? "" : item.categoryId || "";
+    category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+    category.addEventListener("change", async () => {
+      category.disabled = true;
+      const session = sessionVersion;
+      try {
+        const success = await writeLedgerOperation("CATEGORY", {action: "CATEGORY", targetId: String(item.id), revision: item.revision, value: category.value || null});
+        if (session !== sessionVersion) return;
+        if (success) await loadMonth();
+      } catch (error) {
+        if (session !== sessionVersion) return;
+        category.value = item.categoryId || "";
+        category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+        showError(error.message || "Não foi possível confirmar a categoria.");
+      }
+    });
+    details.append(category);
+    const account = document.createElement("select");
+    account.className = "transaction-category";
+    account.setAttribute("aria-label", `Conta ou carteira de ${item.description}`);
+    const missingAccount = item.accountId && accounts && !accounts.some((entry) => entry.id === item.accountId);
+    const noAccount = document.createElement("option"); noAccount.value = "";
+    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accounts === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
+    account.append(noAccount);
+    for (const entry of accounts || []) {
+      const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; account.append(option);
+    }
+    account.value = uncertainAccounts.has(String(item.id)) || missingAccount ? "" : item.accountId || "";
+    account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+    account.addEventListener("change", async () => {
+      account.disabled = true;
+      const session = sessionVersion;
+      try {
+        const success = await writeLedgerOperation("ACCOUNT", {action: "ACCOUNT", targetId: String(item.id), revision: item.revision, value: account.value || null});
+        if (session !== sessionVersion) return;
+        if (success) await loadMonth();
+      } catch (error) {
+        if (session !== sessionVersion) return;
+        account.value = item.accountId || "";
+        account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+        showError(error.message || "Não foi possível confirmar a conta.");
+      }
+    });
+    details.append(account);
     const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
     const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
-    remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
-    row.append(icon, details, amount, remove);
+    remove.addEventListener("click", () => deleteEntry(String(item.id), item.revision, remove));
+    const edit = document.createElement("button"); edit.className = "text-button"; edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar ${item.description}`);
+    edit.addEventListener("click", () => {
+      if (submissionInProgress) return;
+      if (pendingSubmission) {
+        showError("Confira o salvamento anterior antes de editar um lançamento.");
+        return;
+      }
+      editingEntry = {id: String(item.id), revision: item.revision};
+      byId("description").value = item.description;
+      byId("amount").value = `${Math.floor(item.amountMinor / 100)},${String(item.amountMinor % 100).padStart(2, "0")}`;
+      byId("date").value = item.date;
+      byId("kind").value = item.kind;
+      byId("add-heading").textContent = "Editar lançamento";
+      byId("submit-entry").textContent = "Salvar alterações";
+      byId("cancel-edit").hidden = false;
+      byId("form-message").textContent = "";
+      byId("description").focus();
+    });
+    row.append(icon, details, amount, edit, remove);
     return row;
   });
   list.replaceChildren(...nodes);
-  byId("empty").hidden = items.length !== 0;
-  byId("count").textContent = `${items.length} ${items.length === 1 ? "item" : "itens"}`;
+  byId("empty").hidden = monthTransactions === null || monthTransactions.length !== 0;
+  byId("no-matches").hidden = monthTransactions === null || monthTransactions.length === 0 || items.length !== 0;
+  const suffix = items.length === 1 ? "item" : "itens";
+  byId("count").textContent = monthTransactions && items.length !== monthTransactions.length
+    ? `${items.length} de ${monthTransactions.length} itens`
+    : `${items.length} ${suffix}`;
+}
+
+function applyTransactionFilters() {
+  if (monthTransactions === null) return;
+  const query = byId("search-transactions").value.trim().toLocaleLowerCase("pt-BR");
+  const kind = byId("filter-kind").value;
+  const filtered = monthTransactions.filter((item) =>
+    item.description.toLocaleLowerCase("pt-BR").includes(query) && (!kind || item.kind === kind)
+  );
+  renderTransactions(filtered);
+}
+
+function renderCategoryReport(groups, expensesMinor) {
+  if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
+  let total = 0n;
+  const nodes = groups.map((group) => {
+    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
+        || (group.categoryId === null && (group.categoryName !== null || group.parentId !== null || group.parentName !== null))
+        || (group.categoryId !== null && (typeof group.categoryId !== "string" || typeof group.categoryName !== "string"))
+        || (group.parentId === null && group.parentName !== null)
+        || (group.parentId !== null && (typeof group.parentId !== "string" || typeof group.parentName !== "string"))) {
+      throw new Error("Relatório de categorias inválido.");
+    }
+    total += BigInt(group.amountMinor);
+    const row = document.createElement("li"); row.className = "category-report-item";
+    const label = document.createElement("span");
+    label.textContent = group.categoryId === null ? "Não categorizado" : group.parentId === null
+      ? group.categoryName : `${group.parentName} / ${group.categoryName}`;
+    const value = document.createElement("strong"); value.textContent = formatBalance(group.amountMinor);
+    row.append(label, value);
+    return row;
+  });
+  if (total !== BigInt(expensesMinor)) throw new Error("Relatório de categorias não corresponde ao total do mês.");
+  byId("category-report-list").replaceChildren(...nodes);
+  byId("category-report-empty").hidden = groups.length !== 0;
+  byId("category-report-status").textContent = "";
+}
+
+function markCategoryReportUncertain() {
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "Classificação de categorias não confirmada. Atualize o mês.";
+  markBudgetUncertain();
+}
+
+function markBudgetUncertain() {
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "Orçamento ou gastos não confirmados. Atualize o mês.";
+}
+
+function renderBudgets(budgets, groups, month) {
+  if (!Array.isArray(budgets)) throw new Error("Orçamentos indisponíveis.");
+  const amounts = new Map(groups.filter((group) => group.categoryId !== null).map((group) => [group.categoryId, group.amountMinor]));
+  const nodes = budgets.map((budget) => {
+    if (typeof budget.categoryId !== "string" || typeof budget.categoryName !== "string"
+        || (budget.parentId === null && budget.parentName !== null)
+        || (budget.parentId !== null && (typeof budget.parentId !== "string" || typeof budget.parentName !== "string"))
+        || (budget.amountMinor !== null && (!Number.isSafeInteger(budget.amountMinor) || budget.amountMinor < 0 || budget.amountMinor > 99999999999))
+        || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
+        || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
+    const spent = amounts.get(budget.categoryId) || 0;
+    const label = budget.parentId === null ? budget.categoryName : `${budget.parentName} / ${budget.categoryName}`;
+    const row = document.createElement("li"); row.className = "category-item";
+    const text = document.createElement("span");
+    const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
+    let comparison = "";
+    if (budget.amountMinor !== null) {
+      const remaining = BigInt(budget.amountMinor) - BigInt(spent);
+      comparison = remaining < 0n ? ` · Acima do limite em ${formatBigCents(-remaining)}`
+        : remaining === 0n ? " · Limite atingido" : spent < 0 ? ` · Diferença matemática para o limite ${formatBigCents(remaining)}` : ` · Restam ${formatBigCents(remaining)}`;
+    }
+    text.textContent = `${label} · Gasto líquido ${formatBalance(spent)} · ${limit}${comparison}`;
+    const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
+    set.setAttribute("aria-label", `Definir orçamento de ${label}`);
+    set.addEventListener("click", async () => {
+      const raw = window.prompt("Limite mensal em reais (zero é permitido)", budget.amountMinor === null ? "" : balanceInput(budget.amountMinor));
+      if (raw === null) return;
+      let amountMinor;
+      try {
+        amountMinor = parseBalance(raw);
+        if (amountMinor < 0) throw new Error("Informe um limite igual ou maior que zero.");
+      } catch (error) { byId("budget-status").textContent = error.message; return; }
+      await saveBudget(month, budget.categoryId, amountMinor, budget.revision);
+    });
+    const clear = document.createElement("button"); clear.type = "button"; clear.className = "text-button"; clear.textContent = "Remover limite";
+    clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
+    clear.hidden = budget.amountMinor === null;
+    clear.addEventListener("click", async () => {
+      if (window.confirm("Remover este limite mensal?")) await saveBudget(month, budget.categoryId, null, budget.revision);
+    });
+    row.append(text, set, clear);
+    return row;
+  });
+  byId("budget-list").replaceChildren(...nodes);
+  byId("budget-empty").hidden = budgets.length !== 0;
+  byId("budget-status").textContent = "";
+}
+
+async function saveBudget(month, categoryId, amountMinor, revision) {
+  const session = sessionVersion;
+  byId("budget-status").textContent = "Confirmando orçamento…";
+  try {
+    const ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
+    if (session !== sessionVersion) return;
+    if (ok) await loadMonth();
+    else { markBudgetUncertain(); byId("budget-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; }
+  } catch (error) { if (session === sessionVersion) { markBudgetUncertain(); byId("budget-status").textContent = error.message || "Orçamento não confirmado."; } }
 }
 
 async function loadMonth() {
   const version = ++requestVersion;
+  clearEvolution("Carregando evolução…");
+  clearRefunds("Carregando estornos…");
+  clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
+  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "Carregando faturas por vencimento…";
+  invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Carregando faturas…";
+  installmentVersion++;
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "Carregando parcelas…";
+  recurrenceVersion++;
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "Carregando previsões…";
+  monthTransactions = null;
   globalMessage.hidden = true;
   byId("loading").hidden = false;
   byId("empty").hidden = true;
+  byId("no-matches").hidden = true;
   byId("transaction-list").replaceChildren();
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "Carregando resumo…";
+  byId("budget-list").replaceChildren();
+  byId("budget-empty").hidden = true;
+  byId("budget-status").textContent = "Carregando orçamento…";
   try {
     const response = await fetch(`/api/transactions?month=${encodeURIComponent(month)}`, {cache: "no-store"});
     if (version !== requestVersion) return;
@@ -126,14 +518,124 @@ async function loadMonth() {
     const data = await response.json();
     if (version !== requestVersion) return;
     if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
-    const expenses = formatCents(data.expensesMinor);
+    if (typeof data.ownerToken !== "string" || !/^[0-9a-f-]{36}$/.test(data.ownerToken)) throw new Error("Não foi possível confirmar o proprietário dos dados.");
+    ledgerOwnerToken = data.ownerToken;
+    const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
+    const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
+    if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE|CATEGORY_CREATE|CATEGORY_RENAME|CATEGORY_DELETE|CATEGORY_PARENT):[0-9a-f-]{36}:[0-9a-f]{96}|BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+))$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    byId("ledger-cancel-pending").hidden = !pending;
+    byId("category-recovery").hidden = !(pending && /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending));
+    if (byId("category-recovery").hidden) { categoryRecoveryPayload=null; byId("category-recovery-details").textContent=""; byId("category-recovery-retry").disabled=true; }
+    byId("budget-recovery").hidden = !(pending && pending.startsWith("BUDGET_SET:"));
+    if (pending && pending.startsWith("BUDGET_SET:")) { const parts = pending.split(":"); byId("budget-recovery-context").textContent = `Mês ${parts[3]} · categoria ${parts[4]} · revisão ${parts[5] === "n" ? "inicial" : parts[5]}.`; }
+    if (pending) {
+      const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
+      if (version !== requestVersion) return;
+      if (receipt.status === 401) { showLogin(); return; }
+      if (receipt.ok) {
+        const result = await receipt.json();
+        if (version !== requestVersion) return;
+        if (!["APPLIED", "CANCELED"].includes(result.status) || (result.status === "APPLIED" && !["CREATE","EDIT","DELETE","CATEGORY","ACCOUNT","IMPORT","TRANSFER_LINK","TRANSFER_UNLINK","ACCOUNT_CREATE","ACCOUNT_EDIT","ACCOUNT_DELETE","ACCOUNT_BALANCE","REFUND_CREATE","REFUND_DELETE","GOAL_CREATE","GOAL_UPDATE","BUDGET_SET","CATEGORY_CREATE","CATEGORY_RENAME","CATEGORY_DELETE","CATEGORY_PARENT"].includes(result.action))) throw new Error("Recibo inválido.");
+        if (!navigator.locks) throw new Error("Não foi possível verificar a operação pendente.");
+        if (result.status === "APPLIED" && result.action !== pending.split(":")[0]) {
+          let cleared = false;
+          await navigator.locks.request("gastos-ledger-operation", async () => {
+            const stored = localStorage.getItem(ledgerKey);
+            if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
+            if (stored === pending) localStorage.removeItem(ledgerKey);
+            if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
+            cleared = true;
+          });
+          if (cleared && version === requestVersion) {
+            byId("form-message").textContent = "Identificador já usado por outra operação. Confira os dados e envie novamente.";
+            await loadMonth();
+          }
+          return;
+        }
+        let sameForm = false, formSnapshot = null;
+        if (result.status === "APPLIED" && result.action === "CREATE") {
+          try { const body = currentLedgerCreatePayload(); formSnapshot = JSON.stringify(body); sameForm = await ledgerCommitment(pending.split(":")[1], body) === pending.split(":")[2]; } catch (error) { /* Preserve incomplete input. */ }
+        }
+        if (result.status === "APPLIED" && result.action === "ACCOUNT_CREATE") {
+          const body = currentAccountCreatePayload(); formSnapshot = JSON.stringify(body);
+          if (body.name.trim() && body.name.trim().length <= 80 && ["ACCOUNT", "WALLET"].includes(body.kind)) {
+            const commitment = await accountCommitment(pending.split(":")[1], body, sessionVersion, ledgerOwnerToken, false);
+            if (commitment.slice(0, 32) !== pending.split(":")[2].slice(0, 32)) throw new Error("Chave de confirmação indisponível; preserve a operação pendente.");
+            sameForm = commitment === pending.split(":")[2];
+          }
+        }
+        if (result.status === "APPLIED" && result.action === "CATEGORY_CREATE") { categoryCreateReady = false; byId("category-message").textContent = "Categoria anterior confirmada. Altere os dados antes de criar outra."; }
+        if (result.status === "APPLIED" && result.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta anterior confirmada. Altere os dados antes de registrar outra."; }
+        if (result.status === "APPLIED" && result.action === "REFUND_CREATE") { refundAmountTouched = false; refundConfirmedNotice = true; }
+        let cleared = false;
+        await navigator.locks.request("gastos-ledger-operation", async () => {
+          const stored = localStorage.getItem(ledgerKey);
+          if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
+          if (sameForm) { try { if (result.action === "CREATE" && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) byId("account-name").value = ""; } catch (error) { /* Preserve changed input. */ } }
+          if (stored === pending) localStorage.removeItem(ledgerKey);
+          if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
+          cleared = true;
+        });
+        if (cleared && version === requestVersion) { byId("form-message").textContent = result.status === "CANCELED" ? "Operação anterior cancelada." : "Operação anterior confirmada. Confira os lançamentos."; await loadMonth(); return; }
+        return;
+      }
+      if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
+      showApp(); markCategoryReportUncertain();
+      if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
+      if (/^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending)) loadCategoryReservation();
+      if (pending.startsWith("GOAL_UPDATE:")) loadGoals(true);
+      byId("form-message").textContent = "Operação não confirmada. Repita os mesmos dados ou cancele a operação pendente; totais estão indisponíveis.";
+      return;
+    }
+    ledgerRefreshRequired = false;
+    const expenses = formatBalance(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
-    renderTransactions(data.transactions);
+    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
+      markCategoryReportUncertain();
+    } else {
+      renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+    }
+    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingBudgetMutations.size || pendingLedgerMutations.size) {
+      markBudgetUncertain();
+    } else {
+      renderBudgets(data.budgets, data.expensesByCategory, month);
+    }
+    if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
+    monthTransactions = data.transactions;
+    renderTransactions(monthTransactions);
+    for (const id of uncertainCategories) {
+      if (!pendingCategoryAssignments.has(id)) uncertainCategories.delete(id);
+    }
+    for (const id of uncertainAccounts) {
+      if (!pendingAccountAssignments.has(id)) uncertainAccounts.delete(id);
+    }
+    applyTransactionFilters();
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
+    if (!byId("evolution-start").value) byId("evolution-start").value = month;
+    if (!byId("evolution-end").value) byId("evolution-end").value = month;
+    loadEvolution();
+    loadCategories();
+    loadAccounts();
+    loadGoals();
+    loadTransfers();
+    if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
+    else clearRefunds("Estornos indisponíveis. Atualize o mês.");
+    loadRecurrences(month);
+    loadInstallments();
+    loadInvoices();
   } catch (error) {
     if (version === requestVersion) {
+      monthTransactions = null;
+      byId("category-report-list").replaceChildren();
+      byId("category-report-empty").hidden = true;
+      byId("category-report-status").textContent = "";
+      byId("budget-list").replaceChildren();
+      byId("budget-empty").hidden = true;
+      byId("budget-status").textContent = "";
+      byId("recurrence-status").textContent = "Previsões indisponíveis.";
+      invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -141,6 +643,1176 @@ async function loadMonth() {
     if (version === requestVersion) byId("loading").hidden = true;
   }
 }
+
+function clearEvolution(message) {
+  evolutionVersion++; byId("evolution-list").replaceChildren(); byId("evolution-status").textContent = message;
+}
+
+function evolutionMonths(start, end) {
+  const pattern = /^(\d{4})-(0[1-9]|1[0-2])$/;
+  const a = pattern.exec(start), b = pattern.exec(end);
+  if (!a || !b || +a[1] < 1 || +a[1] > 9998 || +b[1] < 1 || +b[1] > 9998) throw new Error("Informe meses válidos entre 0001 e 9998.");
+  const first = (+a[1] - 1) * 12 + +a[2] - 1, last = (+b[1] - 1) * 12 + +b[2] - 1;
+  if (last < first || last - first > 11) throw new Error("Escolha um período em ordem de até 12 meses.");
+  return Array.from({length: last - first + 1}, (_, i) => `${String(Math.floor((first + i) / 12) + 1).padStart(4, "0")}-${String((first + i) % 12 + 1).padStart(2, "0")}`);
+}
+
+function evolutionAmount(value, income = false) {
+  if (typeof value !== "string" || !/^(?:0|-?[1-9]\d{0,18})$/.test(value)) throw new Error("Valor de evolução inválido.");
+  const cents = BigInt(value);
+  if (cents < -9223372036854775808n || cents > 9223372036854775807n || (income && cents < 0n)) throw new Error("Valor de evolução fora do intervalo.");
+  return cents < 0n ? `- ${formatBigCents(-cents)}` : formatBigCents(cents);
+}
+
+async function loadEvolution() {
+  const version = ++evolutionVersion, ledgerVersion = requestVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  const start = byId("evolution-start").value, end = byId("evolution-end").value;
+  byId("evolution-list").replaceChildren();
+  let expected;
+  try { expected = evolutionMonths(start, end); }
+  catch (error) { byId("evolution-status").textContent = error.message; return; }
+  if (!owner || ledgerHasPendingOperation() || pendingLedgerMutations.size) { byId("evolution-status").textContent = "Evolução indisponível até confirmar a operação e atualizar o mês."; return; }
+  byId("evolution-status").textContent = "Carregando evolução…";
+  const current = () => version === evolutionVersion && ledgerVersion === requestVersion && session === sessionVersion && owner === ledgerOwnerToken && start === byId("evolution-start").value && end === byId("evolution-end").value;
+  const stale = () => {
+    if (current() && !ledgerHasPendingOperation()) return false;
+    if (version === evolutionVersion && session === sessionVersion) clearEvolution("Evolução não confirmada. Atualize o mês e consulte novamente.");
+    return true;
+  };
+  try {
+    const response = await fetch(`/api/evolution?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`, {cache: "no-store"});
+    if (stale()) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Evolução indisponível ou valor fora do intervalo suportado.");
+    const report = await response.json();
+    if (stale()) return;
+    if (report.start !== start || report.end !== end || report.currency !== "BRL" || !Array.isArray(report.months) || report.months.length !== expected.length) throw new Error("Resposta de evolução inválida.");
+    const rows = report.months.map((item, index) => {
+      if (item.month !== expected[index] || typeof item.hasRecords !== "boolean") throw new Error("Resposta de evolução inválida.");
+      const row = document.createElement("li");
+      if (!item.hasRecords) {
+        if (item.expensesMinor !== null || item.incomeMinor !== null) throw new Error("Resposta de evolução inválida.");
+        row.textContent = `${item.month} · Sem movimentos ativos registrados; cobertura desconhecida.`;
+      } else row.textContent = `${item.month} · Gasto líquido ${evolutionAmount(item.expensesMinor)} · Receita ${evolutionAmount(item.incomeMinor, true)} · registros manuais`;
+      return row;
+    });
+    byId("evolution-list").replaceChildren(...rows);
+    byId("evolution-status").textContent = "Valores apenas dos registros manuais; cobertura externa desconhecida.";
+  } catch (error) { if (!stale()) clearEvolution(error.message || "Evolução indisponível."); }
+}
+
+for (const id of ["evolution-start", "evolution-end"]) {
+  byId(id).addEventListener("input", () => clearEvolution("Período alterado. Consulte novamente."));
+  byId(id).addEventListener("change", () => clearEvolution("Período alterado. Consulte novamente."));
+}
+byId("evolution-form").addEventListener("submit", (event) => { event.preventDefault(); return loadEvolution(); });
+
+function clearRefunds(message) {
+  refundVersion++; refundOffset = 0; refundCandidates = [];
+  byId("refund-original").replaceChildren(); byId("refund-list").replaceChildren();
+  byId("refund-submit").disabled = true; byId("refund-prev").disabled = true; byId("refund-next").disabled = true;
+  byId("refund-status").textContent = message;
+}
+
+function renderRefunds(refunds) {
+  const session = sessionVersion;
+  const rows = refunds.map((refund) => {
+    if (typeof refund.id !== "string" || typeof refund.originalId !== "string" || typeof refund.originalDescription !== "string" || !validBalanceDate(refund.date) || !validBalanceDate(refund.originalDate) || !Number.isSafeInteger(refund.amountMinor) || refund.amountMinor < 1 || !Number.isSafeInteger(refund.originalAmountMinor) || refund.originalAmountMinor < 1 || !["EXPENSE", "CARD_PURCHASE"].includes(refund.originalKind) || typeof refund.voided !== "boolean") throw new Error("Lista de estornos inválida.");
+    const row = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+    label.textContent = `${refund.date} · Estorno ${formatCents(refund.amountMinor)}${refund.voided ? " · Desfeito, não afeta o total" : ""} · original ${refund.originalDate}, ${refund.originalDescription}, ${formatCents(refund.originalAmountMinor)} · lançamento ${refund.originalId}`;
+    button.type = "button"; button.textContent = "Desfazer estorno"; button.hidden = refund.voided;
+    button.addEventListener("click", async () => {
+      const version = refundVersion; button.disabled = true;
+      try { const ok = await writeLedgerOperation("REFUND_DELETE", {action: "REFUND_DELETE", refundId: refund.id}); if (session !== sessionVersion) return; if (ok) await loadMonth(); else byId("refund-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente."; }
+      catch (error) { if (session === sessionVersion) { byId("refund-status").textContent = error.message || "Não foi possível desfazer o estorno."; try { if (version === refundVersion && !ledgerHasPendingOperation()) button.disabled = false; } catch (ignored) { /* Refresh if state is unavailable. */ } } }
+    });
+    row.append(label, button); return row;
+  });
+  byId("refund-list").replaceChildren(...rows);
+}
+
+async function loadRefundCandidates() {
+  const version = ++refundVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  if (ledgerHasPendingOperation()) return;
+  try {
+    const response = await fetch(`/api/refunds/candidates?offset=${refundOffset}`, {cache: "no-store"});
+    if (version !== refundVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Candidatos de estorno indisponíveis.");
+    const page = await response.json();
+    if (version !== refundVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!Array.isArray(page.candidates) || typeof page.more !== "boolean") throw new Error("Candidatos de estorno inválidos.");
+    refundCandidates = page.candidates;
+    const select = byId("refund-original"); select.replaceChildren();
+    const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Selecione o lançamento"; select.append(placeholder);
+    for (const row of refundCandidates) {
+      if (typeof row.id !== "string" || !validBalanceDate(row.date) || typeof row.description !== "string" || !Number.isSafeInteger(row.amountMinor) || !Number.isSafeInteger(row.refundedMinor) || row.amountMinor < 1 || row.refundedMinor < 0 || row.refundedMinor >= row.amountMinor || !Number.isSafeInteger(row.revision) || row.revision < 0) throw new Error("Candidatos de estorno inválidos.");
+      const option = document.createElement("option"); option.value = row.id;
+      option.textContent = `${row.date} · ${row.description} · original ${formatCents(row.amountMinor)} · já estornado ${formatCents(row.refundedMinor)} · ${row.id}`; select.append(option);
+    }
+    byId("refund-prev").disabled = refundOffset === 0; byId("refund-next").disabled = !page.more;
+    byId("refund-submit").disabled = refundCandidates.length === 0 || !refundAmountTouched;
+    byId("refund-status").textContent = refundConfirmedNotice ? "Estorno anterior confirmado. Confira-o no mês informado e edite o valor antes de registrar outro." : "Confira o original e informe data e valor do estorno.";
+  } catch (error) { if (version === refundVersion && session === sessionVersion) { byId("refund-original").replaceChildren(); byId("refund-submit").disabled = true; byId("refund-status").textContent = error.message || "Candidatos indisponíveis."; } }
+}
+
+for (const [id, direction] of [["refund-prev", -1], ["refund-next", 1]]) byId(id).addEventListener("click", () => {
+  if (byId(id).disabled) return;
+  refundOffset = Math.max(0, refundOffset + direction * 200);
+  byId("refund-submit").disabled = true; byId("refund-prev").disabled = true; byId("refund-next").disabled = true;
+  loadRefundCandidates();
+});
+
+byId("refund-submit").addEventListener("click", async () => {
+  if (!refundAmountTouched) { byId("refund-status").textContent = "Edite o valor antes de registrar outro estorno."; return; }
+  const original = refundCandidates.find((row) => row.id === byId("refund-original").value);
+  if (!original) { byId("refund-status").textContent = "Selecione o lançamento original."; return; }
+  const date = byId("refund-date").value, raw = byId("refund-amount").value;
+  let amountMinor;
+  try { amountMinor = parseCents(raw); if (!validBalanceDate(date) || date < original.date) throw new Error("Informe data válida igual ou posterior à compra."); if (amountMinor > original.amountMinor - original.refundedMinor) throw new Error("O valor supera a parcela ainda não estornada."); }
+  catch (error) { byId("refund-status").textContent = error.message; return; }
+  const session = sessionVersion, version = refundVersion;
+  refundAmountTouched = false;
+  byId("form-message").textContent = "";
+  byId("refund-submit").disabled = true;
+  try {
+    const ok = await writeLedgerOperation("REFUND_CREATE", {action: "REFUND_CREATE", originalId: original.id, revision: original.revision, date, amountMinor});
+    if (session !== sessionVersion) return;
+    if (ok) { if (byId("refund-amount").value === raw) byId("refund-amount").value = ""; await loadMonth(); }
+    else byId("refund-status").textContent = byId("form-message").textContent.startsWith("Operação rejeitada.") ? "Estorno rejeitado. Atualize o mês e confira os dados." : "Resultado não confirmado; atualize o mês ou cancele a operação pendente.";
+  } catch (error) { if (session === sessionVersion) { byId("refund-status").textContent = error.message || "Não foi possível registrar o estorno."; if (version === refundVersion && !ledgerHasPendingOperation()) { refundAmountTouched = true; byId("refund-submit").disabled = false; } } }
+});
+
+byId("refund-amount").addEventListener("input", () => {
+  refundAmountTouched = true; refundConfirmedNotice = false;
+  if (refundCandidates.length && !ledgerHasPendingOperation()) byId("refund-submit").disabled = false;
+});
+
+function clearTransfers(message) {
+  transferVersion++; transferCandidates = [];
+  transferCandidateOffset = 0; transferLinkOffset = 0; transferFirst = null; transferSecond = null;
+  byId("transfer-first").replaceChildren(); byId("transfer-second").replaceChildren();
+  byId("transfer-list").replaceChildren(); byId("transfer-link").disabled = true;
+  for (const id of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(id).disabled = true;
+  byId("transfer-status").textContent = message;
+}
+
+async function loadTransfers() {
+  const version = ++transferVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  if (pendingAccountMutations.size || ledgerHasPendingOperation()) { byId("transfer-status").textContent = "Vínculos indisponíveis enquanto a operação não puder ser confirmada."; return; }
+  try {
+    const response = await fetch(`/api/transfers?candidateOffset=${transferCandidateOffset}&linkOffset=${transferLinkOffset}`, {cache: "no-store"});
+    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Vínculos indisponíveis. Atualize o mês.");
+    const snapshot = await response.json();
+    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!Array.isArray(snapshot.candidates) || !Array.isArray(snapshot.links)) throw new Error("Não foi possível conferir os vínculos.");
+    transferCandidates = [...snapshot.candidates];
+    for (const selected of [transferFirst, transferSecond]) if (selected && !transferCandidates.some((row) => row.id === selected.id)) transferCandidates.push(selected);
+    for (const id of ["transfer-first", "transfer-second"]) {
+      const select = byId(id); select.replaceChildren();
+      const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Selecione um lançamento"; select.append(placeholder);
+      for (const row of transferCandidates) {
+        const option = document.createElement("option"); option.value = row.id;
+        option.textContent = `${row.date} · ${row.description} · ${row.accountName} · ${formatCents(row.amountMinor)} · ${row.id}`;
+        select.append(option);
+      }
+      select.value = (id === "transfer-first" ? transferFirst : transferSecond)?.id || "";
+    }
+    byId("transfer-list").replaceChildren();
+    for (const link of snapshot.links) {
+      const item = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+      label.textContent = `${link.firstDate} · ${link.firstDescription} (${link.firstAccount}, ${link.firstId}) ↔ ${link.secondDate} · ${link.secondDescription} (${link.secondAccount}, ${link.secondId}) · ${formatCents(link.amountMinor)}`;
+      button.type = "button"; button.textContent = "Desfazer vínculo";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { const ok = await writeLedgerOperation("TRANSFER_UNLINK", {action: "TRANSFER_UNLINK", linkId: link.id}); if (session !== sessionVersion) return; if (ok) await loadMonth(); else byId("transfer-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente."; }
+        catch (error) { if (session === sessionVersion) { byId("transfer-status").textContent = error.message || "Não foi possível desfazer o vínculo."; try { if (version === transferVersion && !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) button.disabled = false; } catch (ignored) { /* Refresh when storage cannot be checked. */ } } }
+      });
+      item.append(label, button); byId("transfer-list").append(item);
+    }
+    byId("transfer-link").disabled = transferCandidates.length < 2;
+    byId("transfer-candidates-prev").disabled = transferCandidateOffset === 0;
+    byId("transfer-candidates-next").disabled = !snapshot.moreCandidates;
+    byId("transfer-links-prev").disabled = transferLinkOffset === 0;
+    byId("transfer-links-next").disabled = !snapshot.moreLinks;
+    byId("transfer-status").textContent = "Selecione os dois lançamentos e confirme a associação. Datas e direção não são inferidas.";
+  } catch (error) { if (version === transferVersion && session === sessionVersion) clearTransfers(error.message || "Vínculos indisponíveis."); }
+}
+
+byId("transfer-link").addEventListener("click", async () => {
+  const first = transferCandidates.find((row) => row.id === byId("transfer-first").value);
+  const second = transferCandidates.find((row) => row.id === byId("transfer-second").value);
+  if (!first || !second || first.id === second.id) { byId("transfer-status").textContent = "Selecione dois lançamentos diferentes."; return; }
+  const session = sessionVersion, version = transferVersion;
+  byId("transfer-link").disabled = true;
+  try {
+    const ok = await writeLedgerOperation("TRANSFER_LINK", {action: "TRANSFER_LINK", firstId: first.id, firstRevision: first.revision, secondId: second.id, secondRevision: second.revision});
+    if (session !== sessionVersion) return;
+    if (ok) await loadMonth(); else byId("transfer-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente.";
+  } catch (error) {
+    if (session === sessionVersion) {
+      byId("transfer-status").textContent = error.message || "Não foi possível vincular os lançamentos.";
+      try { if (version === transferVersion && !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) byId("transfer-link").disabled = false; } catch (ignored) { /* Refresh when storage cannot be checked. */ }
+    }
+  }
+});
+
+for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true], ["transfer-candidates-next", 1, true], ["transfer-links-prev", -1, false], ["transfer-links-next", 1, false]]) {
+  byId(id).addEventListener("click", () => {
+    if (byId(id).disabled) return;
+    transferFirst = transferCandidates.find((row) => row.id === byId("transfer-first").value) || null;
+    transferSecond = transferCandidates.find((row) => row.id === byId("transfer-second").value) || null;
+    if (candidates) transferCandidateOffset = Math.max(0, transferCandidateOffset + direction * 200);
+    else transferLinkOffset = Math.max(0, transferLinkOffset + direction * 200);
+    byId("transfer-link").disabled = true;
+    for (const key of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(key).disabled = true;
+    loadTransfers();
+  });
+}
+
+async function loadRecurrences(month) {
+  const version = ++recurrenceVersion;
+  const session = sessionVersion;
+  if (recurrenceWriting) {
+    byId("recurrence-status").textContent = "Previsões não confirmadas. Aguarde o resultado.";
+    return;
+  }
+  try {
+    const response = await fetch(`/api/recurrences?month=${encodeURIComponent(month)}`, {cache: "no-store"});
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Previsões indisponíveis.");
+    const data = await response.json();
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    if (data.month !== month || data.currency !== "BRL" || !Array.isArray(data.rules)) throw new Error("Previsões inválidas.");
+    const rows = data.rules.map((rule) => {
+      if (typeof rule.id !== "string" || typeof rule.requestId !== "string" || typeof rule.name !== "string" || !["EXPENSE", "INCOME"].includes(rule.kind)
+          || !Number.isSafeInteger(rule.amountMinor) || rule.amountMinor < 1 || rule.amountMinor > 99999999999
+          || !Number.isInteger(rule.day) || rule.day < 1 || rule.day > 31 || typeof rule.startMonth !== "string"
+          || (rule.endMonth !== null && typeof rule.endMonth !== "string") || typeof rule.active !== "boolean"
+          || !Number.isSafeInteger(rule.revision) || rule.revision < 0
+          || (rule.forecastDate !== null && (!validBalanceDate(rule.forecastDate) || !rule.forecastDate.startsWith(month + "-")))) throw new Error("Previsões inválidas.");
+      const row = document.createElement("li"); row.className = "category-item";
+      const text = document.createElement("span");
+      const date = rule.forecastDate === null ? (rule.active ? "Sem previsão neste mês" : "Regra desativada")
+        : `Estimativa para ${rule.forecastDate.split("-").reverse().join("/")}`;
+      text.textContent = `${rule.name} · ${rule.kind === "EXPENSE" ? "Despesa" : "Receita"} · ${formatCents(rule.amountMinor)} · ${date}`;
+      const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button"; edit.textContent = "Editar";
+      edit.setAttribute("aria-label", `Editar recorrência ${rule.name}`);
+      edit.addEventListener("click", () => {
+        if (recurrenceWriting || recurrencePendingCreate) return;
+        if (editingRecurrence) {
+          byId("recurrence-message").textContent = "Salve ou cancele a edição antes de editar outra regra.";
+          return;
+        }
+        editingRecurrence = rule;
+        byId("recurrence-name").value = rule.name;
+        byId("recurrence-kind").value = rule.kind;
+        byId("recurrence-amount").value = balanceInput(rule.amountMinor);
+        byId("recurrence-day").value = String(rule.day);
+        byId("recurrence-start").value = rule.startMonth;
+        byId("recurrence-end").value = rule.endMonth || "";
+        byId("recurrence-submit").textContent = "Salvar recorrência";
+        byId("recurrence-cancel").hidden = false;
+        byId("recurrence-name").focus();
+      });
+      const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "text-button";
+      toggle.textContent = rule.active ? "Desativar" : "Ativar";
+      toggle.setAttribute("aria-label", `${toggle.textContent} recorrência ${rule.name}`);
+      toggle.addEventListener("click", async () => {
+        if (recurrenceWriting || recurrencePendingCreate) return;
+        if (editingRecurrence) {
+          byId("recurrence-message").textContent = "Salve ou cancele a edição antes de alterar outra regra.";
+          return;
+        }
+        await writeRecurrence(rule.id, {name: rule.name, kind: rule.kind, amountMinor: rule.amountMinor, day: rule.day,
+          startMonth: rule.startMonth, endMonth: rule.endMonth, active: !rule.active, revision: rule.revision});
+      });
+      row.append(text, edit, toggle);
+      return row;
+    });
+    byId("recurrence-list").replaceChildren(...rows);
+    byId("recurrence-status").textContent = rows.length ? "" : "Nenhuma recorrência cadastrada.";
+    if (recurrencePendingCreate && data.rules.some((rule) => rule.requestId === recurrencePendingCreate.key)) {
+      try {
+        if (JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) byId("recurrence-form").reset();
+      } catch (error) {
+        // Preserve incomplete or changed input while confirming the earlier submission.
+      }
+      recurrencePendingCreate = null;
+      byId("recurrence-message").textContent = "Recorrência anterior confirmada na lista.";
+    }
+  } catch (error) {
+    if (version !== recurrenceVersion || session !== sessionVersion) return;
+    byId("recurrence-list").replaceChildren();
+    byId("recurrence-status").textContent = "Previsões indisponíveis. Atualize o mês.";
+  }
+}
+
+async function writeRecurrence(id, payload) {
+  const session = sessionVersion;
+  const body = JSON.stringify(payload);
+  const message = byId("recurrence-message");
+  if (recurrenceWriting) return;
+  if (!id && recurrencePendingCreate && recurrencePendingCreate.body !== body) {
+    message.textContent = "Confira a lista antes de alterar os dados de uma recorrência com resultado não confirmado.";
+    return;
+  }
+  if (!id && !recurrencePendingCreate) recurrencePendingCreate = {body, key: crypto.randomUUID()};
+  recurrenceWriting = true;
+  recurrenceVersion++;
+  byId("recurrence-list").replaceChildren();
+  byId("recurrence-status").textContent = "Previsões não confirmadas. Atualize o mês.";
+  const fields = ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"];
+  fields.forEach((field) => { byId(field).disabled = true; });
+  let refresh = false;
+  try {
+    const response = id
+      ? await send(`/api/recurrences/${encodeURIComponent(id)}`, "PUT", body, "application/json")
+      : await send("/api/recurrences", "POST", body, "application/json", {"Idempotency-Key": recurrencePendingCreate.key});
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível confirmar a recorrência.");
+    recurrenceVersion++;
+    recurrencePendingCreate = null;
+    editingRecurrence = null;
+    byId("recurrence-form").reset();
+    byId("recurrence-submit").textContent = "Adicionar recorrência";
+    byId("recurrence-cancel").hidden = true;
+    message.textContent = "";
+    refresh = true;
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    recurrenceVersion++;
+    recurrenceOutcomeUnknown = true;
+    message.textContent = "Não foi possível confirmar a recorrência. Confira a lista antes de alterar os dados ou reenviar.";
+  } finally {
+    if (session === sessionVersion) {
+      recurrenceWriting = false;
+      fields.forEach((field) => { byId(field).disabled = false; });
+    }
+  }
+  if (refresh && session === sessionVersion) await loadRecurrences(byId("month").value);
+}
+
+function recurrenceFormPayload() {
+    const day = Number(byId("recurrence-day").value);
+    const startMonth = byId("recurrence-start").value;
+    const endMonth = byId("recurrence-end").value || null;
+    const name = byId("recurrence-name").value.trim();
+    if (!name || !Number.isInteger(day) || day < 1 || day > 31 || !validBalanceDate(startMonth + "-01")
+        || (endMonth && (!validBalanceDate(endMonth + "-01") || endMonth < startMonth))) throw new Error("Confira descrição, dia e meses.");
+    return {name, kind: byId("recurrence-kind").value, amountMinor: parseCents(byId("recurrence-amount").value), day,
+      startMonth, endMonth};
+}
+
+byId("recurrence-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const payload = recurrenceFormPayload();
+    if (editingRecurrence) { payload.active = editingRecurrence.active; payload.revision = editingRecurrence.revision; }
+    await writeRecurrence(editingRecurrence ? editingRecurrence.id : null, payload);
+  } catch (error) { byId("recurrence-message").textContent = error.message || "Confira os dados."; }
+});
+
+byId("recurrence-cancel").addEventListener("click", () => {
+  if (recurrenceWriting) return;
+  editingRecurrence = null;
+  byId("recurrence-form").reset();
+  byId("recurrence-submit").textContent = "Adicionar recorrência";
+  byId("recurrence-cancel").hidden = true;
+});
+
+byId("recurrence-refresh").addEventListener("click", () => loadRecurrences(byId("month").value));
+
+function installmentFields() {
+  return ["installment-name", "installment-total", "installment-count", "installment-date", "installment-submit"];
+}
+
+function installmentPayload() {
+  const name = byId("installment-name").value.trim();
+  const count = Number(byId("installment-count").value);
+  const firstDate = byId("installment-date").value;
+  if (!name || !Number.isInteger(count) || count < 1 || count > 120 || !validBalanceDate(firstDate)) throw new Error("Confira a descrição, quantidade e data.");
+  const firstMonth = (Number(firstDate.slice(0, 4)) - 1) * 12 + Number(firstDate.slice(5, 7)) - 1;
+  if (firstMonth + count - 1 >= 9998 * 12) throw new Error("A última parcela deve ficar até dezembro de 9998.");
+  return {name, totalMinor: parseCents(byId("installment-total").value), count, firstDate};
+}
+
+async function loadInstallments() {
+  const version = ++installmentVersion, session = sessionVersion;
+  if (installmentWriting) { byId("installment-status").textContent = "Parcelas não confirmadas. Aguarde o resultado."; return; }
+  try {
+    const response = await fetch("/api/installment-plans", {cache: "no-store"});
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("indisponível");
+    const data = await response.json();
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    if (data.currency !== "BRL" || typeof data.ownerToken !== "string" || !/^[0-9a-f-]{36}$/.test(data.ownerToken) || !Array.isArray(data.plans)) throw new Error("inválido");
+    const storageKey = `gastos-installment-pending:${data.ownerToken}`;
+    const storedKey = localStorage.getItem(storageKey);
+    if (storedKey && !/^[0-9a-f-]{36}$/.test(storedKey)) throw new Error("inválido");
+    installmentOwnerToken = data.ownerToken;
+    if (!installmentPending && storedKey) installmentPending = {key: storedKey, body: null};
+    const linkStorage = `gastos-installment-link:${data.ownerToken}`;
+    const pendingLink = localStorage.getItem(linkStorage);
+    if (pendingLink && !/^(?:PUT:[0-9a-f-]{36}:[0-9a-f]{64}|DELETE:[0-9a-f-]{36})$/.test(pendingLink)) throw new Error("inválido");
+    const linkUncertain = !!pendingLink;
+    byId("installment-resolve").hidden = !pendingLink || !pendingLink.startsWith("DELETE:");
+    byId("installment-abort").hidden = !pendingLink || !pendingLink.startsWith("PUT:");
+    if (pendingLink) byId("installment-message").textContent = pendingLink.startsWith("PUT:")
+      ? "Há vínculo não confirmado. Atualize a lista ou selecione novamente a mesma parcela e compra."
+      : "Há desvinculação não confirmada. Repita a desvinculação pendente.";
+    if (pendingLink && pendingLink.startsWith("PUT:")) {
+      const receipt = await fetch(`/api/installment-links/${encodeURIComponent(pendingLink.split(":")[1])}`, {cache: "no-store"});
+      if (version !== installmentVersion || session !== sessionVersion) return;
+      if (receipt.status === 401) { showLogin(); return; }
+      if (receipt.ok) {
+        if (!navigator.locks) throw new Error("sem trava");
+        let cleared = false;
+        await navigator.locks.request("gastos-installment-link", async () => {
+          if (session === sessionVersion && localStorage.getItem(linkStorage) === pendingLink) { localStorage.removeItem(linkStorage); cleared = true; }
+        });
+        if (cleared && version === installmentVersion && session === sessionVersion) { await loadInstallments(); return; }
+      } else if (receipt.status !== 404) throw new Error("indisponível");
+    }
+    const rows = data.plans.map((plan) => {
+      if (typeof plan.name !== "string" || typeof plan.id !== "string" || typeof plan.requestId !== "string"
+          || !Number.isSafeInteger(plan.totalMinor) || plan.totalMinor < 1 || plan.totalMinor > 99999999999
+          || !Number.isInteger(plan.count) || plan.count < 1 || plan.count > 120 || !validBalanceDate(plan.firstDate)
+          || typeof plan.active !== "boolean" || !Number.isSafeInteger(plan.revision) || plan.revision < 0
+          || !Array.isArray(plan.parts) || plan.parts.length !== plan.count) throw new Error("inválido");
+      let sum = 0;
+      const partText = plan.parts.map((part, index) => {
+        if (part.number !== index + 1 || !Number.isSafeInteger(part.amountMinor) || part.amountMinor < 0 || !validBalanceDate(part.referenceDate)) throw new Error("inválido");
+        sum += part.amountMinor;
+        if (part.linkId && (typeof part.transactionDescription !== "string" || !validBalanceDate(part.transactionDate))) throw new Error("inválido");
+        const state = linkUncertain ? "estado não confirmado" : part.linkId ? `vinculada a ${part.transactionDescription}, compra em ${part.transactionDate.split("-").reverse().join("/")}` : "prevista";
+        return `${part.number}/${plan.count}: ${formatCents(part.amountMinor)} em ${part.referenceDate.split("-").reverse().join("/")} (${state})`;
+      });
+      if (sum !== plan.totalMinor) throw new Error("inválido");
+      const row = document.createElement("li"); row.className = "category-item";
+      const label = document.createElement("span");
+      label.textContent = `${plan.name} · Total ${formatCents(plan.totalMinor)} · ${plan.active ? "Projeções" : "Plano desativado"}: ${partText.join("; ")}`;
+      row.append(label);
+      for (const part of plan.parts) {
+        if (part.linkId && !linkUncertain) {
+          const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = `Desvincular ${part.number}/${plan.count}`;
+          unlink.setAttribute("aria-label", `Desvincular parcela ${part.number} de ${plan.name}`);
+          unlink.addEventListener("click", () => writeInstallmentLink("DELETE", part.linkId)); row.append(unlink);
+        } else if (!part.linkId && part.amountMinor > 0 && (!pendingLink || pendingLink.startsWith("PUT:"))) {
+          const candidates = (monthTransactions || []).filter((item) => item.kind === "CARD_PURCHASE" && item.amountMinor === part.amountMinor);
+          const select = document.createElement("select"); select.setAttribute("aria-label", `Compra de cartão para parcela ${part.number} de ${plan.name}`);
+          const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha compra do mês"; select.append(empty);
+          for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
+          const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = `Vincular ${part.number}/${plan.count}`;
+          link.setAttribute("aria-label", `Vincular parcela ${part.number} de ${plan.name}`);
+          link.addEventListener("click", () => {
+            const chosen = candidates.find((item) => String(item.id) === select.value);
+            if (!chosen) { byId("installment-message").textContent = "Escolha uma compra de cartão do mês com o mesmo valor."; return; }
+            writeInstallmentLink("PUT", null, {planId: plan.id, partNumber: part.number, transactionId: chosen.id, transactionRevision: chosen.revision});
+          });
+          row.append(select, link);
+        }
+      }
+      return row;
+    });
+    byId("installment-list").replaceChildren(...rows);
+    byId("installment-status").textContent = rows.length ? "" : "Nenhuma compra parcelada cadastrada.";
+    if (installmentPending && data.plans.some((plan) => plan.requestId === installmentPending.key)) {
+      if (!navigator.locks) throw new Error("sem trava");
+      const confirmedKey = installmentPending.key;
+      await navigator.locks.request("gastos-installment-create", async () => {
+        if (version !== installmentVersion || session !== sessionVersion) return;
+        const currentKey = localStorage.getItem(storageKey);
+        if (currentKey !== confirmedKey) {
+          installmentPending = currentKey ? {key: currentKey, body: null} : null;
+          return;
+        }
+        try { if (JSON.stringify(installmentPayload()) === installmentPending.body) byId("installment-form").reset(); } catch (error) { /* Preserve changed input. */ }
+        localStorage.removeItem(storageKey);
+        installmentPending = null;
+        byId("installment-message").textContent = "Compra anterior confirmada na lista.";
+      });
+    } else if (installmentPending && installmentPending.body === null) {
+      byId("installment-message").textContent = "Há uma criação anterior não confirmada. Reenvie os dados originais; será usada a mesma chave.";
+    }
+  } catch (error) {
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Parcelas indisponíveis. Atualize a lista.";
+  }
+}
+
+async function writeInstallment(payload) {
+  if (!navigator.locks) { byId("installment-message").textContent = "Este navegador não permite envio seguro entre abas."; return; }
+  await navigator.locks.request("gastos-installment-create", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está enviando uma compra. Tente novamente após a conclusão."; return; }
+    await writeInstallmentLocked(payload);
+  });
+}
+
+async function writeInstallmentLocked(payload) {
+  const session = sessionVersion, body = JSON.stringify(payload);
+  if (installmentWriting) return;
+  if (!installmentOwnerToken) { byId("installment-message").textContent = "Atualize a lista antes de adicionar uma compra."; return; }
+  try {
+    const stored = localStorage.getItem(`gastos-installment-pending:${installmentOwnerToken}`);
+    if (!stored) installmentPending = null;
+    else if (!installmentPending || stored !== installmentPending.key) installmentPending = {key: stored, body: null};
+  } catch (error) { byId("installment-message").textContent = "Não foi possível acessar a chave de segurança. Nenhuma compra foi enviada."; return; }
+  if (installmentPending && installmentPending.body !== null && installmentPending.body !== body) { byId("installment-message").textContent = "Confira a lista antes de alterar os dados de uma compra não confirmada."; return; }
+  const fresh = !installmentPending;
+  if (fresh) installmentPending = {body, key: crypto.randomUUID()};
+  else installmentPending.body = body;
+  try { localStorage.setItem(`gastos-installment-pending:${installmentOwnerToken}`, installmentPending.key); }
+  catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança. Nenhuma compra foi enviada."; return; }
+  installmentWriting = true; installmentVersion++;
+  byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Parcelas não confirmadas. Atualize a lista.";
+  installmentFields().forEach((field) => { byId(field).disabled = true; });
+  let refresh = false;
+  try {
+    const response = await send("/api/installment-plans", "POST", body, "application/json", {"Idempotency-Key": installmentPending.key});
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (response.status === 400) {
+      if (fresh) {
+        localStorage.removeItem(`gastos-installment-pending:${installmentOwnerToken}`);
+        installmentPending = null;
+      } else installmentPending.body = null;
+      byId("installment-message").textContent = fresh ? "Dados rejeitados. Corrija e tente novamente." : "Dados rejeitados. Corrija e reenvie os dados originais da criação não confirmada.";
+      return;
+    }
+    if (response.status === 409) {
+      installmentPending.body = null;
+      byId("installment-message").textContent = "Os dados não correspondem à criação anterior. Atualize a lista ou reenvie os dados originais.";
+      return;
+    }
+    if (!response.ok) throw new Error("indisponível");
+    localStorage.removeItem(`gastos-installment-pending:${installmentOwnerToken}`);
+    installmentVersion++; installmentPending = null;
+    byId("installment-form").reset(); byId("installment-message").textContent = ""; refresh = true;
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    installmentVersion++;
+    byId("installment-message").textContent = "Não foi possível confirmar a compra. Atualize a lista antes de alterar ou reenviar.";
+  } finally {
+    if (session === sessionVersion) { installmentWriting = false; installmentFields().forEach((field) => { byId(field).disabled = false; }); }
+  }
+  if (refresh && session === sessionVersion) await loadInstallments();
+}
+
+byId("installment-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const payload = installmentPayload();
+    await writeInstallment(payload);
+  } catch (error) { byId("installment-message").textContent = error.message || "Confira os dados."; }
+});
+byId("installment-refresh").addEventListener("click", () => loadInstallments());
+
+async function financeCommitment(id, payload) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload})));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function financeFormPayload(kind) {
+  if (kind === "CARD") {
+    const name = byId("card-name").value.trim();
+    if (!name || (name.match(/[0-9]/g) || []).length >= 12) throw new Error("Informe apenas um apelido, sem número de cartão.");
+    return {name};
+  }
+  const cardId = byId("invoice-card").value, periodStart = byId("invoice-start").value, periodEnd = byId("invoice-end").value, dueDate = byId("invoice-due").value;
+  if (!cardId || !validBalanceDate(periodStart) || !validBalanceDate(periodEnd) || !validBalanceDate(dueDate) || periodEnd < periodStart) throw new Error("Confira o cartão, período e vencimento.");
+  const raw = byId("invoice-total").value.trim(), totalMinor = raw === "" ? null : parseBalance(raw);
+  if (totalMinor !== null && totalMinor < 0) throw new Error("O valor informado não pode ser negativo.");
+  return {cardId, periodStart, periodEnd, dueDate, totalMinor};
+}
+
+async function loadInvoices() {
+  const version = ++invoiceVersion, session = sessionVersion;
+  if (invoiceWriting) { byId("invoice-status").textContent = "Dados não confirmados. Aguarde o resultado."; return; }
+  try {
+    const response = await fetch("/api/manual-invoices", {cache: "no-store"});
+    if (version !== invoiceVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("indisponível");
+    const data = await response.json();
+    if (version !== invoiceVersion || session !== sessionVersion) return;
+    if (data.currency !== "BRL" || typeof data.ownerToken !== "string" || !/^[0-9a-f-]{36}$/.test(data.ownerToken) || !Array.isArray(data.cards) || !Array.isArray(data.invoices)) throw new Error("inválido");
+    invoiceOwnerToken = data.ownerToken;
+    const storageKey = `gastos-finance-operation:${data.ownerToken}`;
+    const pending = localStorage.getItem(storageKey);
+    if (pending && !/^(?:(?:CARD|INVOICE|ITEM|PAYMENT):[0-9a-f-]{36}:[0-9a-f]{64}|(?:DELETE|UNPAY):[0-9a-f-]{36})$/.test(pending)) throw new Error("inválido");
+    const pendingDelete = pending && /^(DELETE|UNPAY):/.test(pending);
+    byId("invoice-cancel-pending").hidden = !pending || pendingDelete;
+    byId("invoice-retry-delete").hidden = !pendingDelete;
+    if (pending && !pendingDelete) {
+      const receipt = await fetch(`/api/manual-finance-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
+      if (version !== invoiceVersion || session !== sessionVersion) return;
+      if (receipt.status === 401) { showLogin(); return; }
+      if (receipt.ok) {
+        if (!navigator.locks) throw new Error("sem trava");
+        const [kind, id, commitment] = pending.split(":");
+        const result = await receipt.json();
+        if (version !== invoiceVersion || session !== sessionVersion) return;
+        if (result.status !== kind && result.status !== "CANCELED") throw new Error("recibo inválido");
+        let sameForm = false, formSnapshot = null;
+        if (result.status !== "CANCELED" && (kind === "CARD" || kind === "INVOICE")) {
+          try { const body = financeFormPayload(kind); formSnapshot = JSON.stringify(body); sameForm = await financeCommitment(id, body) === commitment; } catch (error) { /* Preserve incomplete input. */ }
+        }
+        let cleared = false;
+        await navigator.locks.request("gastos-finance-operation", async () => {
+          if (version !== invoiceVersion || session !== sessionVersion || localStorage.getItem(storageKey) !== pending) return;
+          if (sameForm) {
+            try { if (JSON.stringify(financeFormPayload(kind)) === formSnapshot) byId(kind === "CARD" ? "card-form" : "invoice-form").reset(); } catch (error) { /* Preserve changed input. */ }
+          }
+          localStorage.removeItem(storageKey); cleared = true;
+          const card = data.cards.find((entry) => entry.id === id);
+          byId("invoice-message").textContent = result.status === "CANCELED" ? "Tentativa anterior cancelada." : card ? `Cartão anterior confirmado: ${card.name}.` : "Operação anterior confirmada. Confira a lista.";
+        });
+        if (cleared && version === invoiceVersion && session === sessionVersion) { await loadInvoices(); return; }
+      } else if (receipt.status !== 404) throw new Error("indisponível");
+    }
+    const cardOptions = data.cards.map((card) => {
+      if (typeof card.id !== "string" || typeof card.name !== "string") throw new Error("inválido");
+      const option = document.createElement("option"); option.value = card.id; option.textContent = card.name; return option;
+    });
+    const selected = byId("invoice-card").value;
+    byId("invoice-card").replaceChildren(...cardOptions);
+    if (data.cards.some((card) => card.id === selected)) byId("invoice-card").value = selected;
+    const rows = data.invoices.map((invoice) => {
+      if (typeof invoice.id !== "string" || typeof invoice.cardName !== "string" || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd)
+          || !validBalanceDate(invoice.dueDate) || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999)) || !Array.isArray(invoice.items) || !Array.isArray(invoice.payments)) throw new Error("inválido");
+      const row = document.createElement("li"); row.className = "category-item";
+      const label = document.createElement("span");
+      const total = invoice.totalMinor === null ? "valor desconhecido" : `valor informado ${formatCents(invoice.totalMinor)}`;
+      label.textContent = `${invoice.cardName} · período ${invoice.periodStart} a ${invoice.periodEnd} · vencimento ${invoice.dueDate} · ${total} · cobertura e quitação desconhecidas${pending ? " · operação não confirmada" : ""}`;
+      row.append(label);
+      for (const item of invoice.items) {
+        if (typeof item.id !== "string" || typeof item.description !== "string" || !validBalanceDate(item.date) || !Number.isSafeInteger(item.amountMinor) || item.amountMinor < 1) throw new Error("inválido");
+        const text = document.createElement("span"); text.textContent = pending ? "Compra vinculada: estado não confirmado" : `Compra vinculada: ${item.description} · ${item.date} · ${formatCents(item.amountMinor)}`; row.append(text);
+        if (!pending) { const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = "Desvincular compra"; unlink.setAttribute("aria-label", `Desvincular ${item.description} da fatura`); unlink.addEventListener("click", () => writeFinance("DELETE", item.id)); row.append(unlink); }
+      }
+      for (const payment of invoice.payments) {
+        if (typeof payment.id !== "string" || typeof payment.description !== "string" || !validBalanceDate(payment.date) || !Number.isSafeInteger(payment.amountMinor) || payment.amountMinor < 1) throw new Error("inválido");
+        const text = document.createElement("span"); text.textContent = pending ? "Pagamento vinculado: estado não confirmado" : `Pagamento vinculado: ${payment.description} · ${payment.date} · ${formatCents(payment.amountMinor)}`; row.append(text);
+        if (!pending) { const unlink = document.createElement("button"); unlink.type = "button"; unlink.className = "text-button"; unlink.textContent = "Desvincular pagamento"; unlink.setAttribute("aria-label", `Desvincular pagamento ${payment.description}`); unlink.addEventListener("click", () => writeFinance("UNPAY", payment.id)); row.append(unlink); }
+      }
+      if (!pending || pending.startsWith("ITEM:")) {
+        const candidates = (monthTransactions || []).filter((entry) => entry.kind === "CARD_PURCHASE");
+        const select = document.createElement("select"); select.setAttribute("aria-label", `Compra de cartão para fatura de ${invoice.cardName}`);
+        const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha compra do mês"; select.append(empty);
+        for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
+        const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = "Vincular compra";
+        link.addEventListener("click", () => { const selectedItem = candidates.find((entry) => String(entry.id) === select.value);
+          if (!selectedItem) { byId("invoice-message").textContent = "Escolha uma compra de cartão do mês."; return; }
+          writeFinance("ITEM", null, {invoiceId: invoice.id, transactionId: selectedItem.id, transactionRevision: selectedItem.revision}); });
+        row.append(select, link);
+      }
+      if (!pending || pending.startsWith("PAYMENT:")) {
+        const candidates = (monthTransactions || []).filter((entry) => entry.kind === "INVOICE_PAYMENT");
+        const select = document.createElement("select"); select.setAttribute("aria-label", `Pagamento para fatura de ${invoice.cardName}`);
+        const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha pagamento do mês"; select.append(empty);
+        for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
+        const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = "Vincular pagamento";
+        link.addEventListener("click", () => { const selectedItem = candidates.find((entry) => String(entry.id) === select.value);
+          if (!selectedItem) { byId("invoice-message").textContent = "Escolha um pagamento de fatura do mês."; return; }
+          writeFinance("PAYMENT", null, {invoiceId: invoice.id, transactionId: selectedItem.id, transactionRevision: selectedItem.revision}); });
+        row.append(select, link);
+      }
+      return row;
+    });
+    byId("invoice-list").replaceChildren(...rows);
+    byId("invoice-status").textContent = rows.length ? "" : "Nenhuma fatura cadastrada.";
+    if (pending) byId("invoice-message").textContent = pendingDelete ? "Há uma desvinculação não confirmada; repita-a." : "Há uma operação não confirmada; repita os dados originais ou cancele a tentativa.";
+    loadInvoiceDue(byId("month").value);
+  } catch (error) {
+    if (version !== invoiceVersion || session !== sessionVersion) return;
+    byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cartões e faturas indisponíveis. Atualize a lista.";
+    invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
+  }
+}
+
+function invalidateInvoiceDue(message) {
+  invoiceDueVersion++;
+  byId("invoice-due-list").replaceChildren();
+  byId("invoice-due-status").textContent = message;
+}
+
+async function loadInvoiceDue(month) {
+  const version = ++invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
+  try {
+    if (!owner || invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
+    const response = await fetch(`/api/manual-invoice-due?month=${encodeURIComponent(month)}`, {cache: "no-store"});
+    if (version !== invoiceDueVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("indisponível");
+    const data = await response.json();
+    if (version !== invoiceDueVersion || session !== sessionVersion || owner !== invoiceOwnerToken) return;
+    if (invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
+    if (data.month !== month || data.currency !== "BRL" || !Array.isArray(data.invoices)) throw new Error("inválido");
+    const rows = data.invoices.map((invoice) => {
+      if (typeof invoice.id !== "string" || typeof invoice.cardName !== "string" || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd)
+          || !validBalanceDate(invoice.dueDate) || !invoice.dueDate.startsWith(month + "-")
+          || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999))) throw new Error("inválido");
+      const row = document.createElement("li"); row.className = "category-item";
+      const label = document.createElement("span");
+      const amount = invoice.totalMinor === null ? "valor desconhecido" : `valor informado ${formatCents(invoice.totalMinor)}`;
+      label.textContent = `${invoice.cardName} · vencimento ${invoice.dueDate.split("-").reverse().join("/")} · período ${invoice.periodStart} a ${invoice.periodEnd} · ${amount}`;
+      row.append(label); return row;
+    });
+    byId("invoice-due-list").replaceChildren(...rows);
+    byId("invoice-due-status").textContent = rows.length ? "" : "Nenhuma fatura manual com vencimento neste mês.";
+  } catch (error) {
+    if (version !== invoiceDueVersion || session !== sessionVersion) return;
+    byId("invoice-due-list").replaceChildren();
+    byId("invoice-due-status").textContent = "Faturas por vencimento indisponíveis ou não confirmadas. Atualize a lista.";
+  }
+}
+
+async function writeFinance(kind, id, payload) {
+  if (!invoiceOwnerToken || !navigator.locks) { byId("invoice-message").textContent = "Atualize a lista em um navegador com envio seguro entre abas."; return; }
+  let refreshAfter = false;
+  await navigator.locks.request("gastos-finance-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("invoice-message").textContent = "Outra aba está enviando uma operação."; return; }
+    const session = sessionVersion, ownerToken = invoiceOwnerToken, storageKey = `gastos-finance-operation:${ownerToken}`;
+    let previous;
+    try { previous = localStorage.getItem(storageKey); } catch (error) { byId("invoice-message").textContent = "Não foi possível acessar a chave de segurança."; return; }
+    if (previous && !previous.startsWith(`${kind}:`)) { byId("invoice-message").textContent = "Resolva a operação anterior antes de continuar."; return; }
+    const opId = previous ? previous.split(":")[1] : id || crypto.randomUUID();
+    const deleting = kind === "DELETE" || kind === "UNPAY";
+    if (deleting && previous && previous !== `${kind}:${id}`) { byId("invoice-message").textContent = "Repita a desvinculação pendente."; return; }
+    let digest = null;
+    if (!deleting) {
+      try {
+        digest = await financeCommitment(opId, payload);
+      } catch (error) { byId("invoice-message").textContent = "Este navegador não permite verificar a operação com segurança."; return; }
+      if (previous && previous.split(":")[2] !== digest) { byId("invoice-message").textContent = "Repita os mesmos dados da operação anterior ou cancele a tentativa."; return; }
+    }
+    if (session !== sessionVersion || ownerToken !== invoiceOwnerToken) return;
+    const operation = previous || (deleting ? `${kind}:${opId}` : `${kind}:${opId}:${digest}`);
+    try { localStorage.setItem(storageKey, operation); } catch (error) { byId("invoice-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
+    invoiceWriting = true; invoiceVersion++;
+    invalidateInvoiceDue("Faturas por vencimento não confirmadas. Aguarde a operação.");
+    invoiceFields.forEach((field) => { byId(field).disabled = true; });
+    byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Operação não confirmada. Aguarde o resultado.";
+    try {
+      const endpoint = kind === "CARD" ? "manual-cards" : kind === "INVOICE" ? "manual-invoices" : kind === "PAYMENT" || kind === "UNPAY" ? "manual-invoice-payments" : "manual-invoice-items";
+      const response = await send(`/api/${endpoint}/${encodeURIComponent(opId)}`, deleting ? "DELETE" : "PUT", deleting ? null : JSON.stringify(payload), "application/json");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) {
+        if (!previous && [400, 404, 409].includes(response.status)) localStorage.removeItem(storageKey);
+        byId("invoice-message").textContent = previous ? "Operação anterior não confirmada. Atualize ou cancele a tentativa." : "Dados rejeitados ou período sobreposto. Confira e tente novamente.";
+      } else {
+        if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+        if (kind === "CARD" || kind === "INVOICE") {
+          try { if (JSON.stringify(financeFormPayload(kind)) === JSON.stringify(payload)) byId(kind === "CARD" ? "card-form" : "invoice-form").reset(); } catch (error) { /* Preserve changed input. */ }
+        }
+        byId("invoice-message").textContent = "Operação registrada."; refreshAfter = true;
+      }
+    } catch (error) { if (session === sessionVersion) byId("invoice-message").textContent = "Resultado não confirmado. Atualize a lista ou repita os dados originais."; }
+    finally { if (session === sessionVersion) { invoiceWriting = false; invoiceVersion++; invoiceFields.forEach((field) => { byId(field).disabled = false; }); } }
+    if (session === sessionVersion && (refreshAfter || previous)) refreshAfter = true;
+  });
+  if (refreshAfter) await loadInvoices();
+}
+
+byId("card-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try { await writeFinance("CARD", null, financeFormPayload("CARD")); }
+  catch (error) { byId("invoice-message").textContent = error.message || "Confira os dados."; }
+});
+byId("invoice-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await writeFinance("INVOICE", null, financeFormPayload("INVOICE"));
+  } catch (error) { byId("invoice-message").textContent = error.message || "Confira os dados."; }
+});
+byId("invoice-refresh").addEventListener("click", () => loadInvoices());
+byId("invoice-retry-delete").addEventListener("click", () => {
+  try { const pending = localStorage.getItem(`gastos-finance-operation:${invoiceOwnerToken}`); if (pending && /^(DELETE|UNPAY):/.test(pending)) writeFinance(pending.split(":")[0], pending.split(":")[1]); } catch (error) { byId("invoice-message").textContent = "Não foi possível acessar a chave de segurança."; }
+});
+byId("invoice-cancel-pending").addEventListener("click", async () => {
+  if (!invoiceOwnerToken || !navigator.locks) return;
+  let refresh = false;
+  await navigator.locks.request("gastos-finance-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("invoice-message").textContent = "Outra aba está enviando uma operação."; return; }
+    const session = sessionVersion, storageKey = `gastos-finance-operation:${invoiceOwnerToken}`;
+    let pending;
+    try { pending = localStorage.getItem(storageKey); } catch (error) { return; }
+    if (!pending || /^(DELETE|UNPAY):/.test(pending)) return;
+    invoiceWriting = true; invoiceVersion++;
+    invalidateInvoiceDue("Faturas por vencimento não confirmadas. Aguarde a operação.");
+    byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cancelamento não confirmado.";
+    try {
+      const response = await send(`/api/manual-finance-operations/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (response.ok) {
+        if (localStorage.getItem(storageKey) === pending) localStorage.removeItem(storageKey);
+        byId("invoice-message").textContent = "Tentativa cancelada."; refresh = true;
+      } else if (response.status === 409) refresh = true;
+      else byId("invoice-message").textContent = "Cancelamento não confirmado. Atualize ou tente novamente.";
+    } catch (error) { if (session === sessionVersion) byId("invoice-message").textContent = "Cancelamento não confirmado. Atualize ou tente novamente."; }
+    finally { if (session === sessionVersion) { invoiceWriting = false; invoiceVersion++; } }
+  });
+  if (refresh) await loadInvoices();
+});
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
+  if (!invoiceOwnerToken || event.key !== `gastos-finance-operation:${invoiceOwnerToken}`) return;
+  invalidateInvoiceDue("Faturas por vencimento alteradas em outra aba. Atualize a lista.");
+  invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Dados alterados em outra aba. Atualize a lista.";
+});
+
+async function writeInstallmentLink(method, id, payload) {
+  if (!installmentOwnerToken || !navigator.locks) { byId("installment-message").textContent = "Atualize a lista em um navegador com envio seguro entre abas."; return; }
+  let refreshAfter = false;
+  await navigator.locks.request("gastos-installment-link", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está alterando um vínculo."; return; }
+    const session = sessionVersion, ownerToken = installmentOwnerToken;
+    const storageKey = `gastos-installment-link:${ownerToken}`;
+    let previous;
+    try { previous = localStorage.getItem(storageKey); } catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
+    if (previous && !previous.startsWith(`${method}:`)) { byId("installment-message").textContent = "Resolva o vínculo anterior antes de iniciar outra operação."; return; }
+    if (method === "DELETE" && previous && previous !== `DELETE:${id}`) { byId("installment-message").textContent = "Repita a desvinculação pendente antes de continuar."; return; }
+    let commitment = null;
+    if (method === "PUT") {
+      try {
+        const canonical = JSON.stringify({planId: payload.planId, partNumber: payload.partNumber, transactionId: payload.transactionId, transactionRevision: payload.transactionRevision});
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+        commitment = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      } catch (error) { byId("installment-message").textContent = "Este navegador não permite verificar a operação com segurança."; return; }
+      if (previous && previous.split(":")[2] !== commitment) { byId("installment-message").textContent = "Escolha a mesma parcela e compra da operação anterior."; return; }
+    }
+    if (session !== sessionVersion || ownerToken !== installmentOwnerToken) return;
+    const operation = previous || (method === "PUT" ? `PUT:${crypto.randomUUID()}:${commitment}` : `DELETE:${id}`);
+    try { localStorage.setItem(storageKey, operation); } catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança."; return; }
+    installmentWriting = true; installmentVersion++;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Vínculo não confirmado. Aguarde o resultado.";
+    let refresh = false;
+    try {
+      const opId = operation.split(":")[1];
+      const response = await send(`/api/installment-links/${encodeURIComponent(opId)}`, method, method === "PUT" ? JSON.stringify(payload) : null, "application/json");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) {
+        if (!previous && [400, 404, 409].includes(response.status)) localStorage.removeItem(storageKey);
+        byId("installment-message").textContent = previous
+          ? "Vínculo anterior não confirmado. Atualize a lista ou repita os dados originais."
+          : "Não foi possível vincular. Confira valor, tipo e revisão do lançamento.";
+      } else {
+        if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+        byId("installment-message").textContent = method === "PUT" ? "Vínculo registrado." : "Vínculo removido.";
+        refresh = true;
+      }
+    } catch (error) {
+      if (session !== sessionVersion) return;
+      byId("installment-message").textContent = "Resultado do vínculo não confirmado. Atualize a lista ou repita a operação original.";
+    } finally {
+      if (session === sessionVersion) { installmentVersion++; installmentWriting = false; }
+    }
+    if (session === sessionVersion) {
+      if (refresh || previous) refreshAfter = true;
+      else byId("installment-status").textContent = "Vínculo não confirmado. Atualize a lista.";
+    }
+  });
+  if (refreshAfter) await loadInstallments();
+}
+
+byId("installment-resolve").addEventListener("click", () => {
+  try {
+    const pending = localStorage.getItem(`gastos-installment-link:${installmentOwnerToken}`);
+    if (pending && pending.startsWith("DELETE:")) writeInstallmentLink("DELETE", pending.slice(7));
+  } catch (error) { byId("installment-message").textContent = "Não foi possível acessar a chave de segurança."; }
+});
+
+byId("installment-abort").addEventListener("click", async () => {
+  if (!installmentOwnerToken || !navigator.locks) return;
+  let refresh = false;
+  await navigator.locks.request("gastos-installment-link", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está alterando um vínculo."; return; }
+    const session = sessionVersion, key = `gastos-installment-link:${installmentOwnerToken}`;
+    let pending;
+    try { pending = localStorage.getItem(key); } catch (error) { return; }
+    if (!pending || !pending.startsWith("PUT:")) return;
+    installmentWriting = true; installmentVersion++;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Cancelamento não confirmado. Aguarde o resultado.";
+    try {
+      const response = await send(`/api/installment-links/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT");
+      if (session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (response.ok) {
+        if (localStorage.getItem(key) === pending) localStorage.removeItem(key);
+        byId("installment-message").textContent = "Tentativa de vínculo cancelada.";
+        refresh = true;
+      } else if (response.status === 409) refresh = true;
+      else byId("installment-message").textContent = "Cancelamento não confirmado. Atualize a lista ou tente novamente.";
+    } catch (error) {
+      if (session === sessionVersion) byId("installment-message").textContent = "Cancelamento não confirmado. Atualize a lista ou tente novamente.";
+    } finally { if (session === sessionVersion) { installmentWriting = false; installmentVersion++; } }
+  });
+  if (refresh) await loadInstallments();
+});
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
+  if (!installmentOwnerToken || event.key !== `gastos-installment-link:${installmentOwnerToken}`) return;
+  installmentVersion++;
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "Vínculos alterados em outra aba. Atualize a lista.";
+});
+
+async function loadAccounts() {
+  const version = ++accountVersion;
+  const session = sessionVersion;
+  if (pendingAccountMutations.size || ledgerHasPendingOperation()) return;
+  try {
+    const response = await fetch("/api/accounts", {cache: "no-store"});
+    if (version !== accountVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Contas indisponíveis");
+    const loaded = await response.json();
+    if (version !== accountVersion || session !== sessionVersion) return;
+    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string"
+        || !["ACCOUNT", "WALLET"].includes(item.kind) || item.currency !== "BRL"
+        || !Number.isSafeInteger(item.balanceRevision) || item.balanceRevision < 0 || !Number.isSafeInteger(item.metadataRevision) || item.metadataRevision < 0
+        || (item.balanceStatus === "UNKNOWN" && (item.balanceMinor !== null || item.balanceDate !== null))
+        || (item.balanceStatus === "MANUAL" && (!Number.isSafeInteger(item.balanceMinor) || Math.abs(item.balanceMinor) > 99999999999 || typeof item.balanceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.balanceDate)))
+        || !["UNKNOWN", "MANUAL"].includes(item.balanceStatus))) {
+      throw new Error("Resposta de contas inválida");
+    }
+    accounts = loaded;
+    byId("accounts-status").textContent = "";
+    renderAccounts();
+    applyTransactionFilters();
+  } catch (error) {
+    if (version !== accountVersion || session !== sessionVersion) return;
+    accounts = null;
+    byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
+    byId("account-list").replaceChildren();
+    applyTransactionFilters();
+  }
+}
+
+function renderAccounts() {
+  const rows = accounts.map((account) => {
+    const row = document.createElement("li"); row.className = "category-item";
+    const label = document.createElement("span");
+    const balance = account.balanceStatus === "UNKNOWN" ? "Saldo desconhecido"
+      : `Saldo informado manualmente em ${account.balanceDate.split("-").reverse().join("/")}: ${formatBalance(account.balanceMinor)}`;
+    label.textContent = `${account.name} · ${account.kind === "ACCOUNT" ? "Conta" : "Carteira"} · ${balance}`;
+    const setBalance = document.createElement("button"); setBalance.type = "button"; setBalance.className = "text-button";
+    setBalance.textContent = "Informar saldo"; setBalance.setAttribute("aria-label", `Informar saldo de ${account.name}`);
+    setBalance.addEventListener("click", async () => {
+      const raw = window.prompt("Saldo em reais, incluindo sinal negativo quando necessário", account.balanceStatus === "MANUAL" ? balanceInput(account.balanceMinor) : "");
+      if (raw === null) return;
+      let amountMinor;
+      try { amountMinor = parseBalance(raw); }
+      catch (error) { byId("account-message").textContent = error.message; return; }
+      const date = window.prompt("Data do saldo (AAAA-MM-DD)", account.balanceDate || localDate());
+      if (date === null) return;
+      if (!validBalanceDate(date)) {
+        byId("account-message").textContent = "Informe uma data válida no formato AAAA-MM-DD.";
+        return;
+      }
+      await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor, date, revision: account.balanceRevision});
+    });
+    const clearBalance = document.createElement("button"); clearBalance.type = "button"; clearBalance.className = "text-button";
+    clearBalance.textContent = "Remover saldo"; clearBalance.setAttribute("aria-label", `Remover saldo de ${account.name}`);
+    clearBalance.hidden = account.balanceStatus === "UNKNOWN";
+    clearBalance.addEventListener("click", async () => {
+      if (window.confirm("Remover o saldo informado? O saldo ficará desconhecido.")) {
+        await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor: null, date: null, revision: account.balanceRevision});
+      }
+    });
+    const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button";
+    edit.textContent = "Renomear"; edit.setAttribute("aria-label", `Renomear ${account.name}`);
+    edit.addEventListener("click", async () => {
+      const name = window.prompt("Novo nome", account.name);
+      if (name !== null) await changeAccount("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind});
+    });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button";
+    remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${account.name}`);
+    remove.addEventListener("click", async () => {
+      if (window.confirm("Excluir esta conta? Contas usadas em lançamentos não podem ser excluídas.")) {
+        await changeAccount("ACCOUNT_DELETE", {action: "ACCOUNT_DELETE", accountId: account.id, revision: account.metadataRevision, balanceRevision: account.balanceRevision});
+      }
+    });
+    row.append(label, setBalance, clearBalance, edit, remove);
+    return row;
+  });
+  byId("account-list").replaceChildren(...rows);
+}
+
+function currentAccountCreatePayload() {
+  return {action: "ACCOUNT_CREATE", name: byId("account-name").value, kind: byId("account-kind").value};
+}
+
+async function changeAccount(action, payload) {
+  const message = byId("account-message");
+  const session = sessionVersion;
+  const operation = Symbol("account mutation");
+  pendingAccountMutations.add(operation);
+  clearTransfers("Vínculos indisponíveis enquanto a conta é alterada.");
+  message.textContent = "";
+  byId("form-message").textContent = "";
+  accountVersion++;
+  accounts = null;
+  byId("accounts-status").textContent = "Confirmando contas. Atualize a lista se necessário.";
+  byId("account-list").replaceChildren();
+  applyTransactionFilters();
+  try {
+    const success = await writeLedgerOperation(action, payload);
+    if (session !== sessionVersion) return;
+    pendingAccountMutations.delete(operation);
+    accountVersion++;
+    if (!success) {
+      message.textContent = byId("form-message").textContent.startsWith("Operação rejeitada.") ? "Operação rejeitada. Confira os dados e atualize o mês." : "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
+      return;
+    }
+    if (action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === JSON.stringify(payload)) byId("account-name").value = "";
+    await loadMonth();
+  } catch (error) {
+    if (session === sessionVersion) {
+      pendingAccountMutations.delete(operation);
+      accountVersion++;
+      accounts = null;
+      byId("account-list").replaceChildren();
+      applyTransactionFilters();
+      message.textContent = error.message || "Não foi possível confirmar a alteração da conta. Atualize o mês.";
+    }
+  }
+}
+
+byId("account-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await changeAccount("ACCOUNT_CREATE", currentAccountCreatePayload());
+});
+
+async function loadCategories() {
+  const version = ++categoryVersion;
+  if (ledgerHasPendingOperation() || pendingCategoryMutations.size) return;
+  const session = sessionVersion;
+  try {
+    const response = await fetch("/api/categories", {cache: "no-store"});
+    if (version !== categoryVersion || session !== sessionVersion || ledgerHasPendingOperation() || pendingCategoryMutations.size) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Não foi possível carregar as categorias.");
+    const loaded = await response.json();
+    if (version !== categoryVersion || session !== sessionVersion || ledgerHasPendingOperation() || pendingCategoryMutations.size) return;
+    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string")) throw new Error("Resposta de categorias inválida.");
+    categories = loaded;
+    for (const id of uncertainParents) {
+      if (!pendingParents.has(id)) uncertainParents.delete(id);
+    }
+    byId("categories-status").textContent = "";
+    renderCategories();
+    applyTransactionFilters();
+  } catch (error) {
+    if (version !== categoryVersion || session !== sessionVersion) return;
+    categories = null;
+    byId("categories-status").textContent = "Categorias indisponíveis. Atualize a página para tentar novamente.";
+    byId("category-list").replaceChildren();
+    applyTransactionFilters();
+  }
+}
+
+function renderCategories() {
+  const parentSelect = byId("category-parent");
+  const currentParent = parentSelect.value;
+  const rootOption = document.createElement("option"); rootOption.value = ""; rootOption.textContent = "Nenhuma — criar categoria principal";
+  const roots = categories.filter((category) => !category.parentId && !uncertainParents.has(category.id));
+  const rootOptions = roots.map((category) => {
+    const option = document.createElement("option"); option.value = category.id; option.textContent = category.name; return option;
+  });
+  parentSelect.replaceChildren(rootOption, ...rootOptions);
+  if (roots.some((category) => category.id === currentParent)) parentSelect.value = currentParent;
+  const rows = categories.map((category) => {
+    const row = document.createElement("li"); row.className = "category-item";
+    const label = document.createElement("span"); label.textContent = categoryLabel(category);
+    const parent = document.createElement("select");
+    parent.setAttribute("aria-label", `Categoria principal de ${category.name}`);
+    const none = document.createElement("option"); none.value = ""; none.textContent = uncertainParents.has(category.id) ? "Categoria principal não confirmada" : "Categoria principal"; parent.append(none);
+    for (const root of roots.filter((entry) => entry.id !== category.id)) {
+      const option = document.createElement("option"); option.value = root.id; option.textContent = root.name; parent.append(option);
+    }
+    parent.value = uncertainParents.has(category.id) ? "" : category.parentId || "";
+    parent.disabled = uncertainParents.has(category.id);
+    parent.addEventListener("change", async () => {
+      if (!Number.isSafeInteger(category.revision) || category.revision < 0) { byId("category-message").textContent = "Revisão indisponível. Atualize a lista."; return; }
+      const parentId = parent.value || null;
+      await writeCategory({action:"CATEGORY_PARENT",categoryId:category.id,revision:category.revision,name:null,parentId});
+    });
+    const rename = document.createElement("button"); rename.type = "button"; rename.className = "text-button"; rename.textContent = "Renomear"; rename.setAttribute("aria-label", `Renomear ${category.name}`);
+    rename.addEventListener("click", async () => {
+      const name = window.prompt("Novo nome da categoria", category.name);
+      if (name === null) return;
+      if (!Number.isSafeInteger(category.revision) || category.revision < 0) { byId("category-message").textContent = "Revisão indisponível. Atualize a lista."; return; }
+      await writeCategory({action:"CATEGORY_RENAME",categoryId:category.id,revision:category.revision,name:name.trim(),parentId:null});
+    });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
+    remove.addEventListener("click", async () => {
+      if (window.confirm("Excluir esta categoria? Categorias em uso ou com histórico de orçamento ou estorno, mesmo desfeito, não podem ser excluídas.")) {
+        if (!Number.isSafeInteger(category.revision) || category.revision < 0) { byId("category-message").textContent = "Revisão indisponível. Atualize a lista."; return; }
+        await writeCategory({action:"CATEGORY_DELETE",categoryId:category.id,revision:category.revision,name:null,parentId:null});
+      }
+    });
+    row.append(label, parent, rename, remove);
+    return row;
+  });
+  byId("category-list").replaceChildren(...rows);
+}
+
+function categoryLabel(category) {
+  if (uncertainParents.has(category.id)) return `Categoria principal não confirmada / ${category.name}`;
+  if (!category.parentId) return category.name;
+  const parent = categories.find((entry) => entry.id === category.parentId);
+  return parent && !uncertainParents.has(parent.id) ? `${parent.name} / ${category.name}` : `Categoria principal indisponível / ${category.name}`;
+}
+
+async function changeCategory(url, method, payload) {
+  const message = byId("category-message");
+  const session = sessionVersion;
+  const operation = Symbol("category mutation");
+  let definiteRejection = false;
+  pendingCategoryMutations.add(operation);
+  markCategoryReportUncertain();
+  requestVersion++;
+  byId("loading").hidden = true;
+  message.textContent = "";
+  try {
+    const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    pendingCategoryMutations.delete(operation);
+    requestVersion++;
+    definiteRejection = [400, 403, 404, 409, 413, 415].includes(response.status);
+    if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou com histórico de orçamento/estorno, ou hierarquia inválida.");
+    if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
+    byId("category-name").value = "";
+    await loadMonth();
+    return true;
+  } catch (error) {
+    if (session === sessionVersion) {
+      pendingCategoryMutations.delete(operation);
+      if (!definiteRejection) categoryOutcomeUnknown = true;
+      requestVersion++;
+      byId("loading").hidden = true;
+      message.textContent = error.message || "Não foi possível confirmar a alteração.";
+    }
+    return false;
+  }
+}
+
+byId("category-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!categoryCreateReady) { byId("category-message").textContent = "Altere os dados antes de criar outra categoria."; return; }
+  const name=byId("category-name").value.trim(), parentId=byId("category-parent").value || null;
+  await writeCategory({action:"CATEGORY_CREATE",categoryId:null,revision:null,name,parentId});
+});
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -161,6 +1833,7 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 byId("logout").addEventListener("click", async () => {
+  if (submissionInProgress) return;
   try {
     const response = await send("/logout", "POST");
     if (!response.ok && response.status !== 401) throw new Error("Não foi possível sair. Tente novamente.");
@@ -168,44 +1841,483 @@ byId("logout").addEventListener("click", async () => {
   } catch (error) { showError(error.message || "Não foi possível sair. Tente novamente."); }
 });
 
+function ledgerHasPendingOperation() {
+  if (ledgerRefreshRequired || ledgerExternalResolved) return true;
+  try { return !!ledgerOwnerToken && !!localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`); }
+  catch (error) { return true; }
+}
+
+function hideLedgerUntilResolved() {
+  requestVersion++;
+  clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
+  monthTransactions = null;
+  byId("transaction-list").replaceChildren();
+  clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
+  clearGoals("Metas não confirmadas; resolva a operação pendente.");
+  accountVersion++; accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
+  clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
+  byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
+  byId("empty").hidden = true; byId("no-matches").hidden = true; byId("loading").hidden = true;
+  markCategoryReportUncertain();
+}
+
+function currentLedgerCreatePayload() {
+  const description = byId("description").value.trim();
+  if (!description) throw new Error("Informe uma descrição.");
+  return {date: byId("date").value, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
+}
+
+async function ledgerCommitment(id, payload) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload})));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function accountCommitment(id, payload, session, owner, createKey, domain = "account") {
+  const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/${domain}-commitment?createKey=${createKey}`, "PUT", JSON.stringify(payload), {}, session, owner);
+  if (!response || session !== sessionVersion || owner !== ledgerOwnerToken) throw new Error("Sessão alterada durante a verificação.");
+  if (response.status === 401) { showLogin(); throw new Error("Sessão expirada."); }
+  if (response.status === 400) throw new Error("Confira os dados antes de enviar.");
+  if (!response.ok) throw new Error("Chave de confirmação indisponível; preserve a operação pendente.");
+  const result = await response.json();
+  if (session !== sessionVersion || owner !== ledgerOwnerToken || !/^[0-9a-f]{96}$/.test(result.commitment)) throw new Error("Não foi possível conferir a operação.");
+  return result.commitment;
+}
+
+async function sendLedger(url, method, body, extraHeaders, session, owner) {
+  const headers = {...await csrf(), ...extraHeaders};
+  if (session !== sessionVersion || owner !== ledgerOwnerToken) return null;
+  if (body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  return fetch(url, {method, headers, body, cache: "no-store"});
+}
+
+async function writeLedgerOperation(action, payload) {
+  if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
+  if (ledgerRefreshRequired) throw new Error("Atualize o mês para conferir a operação realizada em outra aba.");
+  let success = false;
+  await navigator.locks.request("gastos-ledger-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) throw new Error("Outra aba está enviando um lançamento.");
+    const session = sessionVersion, owner = ledgerOwnerToken, storageKey = `gastos-ledger-operation:${owner}`;
+    let previous;
+    try { previous = localStorage.getItem(storageKey); } catch (error) { throw new Error("Não foi possível acessar a chave de segurança."); }
+    if (previous && !previous.startsWith(`${action}:`)) throw new Error("Resolva a operação anterior antes de continuar.");
+    const id = previous ? previous.split(":")[1] : crypto.randomUUID();
+    let digest;
+    try {
+      digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET" ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : action.startsWith("GOAL_") ? "goal" : action.startsWith("CATEGORY_") ? "category" : action === "BUDGET_SET" ? "budget" : "account") : await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET" ? error.message : "Este navegador não permite verificar a operação com segurança."); }
+    if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET") && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
+    if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
+    const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
+    try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
+    byId("ledger-cancel-pending").hidden = false;
+    hideLedgerUntilResolved();
+    try {
+      let response;
+      if (action.startsWith("CATEGORY_")) {
+        response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/category-reservation`, "PUT", JSON.stringify(payload), {}, session, owner);
+        if (response && response.ok && session === sessionVersion && owner === ledgerOwnerToken) response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/category`, "PUT", JSON.stringify(payload), {}, session, owner);
+      } else if (action === "BUDGET_SET") {
+        response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/budget-reservation`, "PUT", JSON.stringify(payload), {}, session, owner);
+        if (response && response.ok && session === sessionVersion && owner === ledgerOwnerToken) response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/budget`, "PUT", JSON.stringify(payload), {}, session, owner);
+      } else response = ["REFUND_CREATE", "REFUND_DELETE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/refund`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : ["GOAL_CREATE", "GOAL_UPDATE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/goal`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : ["ACCOUNT_CREATE", "ACCOUNT_EDIT", "ACCOUNT_DELETE", "ACCOUNT_BALANCE"].includes(action)
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/account`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : action === "TRANSFER_LINK" || action === "TRANSFER_UNLINK"
+        ? await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/transfer`, "PUT", JSON.stringify(payload), {}, session, owner)
+        : action === "IMPORT"
+        ? await sendLedger(`/api/manual-csv/${encodeURIComponent(id)}`, "PUT", payload, {"Content-Type": "text/csv"}, session, owner)
+        : action === "CREATE"
+        ? await sendLedger("/api/transactions", "POST", JSON.stringify(payload), {"Idempotency-Key": id}, session, owner)
+        : await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}${action === "CATEGORY" || action === "ACCOUNT" ? "/assignment" : ""}`, "PUT", JSON.stringify(payload), {}, session, owner);
+      if (!response || session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) {
+        if (!previous && [400, 404, 409].includes(response.status)) {
+          const canceled = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/cancel`, "PUT", undefined, {}, session, owner);
+          if (!canceled || session !== sessionVersion) return;
+          if (canceled.ok) {
+            if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+            byId("ledger-cancel-pending").hidden = true;
+            byId("form-message").textContent = "Operação rejeitada. Confira os dados e atualize o mês.";
+          } else byId("form-message").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
+        } else byId("form-message").textContent = "Operação anterior não confirmada. Repita os mesmos dados ou cancele a tentativa.";
+        return;
+      }
+      if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+      byId("ledger-cancel-pending").hidden = true; success = true;
+    } catch (error) {
+      if (session === sessionVersion) byId("form-message").textContent = "Resultado não confirmado. Repita os mesmos dados ou cancele a operação pendente.";
+    }
+  });
+  return success;
+}
+
+byId("ledger-cancel-pending").addEventListener("click", async () => {
+  if (!ledgerOwnerToken || !navigator.locks) return;
+  let refresh = false;
+  await navigator.locks.request("gastos-ledger-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("form-message").textContent = "Outra aba está enviando um lançamento."; return; }
+    const session = sessionVersion, owner = ledgerOwnerToken, key = `gastos-ledger-operation:${owner}`;
+    let pending;
+    try { pending = localStorage.getItem(key); } catch (error) { return; }
+    if (!pending) return;
+    hideLedgerUntilResolved();
+    try {
+      const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT", undefined, {}, session, owner);
+      if (!response || session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (response.ok) { if (localStorage.getItem(key) === pending) localStorage.removeItem(key); byId("form-message").textContent = "Operação cancelada."; refresh = true; }
+      else if (response.status === 409) refresh = true;
+      else byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente.";
+    } catch (error) { if (session === sessionVersion) byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente."; }
+  });
+  if (refresh) await loadMonth();
+});
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
+  if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
+  if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
+  ledgerRefreshRequired = true;
+  hideLedgerUntilResolved();
+  byId("form-message").textContent = "Operação de lançamento em outra aba. Atualize o mês.";
+});
+
 entryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (submissionInProgress) return;
+  submissionInProgress = true;
   const button = entryForm.querySelector("button");
   const message = byId("form-message");
   message.textContent = "";
   button.disabled = true;
+  const fields = ["description", "amount", "date", "kind"].map(byId);
+  fields.forEach((field) => { field.disabled = true; });
+  let refreshMonth = false;
+  const submittedEdit = editingEntry;
+  const session = sessionVersion;
   try {
     const description = byId("description").value.trim();
     if (!description) throw new Error("Informe uma descrição.");
     const date = byId("date").value;
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
-    const serialized = JSON.stringify(payload);
-    if (!pendingSubmission || pendingSubmission.body !== serialized) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
-    const response = await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
-    if (response.status === 401) { showLogin(); return; }
-    if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
-    pendingSubmission = null;
-    entryForm.reset();
-    byId("date").value = localDate();
-    byId("month").value = date.slice(0, 7);
-    await loadMonth();
-  } catch (error) { message.textContent = "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."; }
-  finally { button.disabled = false; }
+    const operation = submittedEdit ? {action: "EDIT", targetId: submittedEdit.id, revision: submittedEdit.revision, ...payload} : payload;
+    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation);
+    if (session !== sessionVersion) return;
+    if (success) { resetEdit(); entryForm.reset(); byId("date").value = localDate(); byId("month").value = date.slice(0, 7); refreshMonth = true; }
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    message.textContent = error.message || "Não foi possível preparar o lançamento.";
+    try { if (ledgerOwnerToken && localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) message.textContent += " Há uma operação anterior não confirmada."; } catch (ignored) { /* Keep the original validation message. */ }
+  }
+  finally {
+    if (session === sessionVersion) {
+      submissionInProgress = false;
+      button.disabled = false;
+      fields.forEach((field) => { field.disabled = false; });
+    }
+  }
+  if (refreshMonth) await loadMonth();
 });
 
-async function deleteEntry(id, button) {
+byId("cancel-edit").addEventListener("click", () => {
+  if (submissionInProgress) return;
+  resetEdit();
+  entryForm.reset();
+  byId("date").value = localDate();
+  byId("form-message").textContent = "";
+});
+
+async function deleteEntry(id, revision, button) {
+  if (submissionInProgress) return;
   if (!window.confirm("Excluir este lançamento?")) return;
   button.disabled = true;
+  const session = sessionVersion;
   try {
-    const response = await send(`/api/transactions/${encodeURIComponent(id)}`, "DELETE");
-    if (response.status === 401) { showLogin(); return; }
-    if (!response.ok) throw new Error("Não foi possível excluir o lançamento. Tente novamente.");
-    await loadMonth();
-  } catch (error) { showError(error.message || "Não foi possível excluir o lançamento."); }
+    const success = await writeLedgerOperation("DELETE", {action: "DELETE", targetId: id, revision});
+    if (session !== sessionVersion) return;
+    if (success) await loadMonth();
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    showError(error.message || "Não foi possível confirmar a exclusão.");
+  }
   finally { button.disabled = false; }
 }
+
+let csvPreviewBody = null;
+let csvPreviewVersion = 0;
+byId("csv-input").addEventListener("input", () => {
+  csvPreviewBody = null; csvPreviewVersion++; byId("csv-list").replaceChildren(); byId("csv-apply").disabled = true;
+  byId("csv-message").textContent = "Confira uma nova prévia antes de importar.";
+});
+byId("csv-preview").addEventListener("click", async () => {
+  const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = ++csvPreviewVersion;
+  csvPreviewBody = null; byId("csv-apply").disabled = true; byId("csv-list").replaceChildren();
+  byId("csv-message").textContent = "Validando prévia…";
+  try {
+    const headers = {...await csrf(), "Content-Type": "text/csv"};
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    const response = await fetch("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Arquivo inválido ou prévia indisponível. Confira formato, limites e sessão.");
+    const rows = await response.json();
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    for (const row of rows) {
+      const item = document.createElement("li");
+      const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
+      item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${row.kind} · ${state}`;
+      byId("csv-list").append(item);
+    }
+    if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
+    csvPreviewBody = body; byId("csv-apply").disabled = false;
+    byId("csv-message").textContent = "Confira todas as linhas. A confirmação revalida IDs e não identifica duplicatas fora das importações com o mesmo ID.";
+  } catch (error) { if (session === sessionVersion && version === csvPreviewVersion) byId("csv-message").textContent = error.message || "Prévia indisponível."; }
+});
+byId("csv-apply").addEventListener("click", async () => {
+  if (csvPreviewBody === null || csvPreviewBody !== byId("csv-input").value) return;
+  const session = sessionVersion, body = csvPreviewBody;
+  byId("csv-apply").disabled = true;
+  try {
+    const success = await writeLedgerOperation("IMPORT", body);
+    if (session !== sessionVersion) return;
+    csvPreviewBody = null;
+    if (success) { byId("csv-message").textContent = "Importação confirmada. Atualize a prévia para conferir reimportações."; await loadMonth(); }
+    else byId("csv-message").textContent = "Resultado não confirmado. Atualize o mês ou repita a prévia com o mesmo conteúdo; use o cancelamento de operação pendente se necessário.";
+  } catch (error) { if (session === sessionVersion) byId("csv-message").textContent = error.message || "Não foi possível confirmar a importação."; }
+});
 
 byId("month").value = localDate().slice(0, 7);
 byId("date").value = localDate();
 byId("month").addEventListener("change", loadMonth);
+byId("previous-month").addEventListener("click", () => moveMonth(-1));
+byId("next-month").addEventListener("click", () => moveMonth(1));
+byId("search-transactions").addEventListener("input", applyTransactionFilters);
+byId("filter-kind").addEventListener("change", applyTransactionFilters);
 loadMonth();
+
+function clearGoals(message) {
+  clearGoalHistory();
+  goalVersion++; byId("goal-list").replaceChildren(); byId("goal-status").textContent = message;
+}
+function goalCents(raw, allowZero) {
+  const match = /^(0|[1-9]\d*)(?:[,.](\d{1,2}))?$/.exec(raw.trim());
+  if (!match) throw new Error("Informe valores em reais com até duas casas decimais.");
+  const cents = BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2, "0"));
+  if ((!allowZero && cents === 0n) || cents > 9223372036854775807n) throw new Error("Valor fora do intervalo permitido.");
+  return cents.toString();
+}
+function goalValue(value) { const n = BigInt(value); return `${n / 100n},${String(n % 100n).padStart(2, "0")}`; }
+function goalPayload(action, archived) {
+  const name = byId("goal-name").value.trim(), targetMinor = goalCents(byId("goal-target").value, false);
+  if (!name || name.length > 120) throw new Error("Informe o nome da meta.");
+  const raw = byId("goal-progress").value.trim(), date = byId("goal-progress-date").value;
+  if (!!raw !== !!date) throw new Error("Informe valor e data do progresso, ou deixe ambos vazios.");
+  const body = {action, name, targetMinor, deadline: byId("goal-deadline").value || null, progressMinor: raw ? goalCents(raw, true) : null, progressDate: date || null, archived};
+  if (action === "GOAL_UPDATE") { body.goalId = editingGoal.id; body.revision = editingGoal.revision; }
+  return body;
+}
+async function loadGoals(recovery = false) {
+  clearGoalHistory();
+  const version = ++goalVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  const pending = recovery && owner ? localStorage.getItem(`gastos-ledger-operation:${owner}`) : null;
+  if (!owner || (ledgerHasPendingOperation() && !(pending && pending.startsWith("GOAL_UPDATE:")))) return;
+  const valid = () => version === goalVersion && session === sessionVersion && owner === ledgerOwnerToken && (pending ? localStorage.getItem(`gastos-ledger-operation:${owner}`) === pending : !ledgerHasPendingOperation());
+  try {
+    const response = await fetch("/api/goals", {cache:"no-store"});
+    if (!valid()) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Metas indisponíveis.");
+    const goals = await response.json();
+    if (!valid()) return;
+    if (!Array.isArray(goals) || goals.some(g => typeof g.id !== "string" || typeof g.name !== "string" || g.currency !== "BRL" || !/^[1-9]\d{0,18}$/.test(g.targetMinor) || !/^\d+$/.test(g.revision) || (g.progressMinor !== null && !/^\d+$/.test(g.progressMinor)))) throw new Error("Resposta de metas inválida.");
+    const rows = goals.map(g => {
+      const row = document.createElement("li"), label = document.createElement("span"), edit = document.createElement("button");
+      label.textContent = `${g.name} · alvo ${formatBigCents(BigInt(g.targetMinor))} · ${g.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(g.progressMinor))} em ${g.progressDate}`} · ${g.deadline ? `prazo ${g.deadline}` : "sem prazo"} · ${g.archived ? "arquivada" : "ativa"}`;
+      edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar meta ${g.name}`);
+      edit.addEventListener("click", () => { if (editingGoal || ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"].some(id => byId(id).value.trim())) { byId("goal-status").textContent = "Conclua a edição em andamento ou limpe o formulário antes de editar outra meta."; return; } editingGoal = g; byId("goal-name").value = g.name; byId("goal-target").value = goalValue(g.targetMinor); byId("goal-deadline").value = g.deadline || ""; byId("goal-progress").value = g.progressMinor === null ? "" : goalValue(g.progressMinor); byId("goal-progress-date").value = g.progressDate || ""; byId("goal-submit").textContent = "Salvar meta"; byId("goal-cancel-edit").hidden = false; byId("goal-name").focus(); });
+      const archive = document.createElement("button"); archive.type = "button"; archive.textContent = g.archived ? "Reativar" : "Arquivar"; archive.setAttribute("aria-label", `${archive.textContent} meta ${g.name}`);
+      archive.addEventListener("click", () => { if (editingGoal) { byId("goal-status").textContent = "Conclua ou cancele a edição em andamento."; return; } return saveGoal({action:"GOAL_UPDATE", goalId:g.id, revision:g.revision, name:g.name, targetMinor:g.targetMinor, deadline:g.deadline, progressMinor:g.progressMinor, progressDate:g.progressDate, archived:!g.archived}); });
+      const history = document.createElement("button"); history.type = "button"; history.textContent = "Ver histórico"; history.setAttribute("aria-label", `Ver histórico da meta ${g.name}`);
+      history.addEventListener("click", () => { if (goalHistoryBlocked()) { byId("goal-status").textContent = "Histórico indisponível enquanto houver operação não confirmada detectada neste navegador."; return; } goalHistoryId = g.id; goalHistoryCursors = []; goalHistoryBefore = null; loadGoalHistory(); });
+      row.append(label, edit, archive, history); return row;
+    });
+    byId("goal-list").replaceChildren(...rows); byId("goal-status").textContent = pending ? "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores; ou cancele a operação pendente." : !goalCreateReady ? "Meta anterior confirmada. Altere os dados antes de registrar outra." : goals.length ? "Valores informados manualmente." : "Nenhuma meta manual cadastrada.";
+  } catch (error) { if (version === goalVersion && session === sessionVersion) clearGoals(error.message || "Metas indisponíveis."); }
+}
+async function saveGoal(payload) {
+  const session = sessionVersion, snapshot = JSON.stringify(payload); clearGoals("Confirmando meta…");
+  try {
+    const success = await writeLedgerOperation(payload.action, payload);
+    if (session !== sessionVersion) return;
+    if (!success) { byId("goal-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; return; }
+    if (payload.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta registrada. Altere o nome antes de adicionar outra."; }
+    else if (editingGoal) {
+      let unchanged = false;
+      try { unchanged = JSON.stringify(goalPayload("GOAL_UPDATE", editingGoal.archived)) === snapshot; } catch (error) { /* Preserve incomplete edits. */ }
+      if (unchanged) { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; }
+    }
+    await loadMonth();
+  } catch (error) { if (session === sessionVersion) byId("goal-status").textContent = error.message || "Meta não confirmada."; }
+}
+for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) {
+  byId(id).addEventListener("input", () => { goalCreateReady = true; });
+  byId(id).addEventListener("change", () => { goalCreateReady = true; });
+}
+byId("goal-cancel-edit").addEventListener("click", () => { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; });
+byId("goal-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  try { if (!editingGoal && !goalCreateReady) throw new Error("Altere os dados antes de adicionar outra meta."); await saveGoal(goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false)); }
+  catch (error) { byId("goal-status").textContent = error.message; }
+});
+
+function clearGoalHistory() {
+  goalHistoryVersion++; goalHistoryId = null; goalHistoryCursors = []; goalHistoryBefore = null; goalHistoryNext = null;
+  byId("goal-history").hidden = true; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "";
+  byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
+}
+async function loadGoalHistory() {
+  const version = ++goalHistoryVersion, session = sessionVersion, owner = ledgerOwnerToken, id = goalHistoryId, before = goalHistoryBefore;
+  if (!owner || !id || goalHistoryBlocked()) { clearGoalHistory(); return; }
+  const valid = () => version === goalHistoryVersion && session === sessionVersion && owner === ledgerOwnerToken && id === goalHistoryId && before === goalHistoryBefore && !goalHistoryBlocked();
+  byId("goal-history").hidden = false; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "Carregando histórico…";
+  byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
+  try {
+    const response = await fetch(`/api/goals/${encodeURIComponent(id)}/history${before === null ? "" : `?before=${encodeURIComponent(before)}`}`, {cache:"no-store"});
+    if (!valid()) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Histórico indisponível. Tente novamente.");
+    const page = await response.json(); if (!valid()) return;
+    if (!Array.isArray(page.items) || page.items.length > 20 || (page.nextBefore !== null && (typeof page.nextBefore !== "string" || !/^(0|[1-9]\d{0,18})$/.test(page.nextBefore)))) throw new Error("Resposta de histórico inválida.");
+    const rows = page.items.map(item => {
+      if (typeof item.name !== "string" || item.currency !== "BRL" || !/^(0|[1-9]\d{0,18})$/.test(item.revision) || !/^[1-9]\d{0,18}$/.test(item.targetMinor) || (item.progressMinor !== null && !/^(0|[1-9]\d{0,18})$/.test(item.progressMinor)) || typeof item.archived !== "boolean" || typeof item.recordedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(item.recordedAt) || (item.deadline !== null && !/^\d{4}-\d{2}-\d{2}$/.test(item.deadline)) || (item.progressDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(item.progressDate)) || ((item.progressMinor === null) !== (item.progressDate === null))) throw new Error("Resposta de histórico inválida.");
+      const row = document.createElement("li");
+      row.textContent = `Revisão ${item.revision} · registrada ${item.recordedAt} (UTC) · ${item.name} · alvo ${formatBigCents(BigInt(item.targetMinor))} · ${item.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(item.progressMinor))} em ${item.progressDate}`} · ${item.deadline === null ? "sem prazo" : `prazo ${item.deadline}`} · ${item.archived ? "arquivada" : "ativa"}`;
+      return row;
+    });
+    byId("goal-history-list").replaceChildren(...rows); goalHistoryNext = page.nextBefore;
+    byId("goal-history-status").textContent = rows.length ? "Revisões apresentadas da mais recente para a mais antiga." : "Nenhuma revisão nesta página.";
+    byId("goal-history-prev").disabled = goalHistoryCursors.length === 0; byId("goal-history-next").disabled = goalHistoryNext === null;
+  } catch (error) { if (valid()) { byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = error.message || "Histórico indisponível."; } }
+}
+byId("goal-history-next").addEventListener("click", () => { if (goalHistoryNext === null) return; goalHistoryCursors.push(goalHistoryBefore); goalHistoryBefore = goalHistoryNext; loadGoalHistory(); });
+byId("goal-history-prev").addEventListener("click", () => { if (!goalHistoryCursors.length) return; goalHistoryBefore = goalHistoryCursors.pop(); loadGoalHistory(); });
+byId("goal-history-close").addEventListener("click", clearGoalHistory);
+
+function goalHistoryBlocked() {
+  if (goalHistoryWrites || ledgerHasPendingOperation() || pendingLedgerMutations.size || pendingBudgetMutations.size || budgetOutcomeUnknown || pendingAccountMutations.size || pendingCategoryMutations.size || categoryOutcomeUnknown || pendingParents.size || pendingCategoryAssignments.size || pendingAccountAssignments.size || uncertainParents.size || uncertainCategories.size || uncertainAccounts.size || recurrenceWriting || recurrencePendingCreate || recurrenceOutcomeUnknown) return true;
+  try {
+    for (const prefix of ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"]) {
+      if (ledgerOwnerToken && localStorage.getItem(`${prefix}:${ledgerOwnerToken}`)) return true;
+    }
+    return false;
+  } catch (error) { return true; }
+}
+function guardGoalHistory(write) {
+  return async (...args) => {
+    goalHistoryWrites++; clearGoalHistory();
+    try { return await write(...args); } finally { goalHistoryWrites--; }
+  };
+}
+writeLedgerOperation = guardGoalHistory(writeLedgerOperation);
+changeCategory = guardGoalHistory(changeCategory);
+writeRecurrence = guardGoalHistory(writeRecurrence);
+writeFinance = guardGoalHistory(writeFinance);
+writeInstallment = guardGoalHistory(writeInstallment);
+writeInstallmentLink = guardGoalHistory(writeInstallmentLink);
+saveBudget = guardGoalHistory(saveBudget);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", event => {
+  if (ledgerOwnerToken && typeof event.key === "string" && ["gastos-finance-operation", "gastos-installment-pending", "gastos-installment-link"].some(prefix => event.key === `${prefix}:${ledgerOwnerToken}`)) clearGoalHistory();
+});
+
+byId("budget-recovery-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  try {
+    const pending = localStorage.getItem(`gastos-ledger-operation:${owner}`);
+    if (!pending || !/^BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+)$/.test(pending)) throw new Error("Atualize o mês para conferir a operação.");
+    const parts = pending.split(":"), action = byId("budget-recovery-action").value, raw = byId("budget-recovery-amount").value;
+    const amountMinor = action === "remove" ? null : parseBalance(raw);
+    if (amountMinor !== null && amountMinor < 0) throw new Error("Informe um limite igual ou maior que zero.");
+    const revision = parts[5] === "n" ? null : Number(parts[5]);
+    if (revision !== null && (!Number.isSafeInteger(revision) || revision < 0)) throw new Error("Revisão indisponível; cancele a operação.");
+    const ok = await writeLedgerOperation("BUDGET_SET", {month:parts[3], categoryId:parts[4], amountMinor, revision});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (ok) { byId("budget-recovery-message").textContent = "Operação confirmada."; await loadMonth(); }
+    else byId("budget-recovery-message").textContent = "Resultado não confirmado. Atualize ou cancele a operação.";
+  } catch (error) { if (session === sessionVersion && owner === ledgerOwnerToken) byId("budget-recovery-message").textContent = error.message || "Operação não confirmada."; }
+});
+
+async function loadBudgetReservation() {
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  let pending; try { pending = localStorage.getItem(`gastos-ledger-operation:${owner}`); } catch (error) { return; }
+  if (!pending || !pending.startsWith("BUDGET_SET:")) return;
+  const parts = pending.split(":"), raw = byId("budget-recovery-amount").value, selected = byId("budget-recovery-action").value;
+  try {
+    const response = await fetch(`/api/ledger-operations/${encodeURIComponent(parts[1])}/budget-reservation`, {cache:"no-store"});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`) !== pending) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (response.status === 404) { byId("budget-recovery-message").textContent = "Reserva ainda não encontrada. Tente carregar novamente ou cancele a operação."; return; }
+    if (!response.ok) throw new Error("Rascunho indisponível.");
+    const body = await response.json();
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`) !== pending) return;
+    if (body.month !== parts[3] || body.categoryId !== parts[4] || String(body.revision === null ? "n" : body.revision) !== parts[5] || (body.amountMinor !== null && (!Number.isSafeInteger(body.amountMinor) || body.amountMinor < 0 || body.amountMinor > 99999999999))) throw new Error("Rascunho incompatível; preserve ou cancele a operação.");
+    if (byId("budget-recovery-amount").value === raw && byId("budget-recovery-action").value === selected && raw === "" && !budgetRecoveryDirty) {
+      byId("budget-recovery-action").value = body.amountMinor === null ? "remove" : "set";
+      byId("budget-recovery-amount").value = body.amountMinor === null ? "" : balanceInput(body.amountMinor);
+      byId("budget-recovery-message").textContent = "Rascunho recuperado do servidor. Confira e reenvie ou cancele.";
+    } else byId("budget-recovery-message").textContent = "Campos preservados. Confira-os antes de reenviar.";
+  } catch (error) { if (session === sessionVersion && owner === ledgerOwnerToken) byId("budget-recovery-message").textContent = error.message || "Rascunho indisponível."; }
+}
+byId("budget-recovery-load").addEventListener("click", loadBudgetReservation);
+
+for (const id of ["budget-recovery-amount", "budget-recovery-action"]) {
+  byId(id).addEventListener("input", () => { budgetRecoveryDirty = true; });
+  byId(id).addEventListener("change", () => { budgetRecoveryDirty = true; });
+}
+
+for (const id of ["category-name", "category-parent"]) {
+  byId(id).addEventListener("input", () => { categoryCreateReady = true; });
+  byId(id).addEventListener("change", () => { categoryCreateReady = true; });
+}
+async function writeCategory(payload) {
+  const session=sessionVersion, operation=Symbol("category durable mutation");
+  pendingCategoryMutations.add(operation);
+  categoryVersion++; categories=null; byId("category-list").replaceChildren(); markCategoryReportUncertain();
+  try {
+    const ok=await writeLedgerOperation(payload.action,payload);
+    if(session!==sessionVersion)return;
+    pendingCategoryMutations.delete(operation); categoryVersion++;
+    if(!ok){byId("category-message").textContent=byId("form-message").textContent.startsWith("Operação rejeitada.") ? "Categoria rejeitada. Confira os dados e atualize o mês." : "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";return;}
+    if(payload.action === "CATEGORY_CREATE") {
+      const same=byId("category-name").value.trim()===payload.name && (byId("category-parent").value||null)===payload.parentId;
+      if(same){byId("category-name").value=""; categoryCreateReady=false;}
+    }
+    await loadMonth();
+  } catch(error){if(session===sessionVersion){pendingCategoryMutations.delete(operation);categoryVersion++;byId("category-message").textContent=error.message||"Categoria não confirmada.";}}
+}
+async function loadCategoryReservation() {
+  const session=sessionVersion,owner=ledgerOwnerToken; let pending;
+  try{pending=localStorage.getItem(`gastos-ledger-operation:${owner}`);}catch(error){return;}
+  if(!pending || !/^CATEGORY_(CREATE|RENAME|DELETE|PARENT):[0-9a-f-]{36}:[0-9a-f]{96}$/.test(pending))return;
+  categoryRecoveryPayload=null; byId("category-recovery-retry").disabled=true; byId("category-recovery-details").textContent="";
+  try {
+    const response=await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}/category-reservation`,{cache:"no-store"});
+    if(session!==sessionVersion || owner!==ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`)!==pending)return;
+    if(response.status===401){showLogin();return;}
+    if(response.status===404){categoryRecoveryPayload=null;byId("category-recovery-retry").disabled=true;byId("category-recovery-status").textContent="Reserva ainda não encontrada. Tente novamente ou cancele.";return;}
+    if(!response.ok)throw new Error("Rascunho indisponível.");
+    const body=await response.json();
+    if(session!==sessionVersion || owner!==ledgerOwnerToken || localStorage.getItem(`gastos-ledger-operation:${owner}`)!==pending)return;
+    if(body.action!==pending.split(":")[0] || !["CATEGORY_CREATE","CATEGORY_RENAME","CATEGORY_DELETE","CATEGORY_PARENT"].includes(body.action) || (body.revision!==null && (!Number.isSafeInteger(body.revision) || body.revision<0)) || (body.name!==null && typeof body.name!=="string") || (body.categoryId!==null && typeof body.categoryId!=="string") || (body.parentId!==null && typeof body.parentId!=="string"))throw new Error("Rascunho inválido.");
+    categoryRecoveryPayload={action:body.action,categoryId:body.categoryId,revision:body.revision,name:body.name,parentId:body.parentId};
+    const labels={CATEGORY_CREATE:"Criar categoria",CATEGORY_RENAME:"Renomear categoria",CATEGORY_DELETE:"Excluir categoria",CATEGORY_PARENT:"Alterar categoria principal"};
+    byId("category-recovery-details").textContent=`${labels[body.action]} · categoria ${body.categoryId||"nova"} · nome ${body.name||"não alterado"} · categoria principal ${body.parentId||"nenhuma"} · revisão ${body.revision===null?"inicial":body.revision}`;
+    byId("category-recovery-status").textContent="Rascunho recuperado; confira os dados e reenvie ou cancele.";byId("category-recovery-retry").disabled=false;
+  } catch(error){if(session===sessionVersion && owner===ledgerOwnerToken)byId("category-recovery-status").textContent=error.message||"Rascunho indisponível.";}
+}
+byId("category-recovery-load").addEventListener("click",loadCategoryReservation);
+byId("category-recovery-retry").addEventListener("click",async()=>{if(categoryRecoveryPayload)await writeCategory(categoryRecoveryPayload);});
