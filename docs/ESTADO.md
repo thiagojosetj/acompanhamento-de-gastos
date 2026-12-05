@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Leitura de atribuições antes da transação em preparação
+
+A worktree `gastos-leitura-antes-transacao` move a aplicação e o recibo das atribuições para um serviço transacional separado. O controller lê e valida o corpo limitado antes de abrir a transação; a trava da operação, a validação e atualização do lançamento e o recibo permanecem atômicos. A leitura lenta ainda ocupa uma thread HTTP e depende dos limites e timeouts do servidor.
+
+Um teste reproduziu transação ativa durante a leitura anterior e passou após a mudança. O conjunto dirigido passou oito testes, incluindo falha injetada no recibo com rollback, idempotência, corridas e HTTP real: envio chunked excedente retornou 413; com envio pausado no handler, o pool mostrou zero conexões ativas e a operação concluiu após o restante do corpo. O schema sintético do teste HTTP foi removido e a ausência dele foi conferida. A revisão independente não encontrou bloqueador na atomicidade.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 152 testes Java, 64 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 990 mutações, com 851 eliminadas, três timeouts, 113 sobreviventes e 23 sem cobertura.
+
 ## Atribuições duráveis em preparação
 
 A worktree `gastos-atribuicoes-duraveis` prepara atribuição e desvinculação de categoria e conta por operação com recibo, cancelamento e revisão do lançamento. O identificador é obrigatório no pedido, e `null` explícito desvincula. A interface usa a mesma pendência durável das operações centrais e mantém lista e totais indisponíveis até resolução, inclusive após troca de aba ou sessão. Não há sincronização instantânea entre navegadores ou dispositivos diferentes.

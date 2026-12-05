@@ -50,6 +50,48 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void receiptFailureRollsBackAssignment() throws Exception {
+        UUID transaction = UUID.randomUUID(), category = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        String functionName = "synthetic_fail_" + UUID.randomUUID().toString().replace("-", "");
+        String triggerName = "synthetic_trigger_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = '" + operation + "'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER " + triggerName + " BEFORE INSERT ON ledger_operations FOR EACH ROW EXECUTE FUNCTION " + functionName + "()");
+        try {
+            String body = "{\"action\":\"CATEGORY\",\"targetId\":\"" + transaction + "\",\"revision\":0,\"value\":\"" + category + "\"}";
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> ledgerOperations.assign(operation, assignmentRequest(body), () -> alice));
+            org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT category_id FROM manual_transactions WHERE owner_id = ? AND id = ?", UUID.class, alice, transaction));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE owner_id = ? AND id = ?", Long.class, alice, transaction));
+            org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM ledger_operations WHERE owner_id = ? AND id = ?", Long.class, alice, operation));
+        } finally {
+            jdbc.execute("DROP TRIGGER " + triggerName + " ON ledger_operations");
+            jdbc.execute("DROP FUNCTION " + functionName + "()");
+        }
+    }
+
+    @Test
+    void assignmentBodyIsReadBeforeOpeningTransaction() throws Exception {
+        UUID transaction = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+        byte[] body = ("{\"action\":\"CATEGORY\",\"targetId\":\"" + transaction + "\",\"revision\":0,\"value\":null}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var duringRead = new java.util.concurrent.atomic.AtomicBoolean();
+        var stream = new jakarta.servlet.ServletInputStream() {
+            private final java.io.ByteArrayInputStream source = new java.io.ByteArrayInputStream(body);
+            @Override public boolean isFinished() { return source.available() == 0; }
+            @Override public boolean isReady() { return true; }
+            @Override public void setReadListener(jakarta.servlet.ReadListener listener) { }
+            @Override public int read() { if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) duringRead.set(true); return source.read(); }
+        };
+        var request = org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+        org.mockito.Mockito.when(request.getContentLengthLong()).thenReturn(-1L);
+        org.mockito.Mockito.when(request.getInputStream()).thenReturn(stream);
+        ledgerOperations.assign(UUID.randomUUID(), request, () -> alice);
+        org.junit.jupiter.api.Assertions.assertFalse(duringRead.get(), "reading the request must not hold a transaction");
+        org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT revision FROM manual_transactions WHERE owner_id = ? AND id = ?", Long.class, alice, transaction));
+    }
+
+    @Test
     void durableAssignmentRejectsOversizedChunkedBodyBeforeParsing() {
         var request = new org.springframework.mock.web.MockHttpServletRequest() {
             @Override public long getContentLengthLong() { return -1; }
