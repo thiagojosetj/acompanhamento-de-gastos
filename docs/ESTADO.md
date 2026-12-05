@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Operações manuais de lançamento em preparação
+
+A worktree `gastos-idempotencia-lancamentos` prepara recibos e cancelamentos duráveis por dono para criação, edição e exclusão feitas pela interface atual. O POST existente compartilha a trava com o cancelamento e mantém compatibilidade com chaves e lançamentos legados. Edição e exclusão pela interface usam nova operação com revisão e repetição idempotente. Após resposta inconclusiva, a interface mantém lista e totais indisponíveis até recibo ou cancelamento conclusivo; armazena apenas UUID e compromisso criptográfico, e coordena abas.
+
+Limites: clientes antigos que usam os PUT/DELETE legados não recebem a nova garantia, pois permanecem disponíveis por compatibilidade. As associações de categoria e conta têm protocolo separado; seu resultado incerto ainda pode ser ultrapassado por leitura antecipada e requer correção própria, inclusive após troca de sessão. Não se declara garantia geral para essas operações.
+
+Cinco testes PostgreSQL sintéticos dirigidos passaram para compatibilidade, concorrência de criação/edição/exclusão com cancelamento e migração V20→V21. A revisão independente encontrou e confirmou a correção de uma pendência presa entre abas após rejeição inicial.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 143 testes Java, 61 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 952 mutações, com 806 eliminadas, três timeouts, 120 sobreviventes e 23 sem cobertura. As alterações finais afetaram somente JavaScript durante o portão; sintaxe e 61 testes JS foram repetidos após as correções.
+
 ## Relatório de faturas por vencimento em preparação
 
 A worktree `gastos-relatorio-vencimento` apresenta faturas manuais cuja data informada de vencimento cai no mês selecionado. Cada linha mostra cartão, período e valor individual; zero e desconhecido são distintos. Não soma faturas, compras ou pagamentos e não afirma cobertura nem quitação. A consulta aplica filtro por proprietário e usa uma única leitura sem juntar itens ou pagamentos.

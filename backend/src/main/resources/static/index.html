@@ -149,7 +149,8 @@
             <label for="kind">Tipo</label><select id="kind" required><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option><option value="CARD_PURCHASE">Compra no cartão</option><option value="OWN_TRANSFER">Transferência entre contas próprias</option><option value="INVOICE_PAYMENT">Pagamento de fatura</option><option value="INVESTMENT_MOVEMENT">Movimento de investimento</option></select>
             <p class="form-hint">Transferências, pagamentos de fatura e investimentos não entram nos totais de gastos ou receitas.</p>
             <button class="button primary" type="submit" id="submit-entry">Adicionar lançamento</button>
-            <button class="text-button" type="button" id="cancel-edit" hidden>Cancelar edição</button><p id="form-message" class="message" role="alert"></p>
+              <button class="text-button" type="button" id="cancel-edit" hidden>Cancelar edição</button>
+              <button class="text-button" type="button" id="ledger-cancel-pending" hidden>Cancelar operação não confirmada</button><p id="form-message" class="message" role="alert"></p>
           </form>
           <section class="categories-panel" aria-labelledby="categories-heading">
             <h2 id="categories-heading">Categorias</h2>

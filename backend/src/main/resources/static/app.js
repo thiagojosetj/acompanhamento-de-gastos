@@ -17,6 +17,9 @@ const kinds = {
 let requestVersion = 0;
 let authenticated = false;
 let pendingSubmission = null;
+let ledgerOwnerToken = null;
+let ledgerExternalResolved = null;
+let ledgerRefreshRequired = false;
 let editingEntry = null;
 let submissionInProgress = false;
 let categories = null;
@@ -123,6 +126,7 @@ function formatCents(value) {
 }
 
 function showLogin() {
+  ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
   invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
   invoiceVersion++;
   invoiceOwnerToken = null;
@@ -335,7 +339,7 @@ function renderTransactions(items) {
     details.append(account);
     const amount = document.createElement("span"); amount.className = "transaction-amount"; amount.textContent = formatCents(item.amountMinor);
     const remove = document.createElement("button"); remove.className = "remove-button"; remove.type = "button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${item.description}`);
-    remove.addEventListener("click", () => deleteEntry(String(item.id), remove));
+    remove.addEventListener("click", () => deleteEntry(String(item.id), item.revision, remove));
     const edit = document.createElement("button"); edit.className = "text-button"; edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar ${item.description}`);
     edit.addEventListener("click", () => {
       if (submissionInProgress) return;
@@ -521,6 +525,43 @@ async function loadMonth() {
     const data = await response.json();
     if (version !== requestVersion) return;
     if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
+    if (typeof data.ownerToken !== "string" || !/^[0-9a-f-]{36}$/.test(data.ownerToken)) throw new Error("Não foi possível confirmar o proprietário dos dados.");
+    ledgerOwnerToken = data.ownerToken;
+    const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
+    const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
+    if (pending && !/^(CREATE|EDIT|DELETE):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    byId("ledger-cancel-pending").hidden = !pending;
+    if (pending) {
+      const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
+      if (version !== requestVersion) return;
+      if (receipt.status === 401) { showLogin(); return; }
+      if (receipt.ok) {
+        const result = await receipt.json();
+        if (version !== requestVersion) return;
+        if (!["APPLIED", "CANCELED"].includes(result.status) || (result.status === "APPLIED" && result.action !== pending.split(":")[0])) throw new Error("Recibo inválido.");
+        if (!navigator.locks) throw new Error("Não foi possível verificar a operação pendente.");
+        let sameForm = false, formSnapshot = null;
+        if (result.status === "APPLIED" && result.action === "CREATE") {
+          try { const body = currentLedgerCreatePayload(); formSnapshot = JSON.stringify(body); sameForm = await ledgerCommitment(pending.split(":")[1], body) === pending.split(":")[2]; } catch (error) { /* Preserve incomplete input. */ }
+        }
+        let cleared = false;
+        await navigator.locks.request("gastos-ledger-operation", async () => {
+          const stored = localStorage.getItem(ledgerKey);
+          if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
+          if (sameForm) { try { if (JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } } catch (error) { /* Preserve changed input. */ } }
+          if (stored === pending) localStorage.removeItem(ledgerKey);
+          if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
+          cleared = true;
+        });
+        if (cleared && version === requestVersion) { byId("form-message").textContent = result.status === "CANCELED" ? "Operação anterior cancelada." : "Operação anterior confirmada. Confira os lançamentos."; await loadMonth(); return; }
+        return;
+      }
+      if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
+      showApp(); markCategoryReportUncertain();
+      byId("form-message").textContent = "Operação não confirmada. Repita os mesmos dados ou cancele a operação pendente; totais estão indisponíveis.";
+      return;
+    }
+    ledgerRefreshRequired = false;
     const expenses = formatCents(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
     if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
@@ -1555,6 +1596,111 @@ byId("logout").addEventListener("click", async () => {
   } catch (error) { showError(error.message || "Não foi possível sair. Tente novamente."); }
 });
 
+function hideLedgerUntilResolved() {
+  requestVersion++;
+  monthTransactions = null;
+  byId("transaction-list").replaceChildren();
+  byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
+  byId("empty").hidden = true; byId("no-matches").hidden = true; byId("loading").hidden = true;
+  markCategoryReportUncertain();
+}
+
+function currentLedgerCreatePayload() {
+  const description = byId("description").value.trim();
+  if (!description) throw new Error("Informe uma descrição.");
+  return {date: byId("date").value, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
+}
+
+async function ledgerCommitment(id, payload) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload})));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function sendLedger(url, method, body, extraHeaders, session, owner) {
+  const headers = {...await csrf(), ...extraHeaders};
+  if (session !== sessionVersion || owner !== ledgerOwnerToken) return null;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  return fetch(url, {method, headers, body, cache: "no-store"});
+}
+
+async function writeLedgerOperation(action, payload) {
+  if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
+  if (ledgerRefreshRequired) throw new Error("Atualize o mês para conferir a operação realizada em outra aba.");
+  let success = false;
+  await navigator.locks.request("gastos-ledger-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) throw new Error("Outra aba está enviando um lançamento.");
+    const session = sessionVersion, owner = ledgerOwnerToken, storageKey = `gastos-ledger-operation:${owner}`;
+    let previous;
+    try { previous = localStorage.getItem(storageKey); } catch (error) { throw new Error("Não foi possível acessar a chave de segurança."); }
+    if (previous && !previous.startsWith(`${action}:`)) throw new Error("Resolva a operação anterior antes de continuar.");
+    const id = previous ? previous.split(":")[1] : crypto.randomUUID();
+    let digest;
+    try {
+      digest = await ledgerCommitment(id, payload);
+    } catch (error) { throw new Error("Este navegador não permite verificar a operação com segurança."); }
+    if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
+    const operation = previous || `${action}:${id}:${digest}`;
+    try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
+    byId("ledger-cancel-pending").hidden = false;
+    hideLedgerUntilResolved();
+    try {
+      const response = action === "CREATE"
+        ? await sendLedger("/api/transactions", "POST", JSON.stringify(payload), {"Idempotency-Key": id}, session, owner)
+        : await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}`, "PUT", JSON.stringify(payload), {}, session, owner);
+      if (!response || session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) {
+        if (!previous && [400, 404, 409].includes(response.status)) {
+          const canceled = await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}/cancel`, "PUT", undefined, {}, session, owner);
+          if (!canceled || session !== sessionVersion) return;
+          if (canceled.ok) {
+            if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+            byId("ledger-cancel-pending").hidden = true;
+            byId("form-message").textContent = "Operação rejeitada. Confira os dados e atualize o mês.";
+          } else byId("form-message").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
+        } else byId("form-message").textContent = "Operação anterior não confirmada. Repita os mesmos dados ou cancele a tentativa.";
+        return;
+      }
+      if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
+      byId("ledger-cancel-pending").hidden = true; success = true;
+    } catch (error) {
+      if (session === sessionVersion) byId("form-message").textContent = "Resultado não confirmado. Repita os mesmos dados ou cancele a operação pendente.";
+    }
+  });
+  return success;
+}
+
+byId("ledger-cancel-pending").addEventListener("click", async () => {
+  if (!ledgerOwnerToken || !navigator.locks) return;
+  let refresh = false;
+  await navigator.locks.request("gastos-ledger-operation", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("form-message").textContent = "Outra aba está enviando um lançamento."; return; }
+    const session = sessionVersion, owner = ledgerOwnerToken, key = `gastos-ledger-operation:${owner}`;
+    let pending;
+    try { pending = localStorage.getItem(key); } catch (error) { return; }
+    if (!pending) return;
+    hideLedgerUntilResolved();
+    try {
+      const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT", undefined, {}, session, owner);
+      if (!response || session !== sessionVersion) return;
+      if (response.status === 401) { showLogin(); return; }
+      if (response.ok) { if (localStorage.getItem(key) === pending) localStorage.removeItem(key); byId("form-message").textContent = "Operação cancelada."; refresh = true; }
+      else if (response.status === 409) refresh = true;
+      else byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente.";
+    } catch (error) { if (session === sessionVersion) byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente."; }
+  });
+  if (refresh) await loadMonth();
+});
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
+  if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
+  if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
+  ledgerRefreshRequired = true;
+  hideLedgerUntilResolved();
+  byId("form-message").textContent = "Operação de lançamento em outra aba. Atualize o mês.";
+});
+
 entryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (submissionInProgress) return;
@@ -1565,56 +1711,22 @@ entryForm.addEventListener("submit", async (event) => {
   button.disabled = true;
   const fields = ["description", "amount", "date", "kind"].map(byId);
   fields.forEach((field) => { field.disabled = true; });
-  let submissionStarted = false;
   let refreshMonth = false;
   const submittedEdit = editingEntry;
-  const operation = Symbol("transaction mutation");
   const session = sessionVersion;
   try {
     const description = byId("description").value.trim();
     if (!description) throw new Error("Informe uma descrição.");
     const date = byId("date").value;
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
-    if (submittedEdit) payload.revision = submittedEdit.revision;
-    const serialized = JSON.stringify(payload);
-    if (!submittedEdit && (!pendingSubmission || pendingSubmission.body !== serialized)) pendingSubmission = {body: serialized, key: crypto.randomUUID()};
-    submissionStarted = true;
-    pendingLedgerMutations.add(operation);
-    markCategoryReportUncertain();
-    requestVersion++;
-    byId("loading").hidden = true;
-    const response = submittedEdit
-      ? await send(`/api/transactions/${encodeURIComponent(submittedEdit.id)}`, "PUT", serialized, "application/json")
-      : await send("/api/transactions", "POST", serialized, "application/json", {"Idempotency-Key": pendingSubmission.key});
+    const operation = submittedEdit ? {action: "EDIT", targetId: submittedEdit.id, revision: submittedEdit.revision, ...payload} : payload;
+    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation);
     if (session !== sessionVersion) return;
-    if (response.status === 401) { showLogin(); return; }
-    pendingLedgerMutations.delete(operation);
-    requestVersion++;
-    if (response.status === 409 && submittedEdit) {
-      message.textContent = "O lançamento foi alterado ou está vinculado a uma conciliação. Cancele a edição e atualize a lista.";
-      return;
-    }
-    if (!response.ok) throw new Error("Não foi possível salvar. Confira os dados e tente novamente.");
-    pendingSubmission = null;
-    resetEdit();
-    entryForm.reset();
-    byId("date").value = localDate();
-    byId("month").value = date.slice(0, 7);
-    refreshMonth = true;
+    if (success) { resetEdit(); entryForm.reset(); byId("date").value = localDate(); byId("month").value = date.slice(0, 7); refreshMonth = true; }
   } catch (error) {
     if (session !== sessionVersion) return;
-    if (submissionStarted) {
-      pendingLedgerMutations.delete(operation);
-      requestVersion++;
-      byId("loading").hidden = true;
-      markCategoryReportUncertain();
-    }
-    message.textContent = submissionStarted
-      ? "Não foi possível confirmar o salvamento. Confira a lista antes de alterar ou reenviar os dados."
-      : error.message || "Não foi possível preparar o lançamento.";
-    if (!submissionStarted && pendingSubmission) {
-      message.textContent += " Não foi possível confirmar o salvamento anterior. Confira a lista antes de alterar ou reenviar os dados.";
-    }
+    message.textContent = error.message || "Não foi possível preparar o lançamento.";
+    try { if (ledgerOwnerToken && localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) message.textContent += " Há uma operação anterior não confirmada."; } catch (ignored) { /* Keep the original validation message. */ }
   }
   finally {
     if (session === sessionVersion) {
@@ -1634,31 +1746,18 @@ byId("cancel-edit").addEventListener("click", () => {
   byId("form-message").textContent = "";
 });
 
-async function deleteEntry(id, button) {
+async function deleteEntry(id, revision, button) {
   if (submissionInProgress) return;
   if (!window.confirm("Excluir este lançamento?")) return;
   button.disabled = true;
-  const operation = Symbol("transaction deletion");
   const session = sessionVersion;
-  pendingLedgerMutations.add(operation);
-  markCategoryReportUncertain();
-  requestVersion++;
-  byId("loading").hidden = true;
   try {
-    const response = await send(`/api/transactions/${encodeURIComponent(id)}`, "DELETE");
+    const success = await writeLedgerOperation("DELETE", {action: "DELETE", targetId: id, revision});
     if (session !== sessionVersion) return;
-    if (response.status === 401) { showLogin(); return; }
-    pendingLedgerMutations.delete(operation);
-    requestVersion++;
-    if (!response.ok) throw new Error("Não foi possível excluir o lançamento. Tente novamente.");
-    await loadMonth();
+    if (success) await loadMonth();
   } catch (error) {
     if (session !== sessionVersion) return;
-    pendingLedgerMutations.delete(operation);
-    requestVersion++;
-    byId("loading").hidden = true;
-    markCategoryReportUncertain();
-    showError("Não foi possível confirmar a exclusão. Atualize o mês antes de tentar novamente.");
+    showError(error.message || "Não foi possível confirmar a exclusão.");
   }
   finally { button.disabled = false; }
 }

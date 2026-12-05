@@ -31,6 +31,8 @@ class LedgerIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconciliationRepository reconciliation;
     @Autowired LedgerRepository ledger;
+    @Autowired LedgerController ledgerController;
+    @Autowired LedgerOperationController ledgerOperations;
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
     @Autowired BudgetController budgets;
@@ -46,6 +48,70 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void editAndDeleteCannotWinAfterTheirOperationIsCanceled() throws Exception {
+        for (String action : java.util.List.of("EDIT", "DELETE")) {
+            UUID transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+            jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);
+            var payload = "EDIT".equals(action)
+                    ? new LedgerOperationController.Input(action, transaction, 0L, java.time.LocalDate.of(2024, 1, 1), "changed", 200L, Transaction.Kind.EXPENSE)
+                    : new LedgerOperationController.Input(action, transaction, 0L, null, null, null, null);
+            var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var apply = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.apply(operation, payload, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+                var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+                start.countDown();
+                org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(204, 409), java.util.Set.of(apply.get(15, java.util.concurrent.TimeUnit.SECONDS), cancel.get(15, java.util.concurrent.TimeUnit.SECONDS)));
+                if ("CANCELED".equals(ledgerOperations.receipt(operation, () -> alice).status())) {
+                    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> ledgerOperations.apply(operation, payload, () -> alice));
+                    org.junit.jupiter.api.Assertions.assertEquals(100L, jdbc.queryForObject("SELECT amount_minor FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL", Long.class, alice, transaction));
+                }
+            } finally { pool.shutdownNow(); }
+        }
+    }
+
+    @Test
+    void creationAndCancellationAreSerializedByOwnerAndOperation() throws Exception {
+        UUID operation = UUID.randomUUID(); var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var create = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerController.create(new LedgerController.NewEntry(java.time.LocalDate.of(2024, 1, 1), "synthetic", 100L, Transaction.Kind.EXPENSE), operation, () -> alice); return 201; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            var cancel = pool.submit((java.util.concurrent.Callable<Integer>) () -> { start.await(); try { ledgerOperations.cancel(operation, () -> alice); return 204; } catch (org.springframework.web.server.ResponseStatusException error) { return error.getStatusCode().value(); } });
+            start.countDown();
+            int created = create.get(15, java.util.concurrent.TimeUnit.SECONDS), canceled = cancel.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue((created == 201 && canceled == 409) || (created == 409 && canceled == 204));
+            org.junit.jupiter.api.Assertions.assertEquals(created == 201 ? 1L : 0L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ? AND request_id = ?", Long.class, alice, operation));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void legacyCreationReceiptCannotBeCanceledOrDuplicated() throws Exception {
+        UUID transaction = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, original_occurred_on, original_description, original_amount_minor, original_kind) VALUES (?, ?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE', '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, operation, alice);
+        mvc.perform(get("/api/ledger-operations/" + operation).with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
+        mvc.perform(put("/api/ledger-operations/" + operation + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", operation).contentType(MediaType.APPLICATION_JSON).content("{\"date\":\"2024-01-01\",\"description\":\"synthetic\",\"amountMinor\":100,\"kind\":\"EXPENSE\"}")).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(transaction.toString()));
+    }
+
+    @Test
+    void durableLedgerOperationsAreIdempotentAndCancelable() throws Exception {
+        UUID create = UUID.randomUUID(), edit = UUID.randomUUID(), delete = UUID.randomUUID(), canceled = UUID.randomUUID();
+        String body = "{\"date\":\"2024-01-01\",\"description\":\"synthetic\",\"amountMinor\":100,\"kind\":\"EXPENSE\"}";
+        var result = mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", create).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andReturn();
+        String transaction = new com.fasterxml.jackson.databind.ObjectMapper().readTree(result.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(get("/api/ledger-operations/" + create).with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
+        mvc.perform(get("/api/ledger-operations/" + create).with(user(bob))).andExpect(status().isNotFound());
+        String update = "{\"action\":\"EDIT\",\"targetId\":\"" + transaction + "\",\"revision\":0,\"date\":\"2024-01-01\",\"description\":\"changed\",\"amountMinor\":200,\"kind\":\"EXPENSE\"}";
+        String op = "/api/ledger-operations/" + edit;
+        mvc.perform(put(op).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update)).andExpect(status().isNoContent());
+        mvc.perform(put(op).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update)).andExpect(status().isNoContent());
+        mvc.perform(put(op).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(update.replace("200", "201"))).andExpect(status().isConflict());
+        mvc.perform(put("/api/ledger-operations/" + canceled + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", canceled).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        String remove = "{\"action\":\"DELETE\",\"targetId\":\"" + transaction + "\",\"revision\":1}";
+        mvc.perform(put("/api/ledger-operations/" + delete).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(remove)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/ledger-operations/" + delete).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(remove)).andExpect(status().isNoContent());
+    }
 
     @Test
     void invoiceDueReportUsesOnlyExplicitDueDateAndOwner() throws Exception {
