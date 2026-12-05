@@ -8,6 +8,9 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,7 +52,21 @@ public class LedgerController {
                 .map(entry -> new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), Transaction.Status.CONFIRMED))
                 .toList();
         MonthlyTotals totals = MonthlyTotals.calculate(period, BRL, transactions);
-        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries);
+        Map<CategoryKey, List<Transaction>> grouped = new LinkedHashMap<>();
+        for (LedgerRepository.Entry entry : entries) {
+            CategoryKey key = new CategoryKey(entry.categoryId(), entry.categoryName(), entry.parentCategoryId(), entry.parentCategoryName());
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>())
+                    .add(new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), entry.status()));
+        }
+        List<CategoryExpense> expensesByCategory = new ArrayList<>();
+        for (Map.Entry<CategoryKey, List<Transaction>> group : grouped.entrySet()) {
+            long amount = MonthlyTotals.calculate(period, BRL, group.getValue()).expensesMinor();
+            if (amount > 0) {
+                CategoryKey key = group.getKey();
+                expensesByCategory.add(new CategoryExpense(key.id(), key.name(), key.parentId(), key.parentName(), amount));
+            }
+        }
+        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, expensesByCategory);
     }
 
     @PostMapping
@@ -94,6 +111,8 @@ public class LedgerController {
             Transaction.Kind kind,
             @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long revision) { }
     public record Created(UUID id) { }
+    private record CategoryKey(UUID id, String name, UUID parentId, String parentName) { }
+    public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) { }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
-            List<LedgerRepository.Entry> transactions) { }
+            List<LedgerRepository.Entry> transactions, List<CategoryExpense> expensesByCategory) { }
 }

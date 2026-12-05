@@ -31,6 +31,7 @@ const uncertainCategories = new Set();
 const pendingCategoryAssignments = new Set();
 const uncertainParents = new Set();
 const pendingParents = new Set();
+const pendingCategoryMutations = new Set();
 let monthTransactions = null;
 
 function localDate() {
@@ -125,6 +126,7 @@ function showLogin() {
   pendingCategoryAssignments.clear();
   uncertainParents.clear();
   pendingParents.clear();
+  pendingCategoryMutations.clear();
   byId("category-list").replaceChildren();
   byId("category-name").value = "";
   byId("category-parent").value = "";
@@ -140,6 +142,9 @@ function showLogin() {
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "";
   byId("empty").hidden = true;
   byId("loading").hidden = true;
   globalMessage.hidden = true;
@@ -211,6 +216,7 @@ function renderTransactions(items) {
       const session = sessionVersion;
       uncertainCategories.add(String(item.id));
       pendingCategoryAssignments.add(String(item.id));
+      markCategoryReportUncertain();
       requestVersion++;
       byId("loading").hidden = true;
       try {
@@ -314,6 +320,38 @@ function applyTransactionFilters() {
   renderTransactions(filtered);
 }
 
+function renderCategoryReport(groups, expensesMinor) {
+  if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
+  let total = 0n;
+  const nodes = groups.map((group) => {
+    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor <= 0
+        || (group.categoryId === null && (group.categoryName !== null || group.parentId !== null || group.parentName !== null))
+        || (group.categoryId !== null && (typeof group.categoryId !== "string" || typeof group.categoryName !== "string"))
+        || (group.parentId === null && group.parentName !== null)
+        || (group.parentId !== null && (typeof group.parentId !== "string" || typeof group.parentName !== "string"))) {
+      throw new Error("Relatório de categorias inválido.");
+    }
+    total += BigInt(group.amountMinor);
+    const row = document.createElement("li"); row.className = "category-report-item";
+    const label = document.createElement("span");
+    label.textContent = group.categoryId === null ? "Não categorizado" : group.parentId === null
+      ? group.categoryName : `${group.parentName} / ${group.categoryName}`;
+    const value = document.createElement("strong"); value.textContent = formatCents(group.amountMinor);
+    row.append(label, value);
+    return row;
+  });
+  if (total !== BigInt(expensesMinor)) throw new Error("Relatório de categorias não corresponde ao total do mês.");
+  byId("category-report-list").replaceChildren(...nodes);
+  byId("category-report-empty").hidden = groups.length !== 0;
+  byId("category-report-status").textContent = "";
+}
+
+function markCategoryReportUncertain() {
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "Classificação de categorias não confirmada. Atualize o mês.";
+}
+
 async function loadMonth() {
   const version = ++requestVersion;
   const month = byId("month").value;
@@ -326,6 +364,9 @@ async function loadMonth() {
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  byId("category-report-list").replaceChildren();
+  byId("category-report-empty").hidden = true;
+  byId("category-report-status").textContent = "Carregando resumo…";
   try {
     const response = await fetch(`/api/transactions?month=${encodeURIComponent(month)}`, {cache: "no-store"});
     if (version !== requestVersion) return;
@@ -336,6 +377,11 @@ async function loadMonth() {
     if (data.month !== month || data.currency !== "BRL") throw new Error("Não foi possível confirmar o mês e a moeda dos dados recebidos.");
     const expenses = formatCents(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
+    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size) {
+      markCategoryReportUncertain();
+    } else {
+      renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+    }
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
     renderTransactions(monthTransactions);
@@ -354,6 +400,9 @@ async function loadMonth() {
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
+      byId("category-report-list").replaceChildren();
+      byId("category-report-empty").hidden = true;
+      byId("category-report-status").textContent = "";
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -542,6 +591,9 @@ function renderCategories() {
       const selectedParent = parent.value || null;
       uncertainParents.add(category.id);
       pendingParents.add(category.id);
+      markCategoryReportUncertain();
+      requestVersion++;
+      byId("loading").hidden = true;
       categoryVersion++;
       try {
         const response = await send(`/api/categories/${encodeURIComponent(category.id)}/parent`, "PUT",
@@ -557,6 +609,8 @@ function renderCategories() {
         pendingParents.delete(category.id);
         uncertainParents.add(category.id);
         categoryVersion++;
+        requestVersion++;
+        byId("loading").hidden = true;
         byId("category-message").textContent = "Categoria principal não confirmada. Atualize a lista.";
         renderCategories();
         applyTransactionFilters();
@@ -590,18 +644,30 @@ function categoryLabel(category) {
 async function changeCategory(url, method, payload) {
   const message = byId("category-message");
   const session = sessionVersion;
+  const operation = Symbol("category mutation");
+  pendingCategoryMutations.add(operation);
+  markCategoryReportUncertain();
+  requestVersion++;
+  byId("loading").hidden = true;
   message.textContent = "";
   try {
     const response = await send(url, method, payload ? JSON.stringify(payload) : undefined, payload ? "application/json" : undefined);
     if (session !== sessionVersion) return;
     if (response.status === 401) { showLogin(); return; }
+    pendingCategoryMutations.delete(operation);
+    requestVersion++;
     if (response.status === 409) throw new Error("Nome já utilizado, categoria em uso ou hierarquia inválida.");
     if (!response.ok) throw new Error("Não foi possível salvar a categoria. Confira o nome e tente novamente.");
     byId("category-name").value = "";
     await loadMonth();
     return true;
   } catch (error) {
-    if (session === sessionVersion) message.textContent = error.message || "Não foi possível confirmar a alteração.";
+    if (session === sessionVersion) {
+      pendingCategoryMutations.delete(operation);
+      requestVersion++;
+      byId("loading").hidden = true;
+      message.textContent = error.message || "Não foi possível confirmar a alteração.";
+    }
     return false;
   }
 }

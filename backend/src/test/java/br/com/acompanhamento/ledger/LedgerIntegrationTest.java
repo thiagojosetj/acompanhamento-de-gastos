@@ -42,6 +42,60 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void monthlyCategoryReportMatchesTotalsAndPreservesOwnerAndMonth() throws Exception {
+        UUID parent = UUID.randomUUID(), child = UUID.randomUUID(), direct = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'Casa')", parent, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES (?, ?, 'Água', ?)", child, alice, parent);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'Transporte')", direct, alice);
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID(), third = UUID.randomUUID(), removed = UUID.randomUUID();
+        ledger.insert(first, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1200,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        ledger.insert(second, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 31), "synthetic", 3400,
+                br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE);
+        ledger.insert(third, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 15), "synthetic", 500,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        ledger.insert(removed, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 15), "synthetic", 900,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 2), "synthetic", 700,
+                br.com.acompanhamento.domain.Transaction.Kind.INVOICE_PAYMENT);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 2), "synthetic", 800,
+                br.com.acompanhamento.domain.Transaction.Kind.OWN_TRANSFER);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 2), "synthetic", 1100,
+                br.com.acompanhamento.domain.Transaction.Kind.INVESTMENT_MOVEMENT);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 2), "synthetic", 600,
+                br.com.acompanhamento.domain.Transaction.Kind.INCOME);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2027, 1, 1), "synthetic", 10000,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), bob, java.time.LocalDate.of(2026, 12, 1), "synthetic", 20000,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("UPDATE manual_transactions SET category_id = ? WHERE id = ?", child, first);
+        jdbc.update("UPDATE manual_transactions SET category_id = ? WHERE id = ?", parent, second);
+        jdbc.update("UPDATE manual_transactions SET category_id = ? WHERE id = ?", direct, removed);
+        ledger.delete(removed, alice);
+        jdbc.update("UPDATE manual_categories SET name = 'Casa atual' WHERE id = ?", parent);
+        String response = mvc.perform(get("/api/transactions").with(user(alice)).param("month", "2026-12"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expensesMinor").value(5100))
+                .andExpect(jsonPath("$.incomeMinor").value(600)).andExpect(jsonPath("$.currency").value("BRL"))
+                .andExpect(jsonPath("$.expensesByCategory.length()").value(3)).andReturn().getResponse().getContentAsString();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response);
+        long total = 0;
+        boolean uncategorized = false, subcategory = false, directParent = false;
+        for (var group : json.get("expensesByCategory")) {
+            total = Math.addExact(total, group.get("amountMinor").longValue());
+            if (group.get("categoryId").isNull()) uncategorized = group.get("amountMinor").longValue() == 500;
+            if (child.toString().equals(group.get("categoryId").asText())) {
+                subcategory = group.get("parentName").asText().equals("Casa atual") && group.get("amountMinor").longValue() == 1200;
+            }
+            if (parent.toString().equals(group.get("categoryId").asText())) directParent = group.get("amountMinor").longValue() == 3400;
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(5100, total);
+        org.junit.jupiter.api.Assertions.assertTrue(uncategorized && subcategory && directParent);
+        mvc.perform(get("/api/transactions").with(user(bob)).param("month", "2026-12"))
+                .andExpect(jsonPath("$.expensesMinor").value(20000))
+                .andExpect(jsonPath("$.expensesByCategory.length()").value(1));
+    }
+
+    @Test
     void omissionDoesNotRemoveAccountCategoryOrParent() throws Exception {
         UUID transaction = UUID.randomUUID(), account = UUID.randomUUID(), category = UUID.randomUUID(), parent = UUID.randomUUID();
         ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),

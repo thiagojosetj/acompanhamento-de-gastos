@@ -36,10 +36,14 @@ public class LedgerRepository {
     }
 
     public List<Entry> findMonth(String owner, YearMonth month) {
-        return jdbc.query("SELECT id, occurred_on, description, amount_minor, kind, revision, category_id, account_id FROM manual_transactions "
-                + "WHERE owner_id = ? AND occurred_on >= ? AND occurred_on < ? AND deleted_at IS NULL ORDER BY occurred_on DESC, id",
+        return jdbc.query("SELECT t.id, t.occurred_on, t.description, t.amount_minor, t.kind, t.revision, t.category_id, t.account_id, "
+                + "c.name AS category_name, c.parent_id, p.name AS parent_name FROM manual_transactions t "
+                + "LEFT JOIN manual_categories c ON c.owner_id = t.owner_id AND c.id = t.category_id "
+                + "LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
+                + "WHERE t.owner_id = ? AND t.occurred_on >= ? AND t.occurred_on < ? AND t.deleted_at IS NULL ORDER BY t.occurred_on DESC, t.id",
                 (rs, row) -> new Entry(rs.getObject("id", UUID.class), rs.getDate("occurred_on").toLocalDate(),
-                        rs.getString("description"), rs.getLong("amount_minor"), Transaction.Kind.valueOf(rs.getString("kind")), Transaction.Status.CONFIRMED, rs.getLong("revision"), rs.getObject("category_id", UUID.class), rs.getObject("account_id", UUID.class)),
+                        rs.getString("description"), rs.getLong("amount_minor"), Transaction.Kind.valueOf(rs.getString("kind")), Transaction.Status.CONFIRMED, rs.getLong("revision"), rs.getObject("category_id", UUID.class), rs.getObject("account_id", UUID.class),
+                        rs.getString("category_name"), rs.getObject("parent_id", UUID.class), rs.getString("parent_name")),
                 owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
     }
 
@@ -69,5 +73,6 @@ public class LedgerRepository {
         return true;
     }
 
-    public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId) { }
+    public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
+            String categoryName, UUID parentCategoryId, String parentCategoryName) { }
 }

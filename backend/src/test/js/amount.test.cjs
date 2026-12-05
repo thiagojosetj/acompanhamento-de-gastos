@@ -31,6 +31,61 @@ test("manual balance converts zero and negative amounts without floating point",
   assert.equal(validBalanceDate("0000-01-01"), false);
 });
 
+test("category report renders hierarchy, uncategorized and rejects inconsistent totals", () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: () => new Promise(() => {}), URLSearchParams});
+  const render = vm.runInContext(source + "\n;renderCategoryReport", isolated);
+  const groups = [
+    {categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 1200},
+    {categoryId: "root", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 3400},
+    {categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 500}
+  ];
+  render(groups, 5100);
+  const rows = fakeDocument.getElementById("category-report-list").children;
+  assert.equal(rows[0].children[0].textContent, "Casa / Água");
+  assert.equal(rows[1].children[0].textContent, "Casa");
+  assert.equal(rows[2].children[0].textContent, "Não categorizado");
+  assert.equal(rows[0].children[1].textContent, "R$ 12,00");
+  assert.throws(() => render(groups, 5101));
+  assert.throws(() => render([{...groups[0], amountMinor: Number.MAX_SAFE_INTEGER + 1}], 0));
+});
+
+test("a lost category rename keeps the report unavailable until a fresh month read", async () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "PUT") throw new Error("synthetic lost response");
+    return new Promise(() => {});
+  };
+  const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
+  const {render, change} = vm.runInContext(source + "\n;({render: renderCategoryReport, change: changeCategory})", isolated);
+  render([{categoryId: "id", categoryName: "Casa", parentId: null, parentName: null, amountMinor: 100}], 100);
+  assert.equal(fakeDocument.getElementById("category-report-list").children.length, 1);
+  await change("/api/categories/id", "PUT", {name: "Novo nome"});
+  assert.equal(fakeDocument.getElementById("category-report-list").children.length, 0);
+  assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
+});
+
 test("informing a manual balance sends signed cents, date and revision", async () => {
   const controls = new Map();
   const requests = [];
@@ -52,7 +107,7 @@ test("informing a manual balance sends signed cents, date and revision", async (
     if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Conta",
       kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 2}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, expensesByCategory: [], transactions: []})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams, window: {prompt: () => answers.shift()}});
   vm.runInContext(source, isolated);
@@ -125,7 +180,7 @@ test("filters only the displayed monthly transactions without changing totals", 
     {id: "2", description: "Café extra", date: "2026-12-02", amountMinor: 2000, kind: "INCOME", status: "CONFIRMED", revision: 0}
   ];
   const fakeFetch = async (url) => url === "/api/categories" ? {ok: true, json: async () => []} : ({ok: true, json: async () => ({
-    month: fakeDocument.getElementById("month").value, currency: "BRL", expensesMinor: 1000, incomeMinor: 2000, transactions: rows
+    month: fakeDocument.getElementById("month").value, currency: "BRL", expensesMinor: 1000, incomeMinor: 2000, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: rows
   })});
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   vm.runInContext(source, isolated);
@@ -140,10 +195,15 @@ test("filters only the displayed monthly transactions without changing totals", 
   assert.equal(fakeDocument.getElementById("count").textContent, "1 de 2 itens");
   assert.equal(fakeDocument.getElementById("expenses").textContent, "R$ 10,00");
   assert.equal(fakeDocument.getElementById("income").textContent, "R$ 20,00");
+  const report = fakeDocument.getElementById("category-report-list");
+  assert.equal(report.children.length, 1);
+  assert.equal(report.children[0].children[0].textContent, "Não categorizado");
+  assert.equal(report.children[0].children[1].textContent, "R$ 10,00");
   search.value = "não existe";
   search.listeners.input();
   assert.equal(fakeDocument.getElementById("no-matches").hidden, false);
   assert.equal(fakeDocument.getElementById("empty").hidden, true);
+  assert.equal(report.children.length, 1);
   search.value = "";
   kind.value = "";
   kind.listeners.change();
@@ -176,7 +236,7 @@ test("category selection sends the displayed revision and reloads the list", asy
       {id: "category-id", name: "Água", parentId: "root-id"}
     ]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [transaction]})};
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [transaction]})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   vm.runInContext(source, isolated);
@@ -211,7 +271,7 @@ test("account selection retains uncertainty after a lost response and filtering"
     if (url === "/api/categories") return {ok: true, json: async () => []};
     if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Carteira", kind: "WALLET", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   vm.runInContext(source, isolated);
@@ -280,7 +340,7 @@ test("an account refresh during a lost write cannot confirm stale accounts", asy
     if (url === "/api/categories") return {ok: true, json: async () => []};
     if (url === "/api/accounts") return {ok: true, json: async () => [{id: "account-id", name: "Antiga", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0}]};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const refreshAccounts = vm.runInContext(source + "\n;loadAccounts", isolated);
@@ -318,7 +378,7 @@ test("unavailable account data leaves monthly totals visible and ignores a late 
     if (url === "/api/categories") return {ok: true, json: async () => []};
     if (url === "/api/accounts") return new Promise((resolve) => { finishAccount = resolve; });
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const logout = vm.runInContext(source + "\n;showLogin", isolated);
@@ -355,7 +415,7 @@ test("a category outage preserves transactions and an uncertain assignment stays
       ? {ok: true, json: async () => [{id: "category-id", name: "Alimentação"}]}
       : {ok: false, status: 503};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, transactions: [item]})};
+      currency: "BRL", expensesMinor: 1000, incomeMinor: 0, expensesByCategory: [{categoryId: null, categoryName: null, parentId: null, parentName: null, amountMinor: 1000}], transactions: [item]})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const reloadCategories = vm.runInContext(source + "\n;loadCategories", isolated);
@@ -371,9 +431,12 @@ test("a category outage preserves transactions and an uncertain assignment stays
   await selector.listeners.change();
   assert.equal(selector.disabled, true);
   assert.match(fakeDocument.getElementById("global-message").textContent, /confirmar a categoria/);
+  assert.equal(fakeDocument.getElementById("category-report-list").children.length, 0);
+  assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
   fakeDocument.getElementById("search-transactions").listeners.input();
   selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
   assert.equal(selector.disabled, true);
+  assert.equal(fakeDocument.getElementById("category-report-list").children.length, 0);
   assert.equal(selector.children[0].textContent, "Categoria não confirmada");
   await reloadCategories();
   selector = fakeDocument.getElementById("transaction-list").children[0].children[1].children[2];
@@ -396,7 +459,7 @@ test("late category responses cannot alter a later session", async () => {
   const fakeFetch = async (url) => {
     if (url === "/api/categories") return new Promise((resolve) => { finishRequest = resolve; });
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, expensesByCategory: [], transactions: []})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const logout = vm.runInContext(source + "\n;showLogin", isolated);
@@ -430,7 +493,7 @@ test("an uncertain category parent remains unconfirmed after a stale reload", as
     if (url === "/api/categories") return delayReload ? new Promise((resolve) => { finishReload = resolve; })
       : {ok: true, json: async () => entries};
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})};
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, expensesByCategory: [], transactions: []})};
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const reload = vm.runInContext(source + "\n;loadCategories", isolated);
@@ -446,6 +509,7 @@ test("an uncertain category parent remains unconfirmed after a stale reload", as
   assert.equal(current.disabled, true);
   assert.equal(current.children[0].textContent, "Categoria principal não confirmada");
   assert.match(fakeDocument.getElementById("category-message").textContent, /não confirmada/);
+  assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
 });
 
 test("a category reload started during a parent change cannot confirm old data", async () => {
@@ -474,7 +538,7 @@ test("a category reload started during a parent change cannot confirm old data",
     }
     monthCalls++;
     return monthCalls === 1 ? {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
-      currency: "BRL", expensesMinor: 0, incomeMinor: 0, transactions: []})} : new Promise(() => {});
+      currency: "BRL", expensesMinor: 0, incomeMinor: 0, expensesByCategory: [], transactions: []})} : new Promise(() => {});
   };
   const isolated = vm.createContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   const reload = vm.runInContext(source + "\n;loadCategories", isolated);

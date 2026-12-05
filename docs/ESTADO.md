@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Gastos por categoria em preparação
+
+A worktree `codex/relatorio-categorias`, baseada em `0f07190`, prepara um resumo mensal por categoria ou subcategoria. Despesas e compras no cartão seguem a mesma regra de `MonthlyTotals`, enquanto transferências, pagamentos de fatura e movimentos de investimento permanecem fora dos gastos. A categoria principal atribuída diretamente e suas subcategorias aparecem em linhas distintas, com uma linha para lançamentos não categorizados. O resumo cobre todos os lançamentos manuais do mês e não muda com os filtros da lista.
+
+A consulta dos lançamentos e nomes usa um único SELECT por proprietário e mês. O teste PostgreSQL sintético cobriu soma, isolamento, datas de início e fim, exclusão lógica, renomeação, categorias, ausência de categoria e tipos fora dos gastos. A revisão independente identificou e confirmou a correção de relatório desatualizado após alteração de categoria inconclusiva.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 109 testes Java, 22 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 579 mutações, com 494 eliminadas, três timeouts, 64 sobreviventes e 18 sem cobertura.
+
 ## Validação de inteiros e presença em preparação
 
 A worktree `codex/centavos-inteiros`, baseada em `2794cab`, aplica o deserializador estrito existente aos centavos e às revisões de lançamentos, categorias e contas. A configuração global já recusava números fracionários, mas aceitava strings numéricas. Os IDs em PUT de associação de conta, categoria e categoria principal agora precisam estar presentes. `null` explícito continua permitindo desvincular.
