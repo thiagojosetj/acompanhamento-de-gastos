@@ -63,6 +63,21 @@
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
         <ul id="budget-list" class="category-list"></ul>
       </section>
+      <section class="panel category-report" aria-labelledby="installment-heading">
+        <h2 id="installment-heading">Compras parceladas previstas</h2>
+        <p>Parcelas são projeções separadas dos lançamentos realizados. A data informada é apenas uma referência mensal, sem indicar vencimento ou fatura. O restante em centavos é distribuído nas primeiras parcelas; meses curtos usam o último dia. Ainda não é possível editar, desativar ou confirmar parcelas.</p>
+        <button type="button" class="text-button" id="installment-refresh">Atualizar parcelas</button>
+        <p id="installment-status" role="status"></p>
+        <form id="installment-form" class="entry-form">
+          <label for="installment-name">Descrição</label><input id="installment-name" maxlength="120" required>
+          <label for="installment-total">Valor total (R$)</label><input id="installment-total" type="text" inputmode="decimal" required>
+          <label for="installment-count">Número de parcelas</label><input id="installment-count" type="number" min="1" max="120" required>
+          <label for="installment-date">Data de referência da primeira parcela</label><input id="installment-date" type="date" min="0001-01-01" max="9998-12-31" required>
+          <button type="submit" class="button primary" id="installment-submit">Adicionar compra</button>
+          <p id="installment-message" class="message" role="alert"></p>
+        </form>
+        <ul id="installment-list" class="category-list"></ul>
+      </section>
       <section class="panel category-report" aria-labelledby="recurrence-heading">
         <h2 id="recurrence-heading">Recorrências mensais</h2>
           <p>Previsões são estimativas separadas dos lançamentos realizados. São recalculadas a partir das regras atuais, inclusive para meses passados; não são um histórico. Em meses curtos, o dia ajusta para o último dia do mês.</p>

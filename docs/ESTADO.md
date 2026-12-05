@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Parcelamento manual em preparação
+
+Esta worktree prepara planos de compra parcelada como projeções BRL separadas dos lançamentos realizados. O valor total é distribuído em centavos: o quociente para todas as parcelas e um centavo adicional nas primeiras parcelas até esgotar o resto. A data é uma referência mensal informada, não vencimento de fatura; meses curtos usam o último dia e preservam a âncora para o mês seguinte. As projeções são recalculadas a partir dos dados atuais, inclusive para meses passados. Não existe ainda confirmação, vínculo a fatura ou conciliação de parcela.
+
+A migração V17 preserva instalações V16 e a criação é idempotente por usuário. Edição, desativação e confirmação foram adiadas: a revisão identificou que um PUT inconclusivo poderia terminar depois de uma leitura em outra sessão. Um token aleatório por dono e uma chave pendente, ambos opacos, são os únicos dados gravados no navegador para recuperar criação após recarga ou logout. Web Locks serializa envios entre abas da mesma origem; sem esse recurso ou acesso ao armazenamento o envio é bloqueado. Os dados originais devem ser novamente informados quando necessário. Não há garantia entre navegadores ou dispositivos distintos.
+
+Cinco testes Java dirigidos passaram para rateio, calendário, API, criação concorrente e migração. A revisão independente identificou e confirmou correções nas corridas entre abas e no tratamento de rejeição conhecida.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 120 testes Java, 35 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 700 mutações, com 593 eliminadas, três timeouts, 85 sobreviventes e 19 sem cobertura.
+
 ## Recorrências mensais em preparação
 
 A worktree `codex/recorrencias-mensais`, baseada em `127079a`, prepara regras manuais de receita e despesa previstas em BRL, separadas dos lançamentos realizados, sem criar movimentos automaticamente. Cada regra produz no máximo uma previsão por mês dentro do período informado. Para dias 29 a 31 em meses curtos, usa-se o último dia do mês sem alterar o dia original. A consulta recalcula todos os meses a partir das regras atuais, inclusive os passados; não constitui histórico de previsões.

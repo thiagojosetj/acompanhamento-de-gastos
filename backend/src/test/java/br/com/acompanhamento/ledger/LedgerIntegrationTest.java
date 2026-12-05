@@ -34,6 +34,7 @@ class LedgerIntegrationTest {
     @Autowired AccountController accounts;
     @Autowired BudgetController budgets;
     @Autowired RecurrenceController recurrences;
+    @Autowired InstallmentController installments;
     @Autowired LocalConsentRepository consent;
     @Autowired IdempotentCaptureRepository captures;
     @Autowired ConflictReviewRepository conflictReviews;
@@ -42,6 +43,49 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void concurrentInstallmentCreatesWithSameKeyProduceOnePlan() throws Exception {
+        UUID requestId = UUID.randomUUID();
+        var input = new InstallmentController.Input("Synthetic", 100L, 3L, java.time.LocalDate.of(2024, 1, 31), null, null);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<UUID> create = () -> { start.await(); return installments.create(input, requestId, () -> alice).getBody().id(); };
+            var one = pool.submit(create); var two = pool.submit(create); start.countDown();
+            org.junit.jupiter.api.Assertions.assertEquals(one.get(15, java.util.concurrent.TimeUnit.SECONDS), two.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM installment_plans WHERE owner_id = ? AND request_id = ?", Long.class, alice, requestId));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void installmentPlansAreProjectedOwnerScopedAndIdempotent() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body = "{\"name\":\"Synthetic purchase\",\"totalMinor\":100,\"count\":3,\"firstDate\":\"2024-01-31\"}";
+        var response = mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andReturn();
+        String id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(get("/api/installment-plans").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.plans[0].parts[0].amountMinor").value(34))
+                .andExpect(jsonPath("$.plans[0].parts[1].referenceDate").value("2024-02-29"))
+                .andExpect(jsonPath("$.plans[0].parts[2].referenceDate").value("2024-03-31"));
+        mvc.perform(get("/api/installment-plans").with(user(bob))).andExpect(jsonPath("$.plans.length()").value(0));
+        String aliceToken = new com.fasterxml.jackson.databind.ObjectMapper().readTree(mvc.perform(get("/api/installment-plans").with(user(alice))).andReturn().getResponse().getContentAsString()).get("ownerToken").asText();
+        String bobToken = new com.fasterxml.jackson.databind.ObjectMapper().readTree(mvc.perform(get("/api/installment-plans").with(user(bob))).andReturn().getResponse().getContentAsString()).get("ownerToken").asText();
+        org.junit.jupiter.api.Assertions.assertNotEquals(aliceToken, bobToken);
+        mvc.perform(get("/api/installment-plans").with(user(alice))).andExpect(jsonPath("$.ownerToken").value(aliceToken));
+        mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("100", "101"))).andExpect(status().isConflict());
+        mvc.perform(post("/api/installment-plans").with(user(alice)).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("100", "1.5"))).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+    }
 
     @Test
     void concurrentRecurrenceChangesRequireCurrentRevision() throws Exception {

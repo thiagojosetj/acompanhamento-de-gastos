@@ -38,6 +38,10 @@ let recurrenceVersion = 0;
 let editingRecurrence = null;
 let recurrencePendingCreate = null;
 let recurrenceWriting = false;
+let installmentVersion = 0;
+let installmentPending = null;
+let installmentWriting = false;
+let installmentOwnerToken = null;
 let monthTransactions = null;
 
 function localDate() {
@@ -114,6 +118,16 @@ function formatCents(value) {
 }
 
 function showLogin() {
+  installmentVersion++;
+  installmentPending = null;
+  installmentWriting = false;
+  installmentOwnerToken = null;
+  byId("installment-form").reset();
+  byId("installment-list").replaceChildren();
+  byId("installment-status").textContent = "";
+  byId("installment-message").textContent = "";
+  byId("installment-submit").textContent = "Adicionar compra";
+  installmentFields().forEach((field) => { byId(field).disabled = false; });
   requestVersion++;
   authenticated = false;
   categories = null;
@@ -514,6 +528,7 @@ async function loadMonth() {
     loadCategories();
     loadAccounts();
     loadRecurrences(month);
+    loadInstallments();
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
@@ -685,6 +700,147 @@ byId("recurrence-cancel").addEventListener("click", () => {
 });
 
 byId("recurrence-refresh").addEventListener("click", () => loadRecurrences(byId("month").value));
+
+function installmentFields() {
+  return ["installment-name", "installment-total", "installment-count", "installment-date", "installment-submit"];
+}
+
+function installmentPayload() {
+  const name = byId("installment-name").value.trim();
+  const count = Number(byId("installment-count").value);
+  const firstDate = byId("installment-date").value;
+  if (!name || !Number.isInteger(count) || count < 1 || count > 120 || !validBalanceDate(firstDate)) throw new Error("Confira a descrição, quantidade e data.");
+  const firstMonth = (Number(firstDate.slice(0, 4)) - 1) * 12 + Number(firstDate.slice(5, 7)) - 1;
+  if (firstMonth + count - 1 >= 9998 * 12) throw new Error("A última parcela deve ficar até dezembro de 9998.");
+  return {name, totalMinor: parseCents(byId("installment-total").value), count, firstDate};
+}
+
+async function loadInstallments() {
+  const version = ++installmentVersion, session = sessionVersion;
+  if (installmentWriting) { byId("installment-status").textContent = "Parcelas não confirmadas. Aguarde o resultado."; return; }
+  try {
+    const response = await fetch("/api/installment-plans", {cache: "no-store"});
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("indisponível");
+    const data = await response.json();
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    if (data.currency !== "BRL" || typeof data.ownerToken !== "string" || !/^[0-9a-f-]{36}$/.test(data.ownerToken) || !Array.isArray(data.plans)) throw new Error("inválido");
+    const storageKey = `gastos-installment-pending:${data.ownerToken}`;
+    const storedKey = localStorage.getItem(storageKey);
+    if (storedKey && !/^[0-9a-f-]{36}$/.test(storedKey)) throw new Error("inválido");
+    installmentOwnerToken = data.ownerToken;
+    if (!installmentPending && storedKey) installmentPending = {key: storedKey, body: null};
+    const rows = data.plans.map((plan) => {
+      if (typeof plan.name !== "string" || typeof plan.id !== "string" || typeof plan.requestId !== "string"
+          || !Number.isSafeInteger(plan.totalMinor) || plan.totalMinor < 1 || plan.totalMinor > 99999999999
+          || !Number.isInteger(plan.count) || plan.count < 1 || plan.count > 120 || !validBalanceDate(plan.firstDate)
+          || typeof plan.active !== "boolean" || !Number.isSafeInteger(plan.revision) || plan.revision < 0
+          || !Array.isArray(plan.parts) || plan.parts.length !== plan.count) throw new Error("inválido");
+      let sum = 0;
+      const partText = plan.parts.map((part, index) => {
+        if (part.number !== index + 1 || !Number.isSafeInteger(part.amountMinor) || part.amountMinor < 0 || !validBalanceDate(part.referenceDate)) throw new Error("inválido");
+        sum += part.amountMinor;
+        return `${part.number}/${plan.count}: ${formatCents(part.amountMinor)} em ${part.referenceDate.split("-").reverse().join("/")}`;
+      });
+      if (sum !== plan.totalMinor) throw new Error("inválido");
+      const row = document.createElement("li"); row.className = "category-item";
+      const label = document.createElement("span");
+      label.textContent = `${plan.name} · Total ${formatCents(plan.totalMinor)} · ${plan.active ? "Projeções" : "Plano desativado"}: ${partText.join("; ")}`;
+      row.append(label); return row;
+    });
+    byId("installment-list").replaceChildren(...rows);
+    byId("installment-status").textContent = rows.length ? "" : "Nenhuma compra parcelada cadastrada.";
+    if (installmentPending && data.plans.some((plan) => plan.requestId === installmentPending.key)) {
+      if (!navigator.locks) throw new Error("sem trava");
+      const confirmedKey = installmentPending.key;
+      await navigator.locks.request("gastos-installment-create", async () => {
+        if (version !== installmentVersion || session !== sessionVersion) return;
+        const currentKey = localStorage.getItem(storageKey);
+        if (currentKey !== confirmedKey) {
+          installmentPending = currentKey ? {key: currentKey, body: null} : null;
+          return;
+        }
+        try { if (JSON.stringify(installmentPayload()) === installmentPending.body) byId("installment-form").reset(); } catch (error) { /* Preserve changed input. */ }
+        localStorage.removeItem(storageKey);
+        installmentPending = null;
+        byId("installment-message").textContent = "Compra anterior confirmada na lista.";
+      });
+    } else if (installmentPending && installmentPending.body === null) {
+      byId("installment-message").textContent = "Há uma criação anterior não confirmada. Reenvie os dados originais; será usada a mesma chave.";
+    }
+  } catch (error) {
+    if (version !== installmentVersion || session !== sessionVersion) return;
+    byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Parcelas indisponíveis. Atualize a lista.";
+  }
+}
+
+async function writeInstallment(payload) {
+  if (!navigator.locks) { byId("installment-message").textContent = "Este navegador não permite envio seguro entre abas."; return; }
+  await navigator.locks.request("gastos-installment-create", {ifAvailable: true}, async (lock) => {
+    if (!lock) { byId("installment-message").textContent = "Outra aba está enviando uma compra. Tente novamente após a conclusão."; return; }
+    await writeInstallmentLocked(payload);
+  });
+}
+
+async function writeInstallmentLocked(payload) {
+  const session = sessionVersion, body = JSON.stringify(payload);
+  if (installmentWriting) return;
+  if (!installmentOwnerToken) { byId("installment-message").textContent = "Atualize a lista antes de adicionar uma compra."; return; }
+  try {
+    const stored = localStorage.getItem(`gastos-installment-pending:${installmentOwnerToken}`);
+    if (!stored) installmentPending = null;
+    else if (!installmentPending || stored !== installmentPending.key) installmentPending = {key: stored, body: null};
+  } catch (error) { byId("installment-message").textContent = "Não foi possível acessar a chave de segurança. Nenhuma compra foi enviada."; return; }
+  if (installmentPending && installmentPending.body !== null && installmentPending.body !== body) { byId("installment-message").textContent = "Confira a lista antes de alterar os dados de uma compra não confirmada."; return; }
+  const fresh = !installmentPending;
+  if (fresh) installmentPending = {body, key: crypto.randomUUID()};
+  else installmentPending.body = body;
+  try { localStorage.setItem(`gastos-installment-pending:${installmentOwnerToken}`, installmentPending.key); }
+  catch (error) { byId("installment-message").textContent = "Não foi possível guardar a chave de segurança. Nenhuma compra foi enviada."; return; }
+  installmentWriting = true; installmentVersion++;
+  byId("installment-list").replaceChildren(); byId("installment-status").textContent = "Parcelas não confirmadas. Atualize a lista.";
+  installmentFields().forEach((field) => { byId(field).disabled = true; });
+  let refresh = false;
+  try {
+    const response = await send("/api/installment-plans", "POST", body, "application/json", {"Idempotency-Key": installmentPending.key});
+    if (session !== sessionVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (response.status === 400) {
+      if (fresh) {
+        localStorage.removeItem(`gastos-installment-pending:${installmentOwnerToken}`);
+        installmentPending = null;
+      } else installmentPending.body = null;
+      byId("installment-message").textContent = fresh ? "Dados rejeitados. Corrija e tente novamente." : "Dados rejeitados. Corrija e reenvie os dados originais da criação não confirmada.";
+      return;
+    }
+    if (response.status === 409) {
+      installmentPending.body = null;
+      byId("installment-message").textContent = "Os dados não correspondem à criação anterior. Atualize a lista ou reenvie os dados originais.";
+      return;
+    }
+    if (!response.ok) throw new Error("indisponível");
+    localStorage.removeItem(`gastos-installment-pending:${installmentOwnerToken}`);
+    installmentVersion++; installmentPending = null;
+    byId("installment-form").reset(); byId("installment-message").textContent = ""; refresh = true;
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    installmentVersion++;
+    byId("installment-message").textContent = "Não foi possível confirmar a compra. Atualize a lista antes de alterar ou reenviar.";
+  } finally {
+    if (session === sessionVersion) { installmentWriting = false; installmentFields().forEach((field) => { byId(field).disabled = false; }); }
+  }
+  if (refresh && session === sessionVersion) await loadInstallments();
+}
+
+byId("installment-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const payload = installmentPayload();
+    await writeInstallment(payload);
+  } catch (error) { byId("installment-message").textContent = error.message || "Confira os dados."; }
+});
+byId("installment-refresh").addEventListener("click", () => loadInstallments());
 
 async function loadAccounts() {
   const version = ++accountVersion;

@@ -17,6 +17,156 @@ const context = vm.createContext({document, fetch: () => new Promise(() => {}), 
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+for (const changed of [false, true]) test(`lost installment creation ${changed ? "preserves new input" : "clears confirmed input"}`, async () => {
+  const controls = new Map();
+  function element() {
+    return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const fakeDocument = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const fields = {"installment-name": "Compra", "installment-total": "1,00", "installment-count": "3", "installment-date": "2024-01-31"};
+  for (const [id, value] of Object.entries(fields)) fakeDocument.getElementById(id).value = value;
+  fakeDocument.getElementById("installment-form").reset = () => { for (const id of Object.keys(fields)) fakeDocument.getElementById(id).value = ""; };
+  const key = "00000000-0000-4000-8000-000000000001", owner = "00000000-0000-4000-8000-000000000002";
+  let created = false;
+  const storage = new Map();
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const plan = {id: "id", requestId: key, name: "Compra", totalMinor: 100, count: 3, firstDate: "2024-01-31", active: true, revision: 0,
+    parts: [{number: 1, amountMinor: 34, referenceDate: "2024-01-31"}, {number: 2, amountMinor: 33, referenceDate: "2024-02-29"}, {number: 3, amountMinor: 33, referenceDate: "2024-03-31"}]};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") { created = true; throw new Error("synthetic lost response"); }
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: created ? [plan] : []})};
+    return new Promise(() => {});
+  };
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const isolated = vm.createContext({document: fakeDocument, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => key}});
+  const {write, load} = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", isolated);
+  await load();
+  await write({name: "Compra", totalMinor: 100, count: 3, firstDate: "2024-01-31"});
+  if (changed) fakeDocument.getElementById("installment-name").value = "Outro nome";
+  await load();
+  assert.equal(fakeDocument.getElementById("installment-name").value, changed ? "Outro nome" : "");
+  assert.match(fakeDocument.getElementById("installment-list").children[0].children[0].textContent, /2\/3: R\$ 0,33 em 29\/02\/2024/);
+});
+
+test("installment creation reuses its opaque key after reload without storing financial data", async () => {
+  const controls = new Map(), storage = new Map(), sentKeys = [];
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const fakeDocument = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002", key = "00000000-0000-4000-8000-000000000001";
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") { sentKeys.push(options.headers["Idempotency-Key"]); throw new Error("lost"); }
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
+    return new Promise(() => {});
+  };
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const make = () => vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", vm.createContext({document: fakeDocument, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => key}}));
+  let app = make(); await app.load();
+  const payload = {name: "Synthetic purchase", totalMinor: 123, count: 3, firstDate: "2024-01-31"};
+  await app.write(payload);
+  assert.deepEqual([...storage.values()], [key]);
+  app = make(); await app.load(); await app.write(payload);
+  assert.deepEqual(sentKeys, [key, key]);
+});
+
+test("two tabs cannot send installment creations at the same time", async () => {
+  const storage = new Map(); let locked = false, rejectWrite, posts = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => {
+    callback ||= options;
+    if (locked) return callback(null);
+    locked = true; try { return await callback({}); } finally { locked = false; }
+  }}};
+  const fakeFetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") { posts++; return new Promise((_resolve, reject) => { rejectWrite = reject; }); }
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map();
+    const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+    return vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
+  }
+  const one = make(), two = make(); await one.load(); await two.load();
+  const payload = {name: "Synthetic", totalMinor: 100, count: 2, firstDate: "2024-01-31"};
+  const pending = one.write(payload); await new Promise((resolve) => setImmediate(resolve));
+  await two.write(payload); assert.equal(posts, 1);
+  rejectWrite(new Error("lost")); await pending;
+});
+
+test("a stale confirmation cannot remove another tab's newer pending key", async () => {
+  const controls = new Map(), storage = new Map(); let swapOnConfirmation = false;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002", oldKey = "00000000-0000-4000-8000-000000000001", newKey = "00000000-0000-4000-8000-000000000003", storageKey = `gastos-installment-pending:${owner}`;
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => {
+    if (!callback && swapOnConfirmation) storage.set(storageKey, newKey);
+    return (callback || options)({});
+  }}};
+  const plan = {id: "id", requestId: oldKey, name: "Synthetic", totalMinor: 100, count: 1, firstDate: "2024-01-31", active: true, revision: 0, parts: [{number: 1, amountMinor: 100, referenceDate: "2024-01-31"}]};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") throw new Error("lost");
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: swapOnConfirmation ? [plan] : []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => oldKey}}));
+  await app.load(); await app.write({name: "Synthetic", totalMinor: 100, count: 1, firstDate: "2024-01-31"});
+  swapOnConfirmation = true; await app.load();
+  assert.equal(storage.get(storageKey), newKey);
+});
+
+test("a pending key removed by another tab is not reused for a new creation", async () => {
+  const controls = new Map(), storage = new Map(), keys = [];
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002", ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000003"];
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") { keys.push(options.headers["Idempotency-Key"]); throw new Error("lost"); }
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => ids.shift()}}));
+  await app.load(); await app.write({name: "First", totalMinor: 100, count: 1, firstDate: "2024-01-31"});
+  storage.delete(`gastos-installment-pending:${owner}`);
+  await app.write({name: "Second", totalMinor: 200, count: 1, firstDate: "2024-01-31"});
+  assert.deepEqual(keys, ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000003"]);
+});
+
+test("a definitely rejected new installment creation permits correction", async () => {
+  const controls = new Map(), storage = new Map(); let posts = 0;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (options.method === "POST") { posts++; return {ok: false, status: 400}; }
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments, payload: installmentPayload})", vm.createContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
+  await app.load();
+  document.getElementById("installment-name").value = "Synthetic"; document.getElementById("installment-total").value = "1,00";
+  document.getElementById("installment-count").value = "2"; document.getElementById("installment-date").value = "9998-12-31";
+  assert.throws(() => app.payload(), /última parcela/);
+  assert.equal(posts, 0);
+  await app.write({name: "Synthetic", totalMinor: 100, count: 2, firstDate: "2024-01-31"});
+  assert.equal(storage.size, 0);
+  await app.write({name: "Corrected", totalMinor: 100, count: 2, firstDate: "2024-01-31"});
+  assert.equal(posts, 2);
+});
+
 test("recurrence toggle preserves an unfinished edit", async () => {
   const controls = new Map();
   function element() {
