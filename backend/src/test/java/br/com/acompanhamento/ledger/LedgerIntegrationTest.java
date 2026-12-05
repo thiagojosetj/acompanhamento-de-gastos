@@ -36,6 +36,7 @@ class LedgerIntegrationTest {
     @Autowired AccountOperationController accountOperations;
     @Autowired AccountCommitmentService accountCommitmentService;
     @Autowired RefundService refundService;
+    @Autowired MonthlyEvolutionService evolutionService;
     @Autowired RefundController refundController;
     @Autowired AccountCommitmentController accountCommitments;
     @Autowired AccountOperationService accountOperationService;
@@ -56,6 +57,65 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void monthlyEvolutionDistinguishesAbsentZeroAndRefundOnlyMonths() throws Exception {
+        mvc.perform(get("/api/evolution?start=2026-01&end=2026-04")).andExpect(status().isUnauthorized());
+        UUID purchase = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-01-15', 'synthetic', 100, 'EXPENSE'), (?, ?, '2026-01-02', 'synthetic income', 200, 'INCOME'), (?, ?, '2026-02-01', 'synthetic expense', 30, 'EXPENSE'), (?, ?, '2026-03-01', 'synthetic payment', 500, 'INVOICE_PAYMENT'), (?, ?, '2026-03-02', 'synthetic transfer', 50, 'OWN_TRANSFER')", purchase, alice, UUID.randomUUID(), alice, UUID.randomUUID(), alice, UUID.randomUUID(), alice, UUID.randomUUID(), alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 2, 2), 60L, null), () -> alice);
+        UUID voided = UUID.randomUUID(); refundService.apply(voided, new RefundService.Input("REFUND_CREATE", purchase, 0L, java.time.LocalDate.of(2026, 4, 1), 40L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, voided), () -> alice);
+        mvc.perform(get("/api/evolution?start=2026-01&end=2026-04").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.currency").value("BRL")).andExpect(jsonPath("$.months[0].expensesMinor").value("100")).andExpect(jsonPath("$.months[0].incomeMinor").value("200")).andExpect(jsonPath("$.months[1].expensesMinor").value("-30")).andExpect(jsonPath("$.months[1].incomeMinor").value("0")).andExpect(jsonPath("$.months[2].hasRecords").value(true)).andExpect(jsonPath("$.months[2].expensesMinor").value("0")).andExpect(jsonPath("$.months[3].hasRecords").value(false)).andExpect(jsonPath("$.months[3].expensesMinor").doesNotExist());
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var history = mapper.readTree(mvc.perform(get("/api/evolution?start=2026-01&end=2026-03").with(user(alice))).andReturn().getResponse().getContentAsString()).get("months");
+        for (int i = 0; i < history.size(); i++) {
+            var month = history.get(i);
+            var summary = mapper.readTree(mvc.perform(get("/api/transactions?month=" + month.get("month").asText()).with(user(alice))).andReturn().getResponse().getContentAsString());
+            org.junit.jupiter.api.Assertions.assertEquals(summary.get("expensesMinor").asText(), month.get("expensesMinor").asText());
+            org.junit.jupiter.api.Assertions.assertEquals(summary.get("incomeMinor").asText(), month.get("incomeMinor").asText());
+        }
+        mvc.perform(get("/api/evolution?start=2026-01&end=2026-04").with(user(bob))).andExpect(jsonPath("$.months[0].hasRecords").value(false));
+        mvc.perform(get("/api/evolution?start=2026-01&end=2027-01").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/evolution?start=2026-2&end=2026-03").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/evolution?start=9998-12&end=9998-12").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.months[0].month").value("9998-12"));
+        UUID sameMonth = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-05-01', 'synthetic', 100, 'EXPENSE')", sameMonth, alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", sameMonth, 0L, java.time.LocalDate.of(2026, 5, 2), 100L, null), () -> alice);
+        mvc.perform(get("/api/evolution?start=2026-05&end=2026-05").with(user(alice))).andExpect(jsonPath("$.months[0].hasRecords").value(true)).andExpect(jsonPath("$.months[0].expensesMinor").value("0"));
+    }
+
+    @Test
+    void evolutionReturnsExactLargeCentStringsAndValidatesBoundaries() throws Exception {
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) SELECT md5('evolution-large-' || i)::uuid, ?, '2026-01-01', 'synthetic', 99999999999, 'EXPENSE' FROM generate_series(1, 90073) i", alice);
+        mvc.perform(get("/api/evolution?start=2026-01&end=2026-01").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.months[0].expensesMinor").value("9007299999909927"));
+        mvc.perform(get("/api/evolution?start=0001-01&end=0001-02").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.months[0].month").value("0001-01"));
+        mvc.perform(get("/api/evolution?start=2026-12&end=2027-01").with(user(alice))).andExpect(status().isOk()).andExpect(jsonPath("$.months[1].month").value("2027-01"));
+        mvc.perform(get("/api/evolution?start=2026-02&end=2026-01").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/evolution?start=0000-12&end=0001-01").with(user(alice))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/evolution?start=9999-01&end=9999-01").with(user(alice))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void evolutionKeepsOneSnapshotWhileAnotherSessionAddsMovement() {
+        var template = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        template.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        template.setReadOnly(true);
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            template.executeWithoutResult(status -> {
+                jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice);
+                try {
+                    pool.submit(() -> jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2026-06-01', 'synthetic', 100, 'EXPENSE')", UUID.randomUUID(), alice)).get();
+                } catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
+                catch (java.util.concurrent.ExecutionException error) { throw new IllegalStateException(error); }
+                var report = evolutionService.report(alice, java.time.YearMonth.of(2026, 5), java.time.YearMonth.of(2026, 6));
+                org.junit.jupiter.api.Assertions.assertFalse(report.months().get(1).hasRecords());
+            });
+            var later = evolutionService.report(alice, java.time.YearMonth.of(2026, 5), java.time.YearMonth.of(2026, 6));
+            org.junit.jupiter.api.Assertions.assertEquals("100", later.months().get(1).expensesMinor());
+        } finally { pool.shutdownNow(); }
+    }
 
     @Test
     void refundsAreExplicitBoundedAndReduceTheirOwnMonthWithoutIncome() throws Exception {

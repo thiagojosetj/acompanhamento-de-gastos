@@ -1989,3 +1989,81 @@ test("refund history distinguishes a voided record from a current refund", () =>
   assert.match(rows[0].children[0].textContent, /Desfeito, não afeta o total/);
   assert.equal(rows[0].children[1].hidden, true); assert.equal(rows[1].children[1].hidden, false);
 });
+
+test("evolution validates ranges and formats large signed cent strings exactly", () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const app = vm.runInContext(source + "\n;({months: evolutionMonths, amount: evolutionAmount})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
+  assert.deepEqual(Array.from(app.months("2026-12", "2027-01")), ["2026-12", "2027-01"]);
+  assert.deepEqual(Array.from(app.months("0001-01", "0001-01")), ["0001-01"]);
+  assert.deepEqual(Array.from(app.months("9998-12", "9998-12")), ["9998-12"]);
+  assert.throws(() => app.months("2026-01", "2027-01")); assert.throws(() => app.months("0000-12", "0001-01"));
+  assert.equal(app.amount("9007299999909927"), "R$ 90.072.999.999.099,27");
+  assert.equal(app.amount("-9007299999909927"), "- R$ 90.072.999.999.099,27");
+  assert.throws(() => app.amount("9223372036854775808")); assert.throws(() => app.amount("-1", true));
+});
+
+for (const mode of ["window", "logout", "pending"]) test(`late evolution response is discarded after ${mode}`, async () => {
+  const controls = new Map(), storage = new Map(); let finish;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/evolution?")) return new Promise((resolve) => { finish = resolve; });
+    if (url.endsWith("/refund") && options.method === "PUT") throw new Error("lost");
+    return new Promise(() => {});
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution, logout: showLogin, write: writeLedgerOperation})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+  document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-01";
+  const pending = app.load(); while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  if (mode === "window") { document.getElementById("evolution-end").value = "2026-02"; document.getElementById("evolution-end").listeners.input(); }
+  if (mode === "logout") app.logout();
+  if (mode === "pending") await app.write("REFUND_CREATE", {action: "REFUND_CREATE", originalId: id, revision: 0, date: "2026-01-01", amountMinor: 60});
+  finish({ok: true, json: async () => ({start: "2026-01", end: "2026-01", currency: "BRL", months: [{month: "2026-01", hasRecords: true, expensesMinor: "100", incomeMinor: "0"}]})});
+  await pending; assert.equal(document.getElementById("evolution-list").children.length, 0);
+});
+
+test("evolution displays absent records separately from a recorded zero", async () => {
+  const controls = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url) => url.startsWith("/api/evolution?") ? {ok: true, json: async () => ({start: "2026-01", end: "2026-02", currency: "BRL", months: [{month: "2026-01", hasRecords: false, expensesMinor: null, incomeMinor: null}, {month: "2026-02", hasRecords: true, expensesMinor: "0", incomeMinor: "0"}]})} : new Promise(() => {});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
+  document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-02";
+  await app.load(); const rows = document.getElementById("evolution-list").children;
+  assert.match(rows[0].textContent, /Sem movimentos ativos registrados/); assert.match(rows[1].textContent, /Gasto líquido R\$ 0,00 · Receita R\$ 0,00/);
+});
+
+test("other tab pending operation hides evolution immediately", async () => {
+  const controls = new Map(), callbacks = {}, storage = new Map();
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const window = {addEventListener(type, cb) { (callbacks[type] ||= []).push(cb); }};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url) => url.startsWith("/api/evolution?") ? {ok: true, json: async () => ({start: "2026-01", end: "2026-01", currency: "BRL", months: [{month: "2026-01", hasRecords: true, expensesMinor: "100", incomeMinor: "0"}]})} : new Promise(() => {});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution})`, testContext({document, window, localStorage, URLSearchParams, TextEncoder, fetch}));
+  document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-01"; await app.load();
+  assert.equal(document.getElementById("evolution-list").children.length, 1);
+  const key = `gastos-ledger-operation:${owner}`, pending = `REFUND_CREATE:${id}:${"a".repeat(96)}`; storage.set(key, pending);
+  for (const cb of callbacks.storage || []) cb({key, oldValue: null, newValue: pending});
+  assert.equal(document.getElementById("evolution-list").children.length, 0); await app.load();
+  assert.match(document.getElementById("evolution-status").textContent, /indisponível/);
+});
+
+for (const failed of [false, true]) test(`superseded ledger refresh ends evolution loading state after ${failed ? "failure" : "response"}`, async () => {
+  const controls = new Map(); let finish;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url) => url.startsWith("/api/evolution?") ? new Promise((resolve, reject) => { finish = failed ? () => reject(new Error("offline")) : resolve; }) : new Promise(() => {});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution, bump: () => requestVersion++})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
+  document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-01";
+  const pending = app.load(); while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  app.bump(); finish({ok: true, json: async () => ({})}); await pending;
+  assert.match(document.getElementById("evolution-status").textContent, /não confirmada/); assert.equal(document.getElementById("evolution-list").children.length, 0);
+});
