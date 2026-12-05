@@ -152,6 +152,15 @@
               <button class="text-button" type="button" id="cancel-edit" hidden>Cancelar edição</button>
               <button class="text-button" type="button" id="ledger-cancel-pending" hidden>Cancelar operação não confirmada</button><p id="form-message" class="message" role="alert"></p>
           </form>
+          <section class="categories-panel" aria-labelledby="csv-heading">
+            <h2 id="csv-heading">Importação manual</h2>
+            <p>Formato próprio, não compatível automaticamente com arquivos bancários. Use UTF-8, uma linha por registro e quebras LF; CRLF, aspas, vírgulas nas descrições e campos multilinha não são aceitos. Máximo: 200 linhas e 64 KiB.</p>
+            <p>Cabeçalho: <code>id,date,description,amount_minor,kind</code>. Use data AAAA-MM-DD, centavos inteiros positivos e tipo do aplicativo. Cada ID deve ser único em todos os seus arquivos e instituições e permanecer o mesmo na reimportação. IDs diferentes podem representar movimentos iguais; confira lançamentos manuais existentes para evitar duplicação.</p>
+            <label for="csv-input">Conteúdo CSV</label><textarea id="csv-input" rows="6" spellcheck="false"></textarea>
+            <button type="button" id="csv-preview" class="text-button">Conferir prévia</button>
+            <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>
+            <button type="button" id="csv-apply" class="button primary" disabled>Confirmar importação</button>
+          </section>
           <section class="categories-panel" aria-labelledby="categories-heading">
             <h2 id="categories-heading">Categorias</h2>
             <p id="categories-status" class="message" role="status"></p>

@@ -9,6 +9,25 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionTwentyTwoToCsvWithoutChangingExistingData() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "csv_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("22").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a', '2024-01-01', 'synthetic', 123, 'EXPENSE')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT amount_minor, description FROM manual_transactions WHERE owner_id = 'owner-a'")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(123L, rows.getLong(1)); assertEquals("synthetic", rows.getString(2)); }
+                try (var rows = sql.executeQuery("SELECT count(*) FROM manual_csv_rows")) { org.junit.jupiter.api.Assertions.assertTrue(rows.next()); assertEquals(0L, rows.getLong(1)); }
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); }
+        }
+    }
+    @Test
     void upgradesRichVersionNineInstallationThroughVersionTwentyTwo() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

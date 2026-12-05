@@ -33,6 +33,7 @@ class LedgerIntegrationTest {
     @Autowired LedgerRepository ledger;
     @Autowired LedgerController ledgerController;
     @Autowired LedgerOperationController ledgerOperations;
+    @Autowired ManualCsvService manualCsvService;
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
     @Autowired BudgetController budgets;
@@ -48,6 +49,66 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void concurrentCsvBatchesDeduplicateByOwnerAndStableRowId() throws Exception {
+        var rows = ManualCsv.parse("id,date,description,amount_minor,kind\nsame,2026-01-01,Synthetic,123,EXPENSE");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> { start.await(); manualCsvService.apply(alice, UUID.randomUUID(), "digest-a", rows); return null; });
+            var second = pool.submit(() -> { start.await(); manualCsvService.apply(alice, UUID.randomUUID(), "digest-b", rows); return null; });
+            start.countDown(); first.get(); second.get();
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+            org.junit.jupiter.api.Assertions.assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void cancellationAndCsvImportHaveOneDurableWinner() throws Exception {
+        var rows = ManualCsv.parse("id,date,description,amount_minor,kind\nsame,2026-01-01,Synthetic,123,EXPENSE");
+        UUID id = UUID.randomUUID();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var apply = pool.submit(() -> { start.await(); try { manualCsvService.apply(alice, id, "digest", rows); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            var cancel = pool.submit(() -> { start.await(); try { ledgerOperations.cancel(id, () -> alice); return true; } catch (org.springframework.web.server.ResponseStatusException conflict) { return false; } });
+            start.countDown(); boolean applied = apply.get(), canceled = cancel.get();
+            org.junit.jupiter.api.Assertions.assertNotEquals(applied, canceled);
+            org.junit.jupiter.api.Assertions.assertEquals(applied ? "APPLIED" : "CANCELED", jdbc.queryForObject("SELECT status FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, alice, id));
+            org.junit.jupiter.api.Assertions.assertEquals(applied ? 1L : 0L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+            if (canceled) org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> manualCsvService.apply(alice, id, "digest", rows));
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void csvBatchIsAtomicIdempotentOwnerScopedAndCancelable() throws Exception {
+        String csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE\nb,2026-01-02,Synthetic,123,EXPENSE\n";
+        UUID op = UUID.randomUUID();
+        String endpoint = "/api/manual-csv/" + op;
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("NEW"));
+        mvc.perform(put(endpoint).with(user(alice)).contentType("text/csv").content(csv)).andExpect(status().isForbidden());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv.replace("123", "124"))).andExpect(status().isConflict());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("REPEATED"));
+        mvc.perform(post("/api/manual-csv/preview").with(user(bob)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("NEW"));
+        String conflicting = "id,date,description,amount_minor,kind\nc,2026-01-01,New,12,EXPENSE\na,2026-01-01,Changed,123,EXPENSE\n";
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType("text/csv").content(conflicting)).andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        UUID edited = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'a'", UUID.class, alice);
+        UUID removed = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'b'", UUID.class, alice);
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.update(edited, alice, 0, java.time.LocalDate.of(2026, 1, 1), "Edited", 456, Transaction.Kind.EXPENSE));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("REPEATED"));
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(removed, alice));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[1].state").value("CONFLICT"));
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isConflict());
+        UUID canceled = UUID.randomUUID();
+        mvc.perform(put("/api/ledger-operations/" + canceled + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put("/api/manual-csv/" + canceled).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isConflict());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(new byte[] {(byte) 0xff})).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(new byte[65537])).andExpect(status().isPayloadTooLarge());
+    }
 
     @Test
     void receiptFailureRollsBackAssignment() throws Exception {

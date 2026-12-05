@@ -126,6 +126,7 @@ function formatCents(value) {
 }
 
 function showLogin() {
+  csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
   invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
   invoiceVersion++;
@@ -505,7 +506,7 @@ async function loadMonth() {
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
     const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
-    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
+    if (pending && !/^(CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT):[0-9a-f-]{36}:[0-9a-f]{64}$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     if (pending) {
       const receipt = await fetch(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}`, {cache: "no-store"});
@@ -1595,7 +1596,7 @@ async function ledgerCommitment(id, payload) {
 async function sendLedger(url, method, body, extraHeaders, session, owner) {
   const headers = {...await csrf(), ...extraHeaders};
   if (session !== sessionVersion || owner !== ledgerOwnerToken) return null;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   return fetch(url, {method, headers, body, cache: "no-store"});
 }
 
@@ -1621,7 +1622,9 @@ async function writeLedgerOperation(action, payload) {
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
-      const response = action === "CREATE"
+      const response = action === "IMPORT"
+        ? await sendLedger(`/api/manual-csv/${encodeURIComponent(id)}`, "PUT", payload, {"Content-Type": "text/csv"}, session, owner)
+        : action === "CREATE"
         ? await sendLedger("/api/transactions", "POST", JSON.stringify(payload), {"Idempotency-Key": id}, session, owner)
         : await sendLedger(`/api/ledger-operations/${encodeURIComponent(id)}${action === "CATEGORY" || action === "ACCOUNT" ? "/assignment" : ""}`, "PUT", JSON.stringify(payload), {}, session, owner);
       if (!response || session !== sessionVersion) return;
@@ -1737,6 +1740,49 @@ async function deleteEntry(id, revision, button) {
   }
   finally { button.disabled = false; }
 }
+
+let csvPreviewBody = null;
+let csvPreviewVersion = 0;
+byId("csv-input").addEventListener("input", () => {
+  csvPreviewBody = null; csvPreviewVersion++; byId("csv-list").replaceChildren(); byId("csv-apply").disabled = true;
+  byId("csv-message").textContent = "Confira uma nova prévia antes de importar.";
+});
+byId("csv-preview").addEventListener("click", async () => {
+  const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = ++csvPreviewVersion;
+  csvPreviewBody = null; byId("csv-apply").disabled = true; byId("csv-list").replaceChildren();
+  byId("csv-message").textContent = "Validando prévia…";
+  try {
+    const headers = {...await csrf(), "Content-Type": "text/csv"};
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    const response = await fetch("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error("Arquivo inválido ou prévia indisponível. Confira formato, limites e sessão.");
+    const rows = await response.json();
+    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    for (const row of rows) {
+      const item = document.createElement("li");
+      const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
+      item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${row.kind} · ${state}`;
+      byId("csv-list").append(item);
+    }
+    if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
+    csvPreviewBody = body; byId("csv-apply").disabled = false;
+    byId("csv-message").textContent = "Confira todas as linhas. A confirmação revalida IDs e não identifica duplicatas fora das importações com o mesmo ID.";
+  } catch (error) { if (session === sessionVersion && version === csvPreviewVersion) byId("csv-message").textContent = error.message || "Prévia indisponível."; }
+});
+byId("csv-apply").addEventListener("click", async () => {
+  if (csvPreviewBody === null || csvPreviewBody !== byId("csv-input").value) return;
+  const session = sessionVersion, body = csvPreviewBody;
+  byId("csv-apply").disabled = true;
+  try {
+    const success = await writeLedgerOperation("IMPORT", body);
+    if (session !== sessionVersion) return;
+    csvPreviewBody = null;
+    if (success) { byId("csv-message").textContent = "Importação confirmada. Atualize a prévia para conferir reimportações."; await loadMonth(); }
+    else byId("csv-message").textContent = "Resultado não confirmado. Atualize o mês ou repita a prévia com o mesmo conteúdo; use o cancelamento de operação pendente se necessário.";
+  } catch (error) { if (session === sessionVersion) byId("csv-message").textContent = error.message || "Não foi possível confirmar a importação."; }
+});
 
 byId("month").value = localDate().slice(0, 7);
 byId("date").value = localDate();

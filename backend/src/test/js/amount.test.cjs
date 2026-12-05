@@ -1573,3 +1573,79 @@ test("editing sends the displayed revision and reloads the new month", async () 
   secondRow.children[3].listeners.click();
   assert.equal(fakeDocument.getElementById("description").value, "Outro");
 });
+
+test("lost CSV import keeps only commitment and recovers its receipt after reload", async () => {
+  const controls = new Map(), storage = new Map(); let applied = false;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/manual-csv/") && options.method === "PUT") { assert.equal(options.headers["Content-Type"], "text/csv"); applied = true; throw new Error("lost"); }
+    if (url.startsWith("/api/ledger-operations/")) return {ok: applied, status: applied ? 200 : 404, json: async () => ({status: "APPLIED", action: "IMPORT"})};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: document.getElementById("month").value, currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, isolated);
+  const csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE";
+  await app.write("IMPORT", csv);
+  assert.match([...storage.values()][0], /^IMPORT:[0-9a-f-]+:[0-9a-f]{64}$/);
+  assert.ok(![...storage.values()][0].includes("Synthetic"));
+  await app.load();
+  assert.equal(storage.size, 0);
+});
+
+test("CSV preview response cannot confirm edited text or survive logout", async () => {
+  const controls = new Map(); let release;
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
+  const owner = "00000000-0000-4000-8000-000000000002";
+  const fetch = async (url) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url === "/api/manual-csv/preview") return new Promise((resolve) => { release = resolve; });
+    return new Promise(() => {});
+  };
+  const isolated = testContext({document, URLSearchParams, TextEncoder, fetch});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({logout: showLogin})`, isolated);
+  document.getElementById("csv-input").value = "synthetic";
+  const pending = document.getElementById("csv-preview").listeners.click();
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  app.logout();
+  release({ok: true, json: async () => [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, kind: "EXPENSE", state: "NEW"}]});
+  await pending;
+  assert.equal(document.getElementById("csv-input").value, "");
+  assert.equal(document.getElementById("csv-list").children.length, 0);
+  assert.equal(document.getElementById("csv-apply").disabled, true);
+});
+
+test("CSV pending after reload can be canceled and another tab reconciles cancellation", async () => {
+  const storage = new Map(), callbacks = []; let canceled = false, removed;
+  const owner = "00000000-0000-4000-8000-000000000002", id = "00000000-0000-4000-8000-000000000001";
+  function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
+  const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => { removed = storage.get(k); storage.delete(k); }};
+  const fetch = async (url, options = {}) => {
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url.startsWith("/api/manual-csv/") && options.method === "PUT") throw new Error("lost");
+    if (url.endsWith("/cancel")) { canceled = true; return {ok: true}; }
+    if (url.startsWith("/api/ledger-operations/")) return canceled ? {ok: true, json: async () => ({status: "CANCELED", action: null})} : {ok: false, status: 404};
+    if (url.startsWith("/api/transactions?")) return {ok: true, json: async () => ({month: new URLSearchParams(url.split("?")[1]).get("month"), currency: "BRL", ownerToken: owner, expensesMinor: 0, incomeMinor: 0, transactions: [], expensesByCategory: [], budgets: []})};
+    return new Promise(() => {});
+  };
+  function make() {
+    const controls = new Map(), document = {getElementById(key) { if (!controls.has(key)) controls.set(key, element()); return controls.get(key); }, createElement() { return element(); }};
+    const window = {addEventListener(type, callback) { if (type === "storage") callbacks.push(callback); }};
+    const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, load: loadMonth})`, testContext({document, window, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
+    document.getElementById("month").value = "2026-01"; return {app, document};
+  }
+  const a = make(), b = make(); await new Promise((resolve) => setImmediate(resolve));
+  const csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE";
+  await a.app.write("IMPORT", csv);
+  await b.app.load(); assert.equal(b.document.getElementById("expenses").textContent, "—");
+  await assert.rejects(b.app.write("IMPORT", csv + "\n"), /mesmos dados/);
+  await b.document.getElementById("ledger-cancel-pending").listeners.click();
+  assert.equal(canceled, true); assert.ok(removed); assert.equal(storage.size, 0);
+  for (const callback of callbacks) callback({key: `gastos-ledger-operation:${owner}`, oldValue: removed, newValue: null});
+  await a.app.load(); assert.notEqual(a.document.getElementById("expenses").textContent, "—");
+});
