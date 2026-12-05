@@ -131,6 +131,7 @@ public class CategoryController {
 
     public record Category(UUID id, String name, UUID parentId) { }
     public record CategoryName(String name, UUID parentId) { }
-    public record ParentChange(UUID parentId) { }
-    public record Assignment(UUID categoryId, Long revision) { }
+    public record ParentChange(@com.fasterxml.jackson.annotation.JsonProperty(value = "parentId", required = true) UUID parentId) { }
+    public record Assignment(@com.fasterxml.jackson.annotation.JsonProperty(value = "categoryId", required = true) UUID categoryId,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long revision) { }
 }

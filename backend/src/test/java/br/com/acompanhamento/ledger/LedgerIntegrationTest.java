@@ -42,6 +42,71 @@ class LedgerIntegrationTest {
     private String bob;
 
     @Test
+    void omissionDoesNotRemoveAccountCategoryOrParent() throws Exception {
+        UUID transaction = UUID.randomUUID(), account = UUID.randomUUID(), category = UUID.randomUUID(), parent = UUID.randomUUID();
+        ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'parent')", parent, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name, parent_id) VALUES (?, ?, 'child', ?)", category, alice, parent);
+        jdbc.update("UPDATE manual_transactions SET account_id = ?, category_id = ? WHERE id = ?", account, category, transaction);
+        mvc.perform(put("/api/categories/transaction/" + transaction).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/accounts/transaction/" + transaction).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/categories/" + category + "/parent").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/categories/" + category + "/parent").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("null")).andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(account, jdbc.queryForObject("SELECT account_id FROM manual_transactions WHERE id = ?", UUID.class, transaction));
+        org.junit.jupiter.api.Assertions.assertEquals(category, jdbc.queryForObject("SELECT category_id FROM manual_transactions WHERE id = ?", UUID.class, transaction));
+        org.junit.jupiter.api.Assertions.assertEquals(parent, jdbc.queryForObject("SELECT parent_id FROM manual_categories WHERE id = ?", UUID.class, category));
+        mvc.perform(put("/api/categories/" + category + "/parent").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"parentId\":null}")).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT parent_id FROM manual_categories WHERE id = ?", UUID.class, category));
+    }
+
+    @Test
+    void integerFieldsRejectFractionalAndStringValuesWithoutChangingTransactions() throws Exception {
+        UUID transaction = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        UUID category = UUID.randomUUID();
+        ledger.insert(transaction, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1),
+                "synthetic", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'synthetic')", category, alice);
+        for (String invalid : new String[] {"1.5", "1e0", "\"100\"", "true", "9223372036854775808"}) {
+            String creation = "{\"date\":\"2026-12-01\",\"description\":\"synthetic\",\"amountMinor\":" + invalid + ",\"kind\":\"EXPENSE\"}";
+            mvc.perform(post("/api/transactions").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON).content(creation)).andExpect(status().isBadRequest());
+            String editAmount = "{\"date\":\"2026-12-01\",\"description\":\"synthetic\",\"amountMinor\":" + invalid + ",\"kind\":\"EXPENSE\",\"revision\":0}";
+            mvc.perform(put("/api/transactions/" + transaction).with(user(alice)).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content(editAmount)).andExpect(status().isBadRequest());
+        }
+        for (String invalid : new String[] {"0.5", "0e0", "\"0\"", "true", "9223372036854775808"}) {
+            String edit = "{\"date\":\"2026-12-01\",\"description\":\"synthetic\",\"amountMinor\":100,\"kind\":\"EXPENSE\",\"revision\":" + invalid + "}";
+            mvc.perform(put("/api/transactions/" + transaction).with(user(alice)).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content(edit)).andExpect(status().isBadRequest());
+            mvc.perform(put("/api/categories/transaction/" + transaction).with(user(alice)).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":\"" + category + "\",\"revision\":" + invalid + "}"))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(put("/api/accounts/transaction/" + transaction).with(user(alice)).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":\"" + account + "\",\"revision\":" + invalid + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(put("/api/categories/transaction/" + transaction).with(user(bob)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":null,\"revision\":0}")).andExpect(status().isNotFound());
+        mvc.perform(put("/api/accounts/transaction/" + transaction).with(user(alice))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":null,\"revision\":0}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/accounts/transaction/" + transaction).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":null,\"revision\":0}")).andExpect(status().isNoContent());
+        mvc.perform(put("/api/categories/transaction/" + transaction).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"categoryId\":null,\"revision\":1}")).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(100L, jdbc.queryForObject(
+                "SELECT amount_minor FROM manual_transactions WHERE id = ?", Long.class, transaction));
+    }
+
+    @Test
     void manualBalanceDistinguishesUnknownZeroAndNegative() throws Exception {
         String accountJson = mvc.perform(post("/api/accounts").with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"Carteira\",\"kind\":\"WALLET\"}")).andExpect(status().isCreated())

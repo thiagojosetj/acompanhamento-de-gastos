@@ -86,8 +86,13 @@ public class LedgerController {
         return ResponseEntity.noContent().build();
     }
 
-    public record NewEntry(LocalDate date, String description, Long amountMinor, Transaction.Kind kind) { }
-    public record EditEntry(LocalDate date, String description, Long amountMinor, Transaction.Kind kind, Long revision) { }
+    public record NewEntry(LocalDate date, String description,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long amountMinor,
+            Transaction.Kind kind) { }
+    public record EditEntry(LocalDate date, String description,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long amountMinor,
+            Transaction.Kind kind,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long revision) { }
     public record Created(UUID id) { }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
             List<LedgerRepository.Entry> transactions) { }

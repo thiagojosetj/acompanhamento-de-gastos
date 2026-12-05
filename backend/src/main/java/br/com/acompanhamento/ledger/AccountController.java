@@ -145,5 +145,6 @@ public class AccountController {
             return parser.getLongValue();
         }
     }
-    public record Assignment(UUID accountId, Long revision) { }
+    public record Assignment(@com.fasterxml.jackson.annotation.JsonProperty(value = "accountId", required = true) UUID accountId,
+            @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = StrictLongDeserializer.class) Long revision) { }
 }

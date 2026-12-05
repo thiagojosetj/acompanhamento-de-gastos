@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Validação de inteiros e presença em preparação
+
+A worktree `codex/centavos-inteiros`, baseada em `2794cab`, aplica o deserializador estrito existente aos centavos e às revisões de lançamentos, categorias e contas. A configuração global já recusava números fracionários, mas aceitava strings numéricas. Os IDs em PUT de associação de conta, categoria e categoria principal agora precisam estar presentes. `null` explícito continua permitindo desvincular.
+
+Antes da correção, testes sintéticos reproduziram aceitação de centavos como string com 201 e desvinculação por ID omitido com 204. Após a correção, os dois testes PostgreSQL passaram, cobrindo strings, frações, expoentes, booleanos, estouro de inteiro, propriedade, CSRF, `null` explícito e preservação dos dados. A revisão independente conferiu os clientes existentes e não identificou bloqueadores.
+
+O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`. Passaram 108 testes Java, 20 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O PIT registrou 576 mutações, com 492 eliminadas, três timeouts, 63 sobreviventes e 18 sem cobertura.
+
 ## Saldo manual por conta em preparação
 
 A worktree `codex/saldo-manual`, baseada em `3a897b5`, prepara saldo declarado por conta ou carteira, em centavos inteiros BRL, com data de referência, origem manual e revisão otimista. O saldo pode ser zero ou negativo. Sem informação, permanece desconhecido. Lançamentos não alteram o saldo e não há soma entre contas. A V14 preserva contas existentes com saldo desconhecido.
