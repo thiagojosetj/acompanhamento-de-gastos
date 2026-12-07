@@ -1,5 +1,9 @@
 # Estado vivo
 
+## Primeiro leitor sintético Meu Pluggy em preparação
+
+A branch `codex/plano-meu-pluggy` prepara um leitor pessoal separado, restrito a loopback literal e credenciais sintéticas fixas, sem rota, bean ou persistência. O cliente sandbox existente permanece inalterado. Os limites e comportamento constam em [PLANO_MEU_PLUGGY.md](PLANO_MEU_PLUGGY.md). Nenhuma conta real ou sandbox remoto foi acessado. O coordenador executou `pwsh -NoProfile -File scripts/verify.ps1`: 229 testes Java, 120 JavaScript, 15 verificações de prontidão, três testes de backup sintético, PMD e build passaram. O XML PIT registrou 1.699 mutações: 1.424 KILLED, 18 TIMED_OUT, 198 SURVIVED e 59 NO_COVERAGE; o resumo inclui timeouts entre detectadas. No novo leitor foram 103 KILLED, 23 SURVIVED e cinco NO_COVERAGE, incluindo sobreviventes nas barreiras de limites de requisições/itens. O coordenador revisou o diff em passagem separada, sem revisor independente disponível. O teste de expiração do provedor apresentou falha de asserção antes da correção; a primeira execução do teste novo não compilou porque a classe ainda não existia. A restrição de rede e credenciais é sintética, não comprova que todo serviço local tenha dados fictícios.
+
 ## Planejamento Meu Pluggy em 2026-12-07
 
 O dono pediu planejamento da integração pessoal gratuita, validação inicial sintética e instruções de configuração; não autorizou conectar conta real nesta etapa. A base remota examinada é `9564bf24fbc5bd8e6e1b6614be9eeeeadbd182d6` (mesma árvore de `3fcd8b4`). O [plano](PLANO_MEU_PLUGGY.md) separa o que existe, incrementos necessários, critérios e ações do titular. Documentação do provedor consultada nesta data corrigiu a indicação de status após expiração em [INTEGRACOES.md](INTEGRACOES.md).
