@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Planejamento Meu Pluggy em 2026-12-07
+
+O dono pediu planejamento da integração pessoal gratuita, validação inicial sintética e instruções de configuração; não autorizou conectar conta real nesta etapa. A base remota examinada é `9564bf24fbc5bd8e6e1b6614be9eeeeadbd182d6` (mesma árvore de `3fcd8b4`). O [plano](PLANO_MEU_PLUGGY.md) separa o que existe, incrementos necessários, critérios e ações do titular. Documentação do provedor consultada nesta data corrigiu a indicação de status após expiração em [INTEGRACOES.md](INTEGRACOES.md).
+
+O coordenador executou 39 testes dirigidos do cliente sandbox, fluxo HTTP fictício, consentimento e cifra em PostgreSQL descartável: zero falhas, erros ou pulos. Nenhum sandbox remoto, credencial real ou conta bancária foi usado. A integração real, a interface, guarda operacional de credenciais, conciliação, backup de chave e consentimentos externos permanecem pendentes. Não se repetiu portão completo/PIT nesta etapa documental. Próximo passo: implementar um incremento sintético do contrato pessoal sem remover a restrição sandbox; não conectar conta real nem ativar agenda ou fila.
+
 ## Integração manual autorizada em 2026-12-05
 
 O piloto de CI foi integrado em `docs/fundacao` pelo [PR #1](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/1), merge `c364e891fd357717e540226bcfd6d02558700f93`. Em seguida, vários incrementos foram preparados localmente; o dono autorizou concluir a alteração em curso, enviar as branches necessárias, abrir, revisar e integrar os PRs. Essa autorização não ativa a fila nem a publicação recorrente ou a agenda. Antes do envio, conferir o SHA remoto, o diff e a revisão, e executar o portão com dados sintéticos; acompanhar os checks no SHA do PR antes do merge.
