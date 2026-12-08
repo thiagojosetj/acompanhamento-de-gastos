@@ -51,13 +51,20 @@ final class MeuPluggySyntheticClient {
 
     @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Literal loopback prevents DNS and remote access.
     static MeuPluggySyntheticClient forLoopbackTest(URI base, Duration timeout, java.time.Clock clock) {
+        return forLoopbackTest(base, timeout, clock, MAX_ITEMS, MAX_REQUESTS);
+    }
+
+    @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Literal loopback prevents DNS and remote access.
+    static MeuPluggySyntheticClient forLoopbackTest(URI base, Duration timeout, java.time.Clock clock,
+                                                    int itemLimit, int requestLimit) {
         if (base == null || !"http".equals(base.getScheme()) || !"127.0.0.1".equals(base.getHost())
                 || base.getPort() < 1 || base.getUserInfo() != null || !base.getPath().isEmpty()
                 || base.getQuery() != null || base.getFragment() != null || clock == null
+                || itemLimit < 1 || itemLimit > MAX_ITEMS || requestLimit < 1 || requestLimit > MAX_REQUESTS
                 || timeout == null || timeout.isZero() || timeout.isNegative() || timeout.compareTo(Duration.ofSeconds(10)) > 0) {
             throw new IllegalArgumentException("Synthetic server must be literal loopback");
         }
-        return new MeuPluggySyntheticClient(base, timeout, MAX_ITEMS, MAX_REQUESTS, clock);
+        return new MeuPluggySyntheticClient(base, timeout, itemLimit, requestLimit, clock);
     }
 
     public Snapshot fetch(UUID itemId, String clientId, String clientSecret) {

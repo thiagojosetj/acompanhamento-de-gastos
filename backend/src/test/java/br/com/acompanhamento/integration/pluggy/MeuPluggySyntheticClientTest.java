@@ -146,6 +146,62 @@ class MeuPluggySyntheticClientTest {
         assertEquals(6, calls);
     }
 
+    @Test void enforcesTheCombinedItemBudgetAtItsBoundary() {
+        var exact = limitedClient(2, 4);
+        assertEquals(1, exact.fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().size());
+        calls = 0;
+        var exceeded = limitedClient(1, 4);
+        var error = assertThrows(MeuPluggySyntheticClient.PluggyException.class,
+                () -> exceeded.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals("Item limit exceeded", error.getMessage());
+        assertEquals(4, calls);
+    }
+
+    @Test void enforcesTheRequestBudgetBeforeSendingTheExcessRequest() {
+        var exact = limitedClient(2, 4);
+        exact.fetch(ITEM, "synthetic-id", "synthetic-secret");
+        assertEquals(4, calls);
+        calls = 0;
+        var exceeded = limitedClient(2, 3);
+        var error = assertThrows(MeuPluggySyntheticClient.PluggyException.class,
+                () -> exceeded.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals("Request limit exceeded", error.getMessage());
+        assertEquals(3, calls);
+    }
+
+    @Test void testLimitsCannotBeInvalidOrExceedHardLimits() {
+        assertThrows(IllegalArgumentException.class, () -> limitedClient(0, 1));
+        assertThrows(IllegalArgumentException.class, () -> limitedClient(10001, 1));
+        assertThrows(IllegalArgumentException.class, () -> limitedClient(1, 0));
+        assertThrows(IllegalArgumentException.class, () -> limitedClient(1, 501));
+        assertEquals(0, calls);
+    }
+
+    @Test void budgetsRemainGlobalAcrossAccountPages() {
+        multiPage = true;
+        var exact = limitedClient(3, 6);
+        assertEquals(2, exact.fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().size());
+        assertEquals(6, calls);
+        calls = 0;
+        var tooManyItems = limitedClient(2, 6);
+        var itemError = assertThrows(MeuPluggySyntheticClient.PluggyException.class,
+                () -> tooManyItems.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals("Item limit exceeded", itemError.getMessage());
+        assertEquals(5, calls);
+        calls = 0;
+        var tooManyRequests = limitedClient(3, 5);
+        var requestError = assertThrows(MeuPluggySyntheticClient.PluggyException.class,
+                () -> tooManyRequests.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals("Request limit exceeded", requestError.getMessage());
+        assertEquals(5, calls);
+    }
+
+    private MeuPluggySyntheticClient limitedClient(int items, int requests) {
+        return MeuPluggySyntheticClient.forLoopbackTest(
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                Duration.ofSeconds(2), CLOCK, items, requests);
+    }
+
     private void handle(HttpExchange exchange) throws IOException {
         calls++;
         String path = exchange.getRequestURI().getPath();
