@@ -9,6 +9,27 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesVersionTwentyNineWithoutInventingPersonalEvidence() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "personal_evidence_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("29").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a')");
+                sql.executeUpdate("INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("30").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("30").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT (SELECT count(*) FROM synthetic_personal_evidence), (SELECT count(*) FROM synthetic_source_bindings)")) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(0L, rows.getLong(1));
+                    assertEquals(1L, rows.getLong(2));
+                }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesVersionTwentyEightCategoriesAndKeepsIdentities() throws Exception {
         String url=System.getenv("TEST_DB_URL"),user=System.getenv("TEST_DB_USERNAME"),password=System.getenv("TEST_DB_PASSWORD");
         if(url==null || !url.endsWith("/gastos_test"))throw new IllegalStateException("Expected dedicated test database");

@@ -48,6 +48,9 @@ class SandboxFlowIntegrationTest {
     @Autowired CredentialVaultRepository vault;
     @Autowired SyntheticBatchService batches;
     @Autowired SyntheticLoopbackFlow flow;
+    @Autowired SyntheticPersonalFlow personalFlow;
+    @Autowired SyntheticPersonalEvidence personalEvidence;
+    @Autowired SyntheticPersonalBatch personalBatch;
     @Autowired SyntheticBoundBatch boundBatch;
     @Autowired ConflictReviewRepository reviews;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -83,6 +86,149 @@ class SandboxFlowIntegrationTest {
 
     @AfterEach
     void tearDown() { releaseItem.countDown(); if (server != null) server.stop(0); org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+
+    @Test
+    void personalReadRejectsMissingExternalEvidenceBeforeHttp() {
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
+        assertEquals(0, requests.get());
+        assertTrue(capturedAmounts(source).isEmpty());
+    }
+
+    @Test
+    void personalReadStoresOnlyWithAllSyntheticEvidence() {
+        activatePersonalEvidence();
+        var result = runPersonalFlow();
+        assertEquals(SyntheticBatchService.Status.STORED_UNVERIFIED, result.status());
+        assertEquals(List.of(-1234L), capturedAmounts(source));
+    }
+
+    @Test void personalReadRejectsProviderRevocationDuringHttp() throws Exception {
+        personalReadInterruptedBy(() -> personalEvidence.set(owner, source, "PROVIDER", false, Instant.now().plusSeconds(3600)));
+    }
+
+    @Test void personalReadRejectsBankRevocationDuringHttp() throws Exception {
+        personalReadInterruptedBy(() -> personalEvidence.set(owner, source, "BANK", false, Instant.now().plusSeconds(3600)));
+    }
+
+    @Test void personalReadRejectsLocalRevocationDuringHttp() throws Exception {
+        personalReadInterruptedBy(() -> assertTrue(consent.revoke(owner, source)));
+    }
+
+    @Test void personalReadRejectsCredentialRotationDuringHttp() throws Exception {
+        personalReadInterruptedBy(() -> {
+            byte[] next = new byte[32];
+            next[0] = 1;
+            assertTrue(vault.rotate(owner, source, 1, 1, 1, key, 2, new SecretKeySpec(next, "AES")));
+        });
+    }
+
+    @Test void personalReadRejectsChangedBindingDuringHttp() throws Exception {
+        personalReadInterruptedBy(() -> assertEquals(1, jdbc.update(
+                "UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?",
+                UUID.randomUUID(), owner, source)));
+    }
+
+    @Test void personalReadRejectsEvidenceFromAnEarlierBindingBeforeHttp() {
+        activatePersonalEvidence();
+        assertEquals(1, jdbc.update("UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?",
+                UUID.randomUUID(), owner, source));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
+        assertEquals(0, requests.get());
+    }
+
+    @Test void boundItemCannotChangeUntilBatchTransactionFinishes() throws Exception {
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Integer>>();
+            var started = new CountDownLatch(1);
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.executeWithoutResult(status -> {
+                boundBatch.store(owner, source, 1, ITEM, 1, 1, singleRecordBatch(TRANSACTION, -1234L));
+                pending.set(pool.submit(() -> {
+                    started.countDown();
+                    return jdbc.update("UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?",
+                            UUID.randomUUID(), owner, source);
+                }));
+                try { assertTrue(started.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> pending.get().get(500, TimeUnit.MILLISECONDS));
+            });
+            assertEquals(1, pending.get().get(10, TimeUnit.SECONDS));
+            assertEquals(List.of(-1234L), capturedAmounts(source));
+        }
+    }
+
+    @Test void personalReadRejectsChangedEvidenceEvenIfReactivated() throws Exception {
+        personalReadInterruptedBy(() -> personalEvidence.set(owner, source, "BANK", true, Instant.now().plusSeconds(3600)));
+    }
+
+    @Test void expiredEvidenceAndOtherOwnerDenyBeforeHttp() {
+        activatePersonalEvidence();
+        personalEvidence.set(owner, source, "BANK", true, Instant.now().minusSeconds(1));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
+        assertEquals(0, requests.get());
+        assertTrue(capturedAmounts(source).isEmpty());
+    }
+
+    @Test void otherPrincipalCannotReadWhenEveryEvidenceIsValid() {
+        activatePersonalEvidence();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
+        assertEquals(0, requests.get());
+        assertTrue(capturedAmounts(source).isEmpty());
+    }
+
+    @Test void otherPrincipalCannotChangeSyntheticEvidence() {
+        activatePersonalEvidence();
+        var original = personalEvidence.current(owner, source);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> personalEvidence.set(owner, source, "BANK", false, Instant.now().plusSeconds(3600)));
+        assertEquals(original, personalEvidence.current(owner, source));
+        assertEquals(0, requests.get());
+    }
+
+    @Test void expiredItemConsentCannotBeStoredAfterHttp() {
+        activatePersonalEvidence();
+        var revisions = personalEvidence.current(owner, source);
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> personalBatch.store(owner, source, 1, ITEM,
+                1, 1, revisions, Instant.now().minusSeconds(1), singleRecordBatch(TRANSACTION, -1234L)));
+        assertTrue(capturedAmounts(source).isEmpty());
+    }
+
+    private void activatePersonalEvidence() {
+        personalEvidence.set(owner, source, "PROVIDER", true, Instant.now().plusSeconds(3600));
+        personalEvidence.set(owner, source, "BANK", true, Instant.now().plusSeconds(3600));
+    }
+
+    private void personalReadInterruptedBy(Runnable change) throws Exception {
+        activatePersonalEvidence();
+        pauseItem.set(true);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            try {
+                var pending = pool.submit(() -> {
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                            org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
+                    try { return runPersonalFlow(); } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                assertTrue(itemRequested.await(5, TimeUnit.SECONDS));
+                change.run();
+                releaseItem.countDown();
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertTrue(capturedAmounts(source).isEmpty());
+            } finally { releaseItem.countDown(); }
+        }
+    }
+
+    private SyntheticBatchService.Result runPersonalFlow() {
+        return personalFlow.read(owner, source, 1, 1, key,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+    }
 
     @Test
     void syntheticLoopbackReadCanBeReplayedAndConflictsRemainReviewable() {
@@ -306,7 +452,7 @@ class SandboxFlowIntegrationTest {
                     return;
                 }
             }
-            body = "{\"id\":\"" + ITEM + "\",\"connector\":{\"isSandbox\":" + !nonSandbox.get() + "},\"status\":\"UPDATED\",\"executionStatus\":\"SUCCESS\",\"lastUpdatedAt\":\"2026-12-01T12:00:00Z\"}";
+            body = "{\"id\":\"" + ITEM + "\",\"connector\":{\"isSandbox\":" + !nonSandbox.get() + "},\"status\":\"UPDATED\",\"executionStatus\":\"SUCCESS\",\"lastUpdatedAt\":\"2026-12-01T12:00:00Z\",\"consentExpiresAt\":\"" + Instant.now().plusSeconds(3600) + "\"}";
         } else if (path.equals("/accounts")) {
             body = "{\"page\":1,\"totalPages\":1,\"total\":1,\"results\":[{\"id\":\"" + ACCOUNT + "\",\"itemId\":\"" + ITEM + "\"}]}";
         } else if (path.equals("/v2/transactions")) {

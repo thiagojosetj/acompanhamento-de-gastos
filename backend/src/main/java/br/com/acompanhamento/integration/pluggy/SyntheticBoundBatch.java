@@ -30,7 +30,7 @@ public class SyntheticBoundBatch {
         if (!consent.lockForBatch(owner, source, revision)) throw new SyntheticLoopbackFlow.FlowException();
         var valid = jdbc.query("SELECT c.revision FROM credential_envelopes c JOIN synthetic_source_bindings b "
                 + "ON b.owner_id = c.owner_id AND b.source_id = c.source_id WHERE c.owner_id = ? AND c.source_id = ? "
-                + "AND b.item_id = ? AND c.key_version = ? AND c.revision = ? AND c.disabled_at IS NULL",
+                + "AND b.item_id = ? AND c.key_version = ? AND c.revision = ? AND c.disabled_at IS NULL FOR UPDATE OF b, c",
                 (rs, row) -> rs.getLong(1), owner, source, item, keyVersion, credentialRevision);
         if (valid.size() != 1) throw new SyntheticLoopbackFlow.FlowException();
         return batches.ingest(owner, source, revision, records);
