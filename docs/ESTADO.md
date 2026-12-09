@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Preparação da próxima etapa sintética
+
+Na branch `codex/plano-meu-pluggy`, base `8b0e580`, foi detalhada em [PLANO_MEU_PLUGGY.md](PLANO_MEU_PLUGGY.md#preparação-da-importação-e-conciliação-sintética) uma proposta para captura e decisão explícita de vínculo, com critérios de isolamento, concorrência, repetição, divergência e dupla contagem. É preparação documental; nenhuma implementação dessa etapa foi feita. O fluxo atual mantém capturas separadas, mas descarta a data recebida e grava estado desconhecido. Próxima ação: conferir ou criar a tarefa específica no Jira e implementar apenas dados sintéticos após alinhar o incremento; executar o portão de código aplicável.
+
+O quadro do espaço GAST mostrou GAST-6 concluída e não exibiu outra tarefa equivalente, mas o aviso de migração continua informando que buscas podem omitir itens. Portanto, a existência de uma duplicata não foi descartada; repetir a busca quando o aviso terminar, sem criar ou excluir tarefa duplicada. Nenhuma conta real foi conectada e agenda e fila continuam desativadas.
+
 ## Integração pessoal sintética validada
 
 O objetivo atual é verificar vínculo e consentimentos persistidos, inclusive revogação e rotação durante a leitura, sem contas reais ou agenda. No quadro atualizado, após conferir as tarefas visíveis do espaço de Gastos, foi criada e confirmada [GAST-6](https://tjprojects.atlassian.net/browse/GAST-6), sob GAST-1, com prioridade High e rótulo gastos; resultados e limitações foram registrados e ela está Concluída. O Jira ainda informa que buscas podem omitir itens durante a migração, portanto verificar possível duplicata quando ela terminar.
