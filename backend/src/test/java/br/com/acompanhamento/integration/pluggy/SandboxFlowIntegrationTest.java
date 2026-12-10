@@ -53,6 +53,8 @@ class SandboxFlowIntegrationTest {
     @Autowired SyntheticPersonalBatch personalBatch;
     @Autowired SyntheticBoundBatch boundBatch;
     @Autowired ConflictReviewRepository reviews;
+    @Autowired SyntheticReconciliation decisions;
+    @Autowired br.com.acompanhamento.ledger.LedgerRepository ledger;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private HttpServer server;
     private String owner;
@@ -98,8 +100,193 @@ class SandboxFlowIntegrationTest {
     void personalReadStoresOnlyWithAllSyntheticEvidence() {
         activatePersonalEvidence();
         var result = runPersonalFlow();
-        assertEquals(SyntheticBatchService.Status.STORED_UNVERIFIED, result.status());
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, result.status());
         assertEquals(List.of(-1234L), capturedAmounts(source));
+    }
+
+    @Test
+    void personalCaptureNeedsExplicitAuthenticatedDecisionAndCanBeUnlinked() {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
+        assertFalse(decisions.link(owner, source, ITEM, capture, null));
+        assertFalse(decisions.link(owner, null, ITEM, capture, manual));
+        assertTrue(decisions.link(owner, source, ITEM, capture, manual));
+        assertFalse(decisions.link(owner, source, ITEM, capture, manual));
+        assertTrue(decisions.unlink(owner, source, ITEM, capture));
+        assertFalse(decisions.unlink(owner, source, ITEM, capture));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.link(owner, source, ITEM, capture, manual));
+    }
+
+    @Test
+    void rejectionAndOpenConflictsPreventLinkAndOldProvenanceIsNotInvented() {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE);
+        changed.set(true);
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, runPersonalFlow().status());
+        assertFalse(decisions.link(owner, source, ITEM, capture, manual));
+        assertTrue(decisions.reject(owner, source, ITEM, capture));
+        assertFalse(decisions.reject(owner, source, ITEM, capture));
+        assertFalse(decisions.link(owner, source, ITEM, capture, manual));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, owner));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
+    }
+
+    @Test
+    void anotherPrincipalCannotUnlinkOrRejectForTheOwner() {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        assertTrue(decisions.link(owner, source, ITEM, capture, manual));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.unlink(owner, source, ITEM, capture));
+        authenticate();
+        assertTrue(decisions.unlink(owner, source, ITEM, capture));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.reject(owner, source, ITEM, capture));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM synthetic_capture_rejections WHERE owner_id = ? AND capture_id = ?", Integer.class, owner, capture));
+    }
+
+    @Test
+    void everyIncompleteFieldAndChangedItemRequireReview() {
+        activatePersonalEvidence();
+        var revisions = personalEvidence.current(owner, source);
+        var date = java.time.LocalDate.of(2026, 12, 1);
+        var known = new IdempotentCaptureRepository.Data("account", "known", -100L, "BRL", date, IdempotentCaptureRepository.State.CONFIRMED);
+        var noAmount = new IdempotentCaptureRepository.Data("account", "amount", null, "BRL", date, IdempotentCaptureRepository.State.CONFIRMED);
+        var noDate = new IdempotentCaptureRepository.Data("account", "date", -100L, "BRL", null, IdempotentCaptureRepository.State.CONFIRMED);
+        var unknown = new IdempotentCaptureRepository.Data("account", "state", -100L, "BRL", date, IdempotentCaptureRepository.State.UNKNOWN);
+        var noIdentity = new IdempotentCaptureRepository.Data(null, null, -100L, "BRL", date, IdempotentCaptureRepository.State.CONFIRMED);
+        assertEquals(SyntheticBatchService.Status.STORED_UNVERIFIED,
+                personalBatch.store(owner, source, 1, ITEM, 1, 1, revisions, Instant.now().plusSeconds(3600), List.of(known)).status());
+        for (var data : List.of(noAmount, noDate, unknown, noIdentity)) {
+            assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED,
+                    personalBatch.store(owner, source, 1, ITEM, 1, 1, revisions, Instant.now().plusSeconds(3600), List.of(data)).status());
+        }
+        UUID nextItem = UUID.randomUUID();
+        jdbc.update("UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?", nextItem, owner, source);
+        activatePersonalEvidence();
+        revisions = personalEvidence.current(owner, source);
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED,
+                personalBatch.store(owner, source, 1, nextItem, 1, 1, revisions, Instant.now().plusSeconds(3600), List.of(known)).status());
+    }
+
+    @Test
+    void changedItemAndLegacyCaptureRequireReviewWithoutProvenanceGuessing() {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID other = UUID.randomUUID();
+        jdbc.update("UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?", other, owner, source);
+        assertFalse(decisions.reject(owner, source, other, capture));
+        jdbc.update("UPDATE synthetic_source_bindings SET item_id = ? WHERE owner_id = ? AND source_id = ?", ITEM, owner, source);
+        jdbc.update("DELETE FROM synthetic_capture_provenance WHERE owner_id = ? AND capture_id = ?", owner, capture);
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, runPersonalFlow().status());
+        assertFalse(decisions.reject(owner, source, ITEM, capture));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM synthetic_capture_provenance WHERE owner_id = ? AND capture_id = ?", Integer.class, owner, capture));
+    }
+
+    @Test
+    void twoSyntheticAccountsRepeatWithoutDuplicatesAndMissingIdentityNeedsReview() {
+        activatePersonalEvidence();
+        var revisions = personalEvidence.current(owner, source);
+        var first = new IdempotentCaptureRepository.Data("synthetic-a", "same-id", -100L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var second = new IdempotentCaptureRepository.Data("synthetic-b", "same-id", -200L, "BRL", null, IdempotentCaptureRepository.State.UNKNOWN);
+        var missing = new IdempotentCaptureRepository.Data(null, null, null, null, null, IdempotentCaptureRepository.State.UNKNOWN);
+        var result = personalBatch.store(owner, source, 1, ITEM, 1, 1, revisions, Instant.now().plusSeconds(3600), List.of(first, second, missing));
+        assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, result.status());
+        assertEquals(3, result.created());
+        assertEquals(1, result.unidentified());
+        var repeated = personalBatch.store(owner, source, 1, ITEM, 1, 1, revisions, Instant.now().plusSeconds(3600), List.of(first, second));
+        assertEquals(2, repeated.repeated());
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+        String other = "other-" + UUID.randomUUID();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(other, null, List.of()));
+        UUID firstCapture = result.createdIds().getFirst();
+        assertFalse(decisions.reject(other, source, ITEM, firstCapture));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM synthetic_capture_rejections WHERE capture_id = ?", Integer.class, firstCapture));
+    }
+
+    @Test
+    void concurrentRejectAndLinkCannotBothWin() throws Exception {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.OWN_TRANSFER);
+        var start = new CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var link = pool.submit(() -> { start.await(); authenticate(); try { return decisions.link(owner, source, ITEM, capture, manual); }
+                finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } });
+            var reject = pool.submit(() -> { start.await(); authenticate(); try { return decisions.reject(owner, source, ITEM, capture); }
+                finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } });
+            start.countDown();
+            assertNotEquals(link.get(10, TimeUnit.SECONDS), reject.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT (SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL) + "
+                + "(SELECT count(*) FROM synthetic_capture_rejections WHERE owner_id = ? AND capture_id = ?)", Integer.class, owner, capture, owner, capture));
+    }
+
+    @Test
+    void linkWaitsForConcurrentDivergenceAndThenSeesConflict() throws Exception {
+        activatePersonalEvidence();
+        runPersonalFlow();
+        UUID capture = jdbc.queryForObject("SELECT id FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", UUID.class, owner, source);
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        var revisions = personalEvidence.current(owner, source);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>>();
+            var started = new CountDownLatch(1);
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                personalBatch.store(owner, source, 1, ITEM, 1, 1, revisions, Instant.now().plusSeconds(3600),
+                        singleRecordBatch(TRANSACTION, -999L));
+                pending.set(pool.submit(() -> { authenticate(); started.countDown();
+                    try { return decisions.link(owner, source, ITEM, capture, manual); }
+                    finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } }));
+                try { assertTrue(started.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> pending.get().get(500, TimeUnit.MILLISECONDS));
+            });
+            assertFalse(pending.get().get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void provenanceWriteFailureRollsBackTheWholePersonalBatch() {
+        activatePersonalEvidence();
+        jdbc.execute("CREATE FUNCTION fail_synthetic_provenance() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic failure'; END $$");
+        jdbc.execute("CREATE TRIGGER fail_synthetic_provenance BEFORE INSERT ON synthetic_capture_provenance FOR EACH ROW EXECUTE FUNCTION fail_synthetic_provenance()");
+        try {
+            assertThrows(org.springframework.dao.DataAccessException.class, this::runPersonalFlow);
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
+        } finally {
+            jdbc.execute("DROP TRIGGER fail_synthetic_provenance ON synthetic_capture_provenance");
+            jdbc.execute("DROP FUNCTION fail_synthetic_provenance()");
+        }
+    }
+
+    private void authenticate() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
     }
 
     @Test void personalReadRejectsProviderRevocationDuringHttp() throws Exception {

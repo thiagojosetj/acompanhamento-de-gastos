@@ -19,7 +19,8 @@ public class SyntheticBatchService {
     }
 
     public enum Status { EMPTY_UNCONFIRMED, STORED_UNVERIFIED, REVIEW_REQUIRED }
-    public record Result(Status status, int created, int repeated, int conflicts, int unidentified) {
+    public record Result(Status status, int created, int repeated, int conflicts, int unidentified, List<UUID> createdIds) {
+        public Result { createdIds = List.copyOf(createdIds); }
         @Override public String toString() { return "Result[redacted]"; }
     }
 
@@ -36,16 +37,17 @@ public class SyntheticBatchService {
             copy.add(data);
         }
         if (!consent.lockForBatch(owner, source, revision)) throw new BatchException();
-        if (copy.isEmpty()) return new Result(Status.EMPTY_UNCONFIRMED, 0, 0, 0, 0);
+        if (copy.isEmpty()) return new Result(Status.EMPTY_UNCONFIRMED, 0, 0, 0, 0, List.of());
         int created = 0;
         int repeated = 0;
         int conflicts = 0;
         int unidentified = 0;
+        List<UUID> createdIds = new java.util.ArrayList<>();
         for (var data : copy) {
             if (data.accountKey() == null) unidentified++;
             var result = captures.save(owner, source, revision, UUID.randomUUID(), data);
             switch (result.outcome()) {
-                case CREATED -> created++;
+                case CREATED -> { created++; createdIds.add(result.captureId()); }
                 case REPEATED -> repeated++;
                 case CONFLICT -> {
                     if (result.conflictId() == null) throw new BatchException();
@@ -55,7 +57,8 @@ public class SyntheticBatchService {
                 default -> throw new BatchException();
             }
         }
-        return new Result(conflicts == 0 ? Status.STORED_UNVERIFIED : Status.REVIEW_REQUIRED, created, repeated, conflicts, unidentified);
+        return new Result(conflicts == 0 && unidentified == 0 ? Status.STORED_UNVERIFIED : Status.REVIEW_REQUIRED,
+                created, repeated, conflicts, unidentified, createdIds);
     }
 
     public static final class BatchException extends RuntimeException {

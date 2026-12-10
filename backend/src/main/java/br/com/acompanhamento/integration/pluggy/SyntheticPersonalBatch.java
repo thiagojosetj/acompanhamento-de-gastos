@@ -34,6 +34,26 @@ public class SyntheticPersonalBatch {
                 "SELECT ? > clock_timestamp()", Boolean.class, Timestamp.from(itemExpiry)))) {
             throw new SyntheticLoopbackFlow.FlowException();
         }
-        return bound.store(owner, source, consentRevision, item, keyVersion, credentialRevision, records);
+        var result = bound.store(owner, source, consentRevision, item, keyVersion, credentialRevision, records);
+        for (UUID captureId : result.createdIds()) {
+            jdbc.update("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES (?, ?, ?)",
+                    owner, captureId, item);
+        }
+        boolean uncertain = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_captures c "
+                + "JOIN synthetic_capture_provenance p ON p.owner_id = c.owner_id AND p.capture_id = c.id "
+                + "WHERE c.owner_id = ? AND c.source_id = ? AND p.item_id <> ?)", Boolean.class, owner, source, item));
+        for (var record : records) {
+            if (record.amountMinor() == null || record.currency() == null || record.occurredOn() == null
+                    || record.state() == IdempotentCaptureRepository.State.UNKNOWN) uncertain = true;
+            if (record.accountKey() == null) continue;
+            Boolean missingOrChanged = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_captures c "
+                    + "LEFT JOIN synthetic_capture_provenance p ON p.owner_id = c.owner_id AND p.capture_id = c.id "
+                    + "WHERE c.owner_id = ? AND c.source_id = ? AND c.external_account_key = ? AND c.external_record_key = ? "
+                    + "AND p.item_id IS DISTINCT FROM ?)", Boolean.class,
+                    owner, source, record.accountKey(), record.recordKey(), item);
+            uncertain |= Boolean.TRUE.equals(missingOrChanged);
+        }
+        return uncertain ? new SyntheticBatchService.Result(SyntheticBatchService.Status.REVIEW_REQUIRED,
+                result.created(), result.repeated(), result.conflicts(), result.unidentified(), result.createdIds()) : result;
     }
 }

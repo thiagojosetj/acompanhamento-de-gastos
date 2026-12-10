@@ -1,10 +1,18 @@
 # Estado vivo
 
-## Preparação da próxima etapa sintética
+## Importação e conciliação sintética validada
 
-Na branch `codex/plano-meu-pluggy`, base `8b0e580`, foi detalhada em [PLANO_MEU_PLUGGY.md](PLANO_MEU_PLUGGY.md#preparação-da-importação-e-conciliação-sintética) uma proposta para captura e decisão explícita de vínculo, com critérios de isolamento, concorrência, repetição, divergência e dupla contagem. É preparação documental; nenhuma implementação dessa etapa foi feita. O fluxo atual mantém capturas separadas, mas descarta a data recebida e grava estado desconhecido. Próxima ação: conferir ou criar a tarefa específica no Jira e implementar apenas dados sintéticos após alinhar o incremento; executar o portão de código aplicável.
+Na branch `codex/plano-meu-pluggy`, sobre `4d8871f`, foi implementada a [GAST-7](https://tjprojects.atlassian.net/browse/GAST-7). O quadro pessoal carregado não exibiu o aviso de migração; a consulta dos projetos GAST e KAN e a busca no site por `Pluggy` não encontraram duplicata da GAST-6 entre os itens retornados. Não houve exclusão de tarefas.
 
-O quadro do espaço GAST mostrou GAST-6 concluída e não exibiu outra tarefa equivalente, mas o aviso de migração continua informando que buscas podem omitir itens. Portanto, a existência de uma duplicata não foi descartada; repetir a busca quando o aviso terminar, sem criar ou excluir tarefa duplicada. Nenhuma conta real foi conectada e agenda e fila continuam desativadas.
+V31 registra proveniência sintética somente para capturas novas e mantém as antigas sem atribuição presumida; operações internas autenticadas permitem vincular, desfazer e rejeitar, com trava para decisões concorrentes. Dados incompletos e divergências exigem revisão. O fluxo não disponibiliza interface ou integração financeira real; data e estado da leitura pessoal continuam desconhecidos. `pwsh -NoProfile -File scripts/verify.ps1` passou 262 testes Java, 120 JavaScript, 15 verificações de prontidão, três backups sintéticos, PMD e build. O XML do PIT registrou 1.513 KILLED, 14 TIMED_OUT, 199 SURVIVED e 59 NO_COVERAGE. Em `SyntheticReconciliation` houve 24 KILLED e dois SURVIVED nos valores de consultas usados apenas para verificar presença; as mutações que removiam autorização de rejeitar e desfazer foram detectadas após ampliação dos testes. Em `SyntheticPersonalBatch`, dez KILLED e dois SURVIVED: o salto da consulta para ID ausente e a autorização inicial redundante, verificada novamente no lote vinculado. Na leitura anterior houve seis TIMED_OUT e sobreviveu a remoção da limpeza de memória; não afirmar que essa limpeza foi demonstrada. A revisão adversarial foi feita pelo coordenador, sem revisor independente. Nenhuma conta real foi conectada; agenda e fila permanecem desativadas.
+
+Há alterações preexistentes independentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`; preservá-las. Próxima ação: decidir se vale planejar uma interface de revisão sintética e tratar a reversão de rejeição e o histórico de item; não usar contas reais com base neste incremento.
+
+## Preparação anterior da próxima etapa sintética
+
+Na branch `codex/plano-meu-pluggy`, base `8b0e580`, foi detalhada em [PLANO_MEU_PLUGGY.md](PLANO_MEU_PLUGGY.md#preparação-da-importação-e-conciliação-sintética) uma proposta para captura e decisão explícita de vínculo, com critérios de isolamento, concorrência, repetição, divergência e dupla contagem. Naquele momento havia apenas preparação documental. O estado mais recente consta na seção anterior.
+
+Na preparação, o aviso de migração ainda impedia descartar uma duplicata; a consulta posterior está registrada na seção anterior. Nenhuma conta real foi conectada e agenda e fila continuam desativadas.
 
 ## Integração pessoal sintética validada
 

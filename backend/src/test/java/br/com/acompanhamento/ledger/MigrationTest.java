@@ -9,6 +9,26 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesThirtyWithoutAttributingExistingCaptures() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "synthetic_decisions_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("30").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a')");
+                sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('00000000-0000-0000-0000-000000000002', 'owner-a', '00000000-0000-0000-0000-000000000001')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("31").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("31").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT (SELECT count(*) FROM reconciliation_captures), (SELECT count(*) FROM synthetic_capture_provenance), (SELECT count(*) FROM synthetic_capture_rejections)")) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(1, rows.getInt(1)); assertEquals(0, rows.getInt(2)); assertEquals(0, rows.getInt(3));
+                }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesVersionTwentyNineWithoutInventingPersonalEvidence() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

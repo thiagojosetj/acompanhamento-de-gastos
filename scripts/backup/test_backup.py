@@ -84,6 +84,8 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('20000000-0000-0000-0000-000000000001', 'owner-a', '10000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('20000000-0000-0000-0000-000000000002', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING');
+            INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000002', '60000000-0000-0000-0000-000000000001');
+            INSERT INTO synthetic_capture_rejections (owner_id, capture_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000002');
             INSERT INTO reconciliation_conflicts (id, owner_id, capture_id, incoming_amount_minor, incoming_currency, incoming_state, review_state, revision) VALUES ('40000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000002', -124, 'BRL', 'PENDING', 'ACKNOWLEDGED', 1);
             INSERT INTO reconciliation_conflict_reviews (id, owner_id, conflict_id, revision, action) VALUES ('50000000-0000-0000-0000-000000000001', 'owner-a', '40000000-0000-0000-0000-000000000001', 1, 'ACKNOWLEDGE');
         """)
@@ -125,6 +127,7 @@ class BackupIntegration(unittest.TestCase):
         result = self.call("restore", *common, "--target-db", "restored_db", "--input", str(archive))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_capture_provenance p JOIN synthetic_capture_rejections r ON r.owner_id=p.owner_id AND r.capture_id=p.capture_id WHERE p.owner_id='owner-a' AND p.item_id='60000000-0000-0000-0000-000000000001'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text FROM monthly_category_budgets WHERE owner_id='owner-a'"), "0")
         self.assertEqual(self.sql("restored_db", "SELECT name || ':' || total_minor::text || ':' || part_count::text || ':' || (original_payload->>'total') FROM installment_plans WHERE owner_id='owner-a'"), "synthetic-plan:100:3:100")
         self.assertEqual(self.sql("restored_db", "SELECT token::text FROM installment_owner_tokens WHERE owner_id='owner-a'"), "50000000-0000-0000-0000-000000000003")

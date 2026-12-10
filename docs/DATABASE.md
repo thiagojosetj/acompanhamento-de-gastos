@@ -19,6 +19,10 @@ Tombstones `deleted_at` para registros sincronizáveis; remoção lógica preser
 
 Ferramenta proposta Flyway: scripts versionados imutáveis, checksum, ordenação e transação quando suportada. Testar banco vazio e atualização da versão anterior com dados sintéticos, integridade, concorrência e restauração de backup. Mudanças destrutivas exigem plano expandir/migrar/contrair, backup testado e janela de recuperação; sem reset automático. Corrigir migração já aplicada com nova versão. Testar no mesmo motor e versão principal de produção.
 
+### V31 — decisões de conciliação sintética
+
+`synthetic_capture_provenance` associa item fictício a uma captura recém-criada, por dono; a migração não atribui item às capturas antigas. `synthetic_capture_rejections` registra a rejeição explícita de uma captura com proveniência. A escrita ocorre na transação do lote, e a decisão interna verifica o principal, dono, fonte e item, serializa a captura e mantém o lançamento manual intacto. Vínculo é bloqueado para conflito aberto ou rejeição; histórico de itens diferentes bloqueia decisões, inclusive desfazer vínculo, até existir um fluxo de revisão. São tabelas sintéticas sem proteção contra administração direta do banco, sem histórico completo de alterações de vínculo e sem interface para revisão. A rejeição ainda não dispõe de operação para desfazer.
+
 ### V30 — evidências pessoais sintéticas
 
 `synthetic_personal_evidence` registra, por dono, fonte e camada fictícia (`PROVIDER` ou `BANK`), o item vinculado, estado, revisão e expiração. A chave estrangeira exige uma fonte com vínculo sintético; a migração não inventa consentimentos. Esses registros não são evidências reais do provedor ou banco. A escrita de evidências pelo serviço sintético serializa na fonte e no vínculo. Antes de gravar capturas, o lote trava a fonte, verifica as revisões e expirações, confere o vencimento do item recebido, e trava e compara vínculo e revisão da credencial. O fluxo não mantém transação aberta durante HTTP; uma requisição enviada antes da revogação não pode ser recolhida. Nenhum controle aqui protege contra alteração direta por quem administra o banco.
