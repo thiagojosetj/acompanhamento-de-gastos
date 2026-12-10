@@ -1,5 +1,9 @@
 # Estado vivo
 
+## Revisão sintética: plano e continuidade
+
+O dono autorizou avaliar e planejar interface de revisão, reversão de rejeições e histórico de troca de item, continuando em incrementos manuais sem ativar fila, agenda ou contas reais. O [plano](PLANO_REVISAO_SINTETICA.md) descreve as alternativas, a ordem e os critérios de segurança e teste; a [GAST-8](https://tjprojects.atlassian.net/browse/GAST-8) registra esse planejamento. A primeira implementação prevista é a reversão de rejeição com histórico e revisão, em tarefa própria. A etapa de interface depende de isolamento local comprovável e não autoriza dados reais. Preservar as alterações preexistentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`.
+
 ## Importação e conciliação sintética validada
 
 Na branch `codex/plano-meu-pluggy`, sobre `4d8871f`, foi implementada a [GAST-7](https://tjprojects.atlassian.net/browse/GAST-7). O quadro pessoal carregado não exibiu o aviso de migração; a consulta dos projetos GAST e KAN e a busca no site por `Pluggy` não encontraram duplicata da GAST-6 entre os itens retornados. Não houve exclusão de tarefas.
