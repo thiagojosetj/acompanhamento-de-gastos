@@ -1,8 +1,14 @@
 # Estado vivo
 
-## Revisão sintética: plano e continuidade
+## Revisão sintética e continuidade manual em 12/12/2026
 
-O dono autorizou avaliar e planejar interface de revisão, reversão de rejeições e histórico de troca de item, continuando em incrementos manuais sem ativar fila, agenda ou contas reais. O [plano](PLANO_REVISAO_SINTETICA.md) descreve as alternativas, a ordem e os critérios de segurança e teste; a [GAST-8](https://tjprojects.atlassian.net/browse/GAST-8) registra esse planejamento. A primeira implementação prevista é a reversão de rejeição com histórico e revisão, em tarefa própria. A etapa de interface depende de isolamento local comprovável e não autoriza dados reais. Preservar as alterações preexistentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`.
+A [GAST-8](https://tjprojects.atlassian.net/browse/GAST-8) entregou o [plano](PLANO_REVISAO_SINTETICA.md) em `e3ca093`. Por pedido expresso do dono, retomar a [GAST-9](https://tjprojects.atlassian.net/browse/GAST-9), conferir o portão e o PIT, seguir pela [GAST-10](https://tjprojects.atlassian.net/browse/GAST-10) e continuar em incrementos manuais com Jira, Markdown, revisão e PRs. A autorização desta sessão permite integrar cada PR após revisão e verificações aprovadas. Contas reais, agenda, fila e publicação recorrente continuam desativadas.
+
+Na branch `codex/plano-meu-pluggy`, a V32 registra a revisão comum para vínculo, desvínculo, rejeição e reabertura. A exclusão manual encerra o vínculo com evento próprio. A migração conserva rejeições e vínculos V31 sem criar eventos passados. A revisão independente identificou disputas de concorrência e o caso de saturação, reproduzidos e corrigidos. Nova passagem não encontrou bloqueio nos caminhos atuais. A camada interna de persistência depende do serviço autenticado para conferir proprietário, item e revisão esperada.
+
+Os sete arquivos da implementação, testes e migração conferiram com os hashes anteriores à pausa. A repetição de `pwsh -NoProfile -File scripts/verify.ps1` passou 277 testes Java, 120 JavaScript, 15 verificações de prontidão e três testes de backup sintético, além de PMD e build. O XML do PIT registrou 1.546 KILLED, 14 TIMED_OUT, 208 SURVIVED e 64 NO_COVERAGE. Nenhum teste Java ou JavaScript foi pulado. Os 123 arquivos do portão conferiram por hash. Em `SyntheticReconciliation` foram 52 KILLED, cinco SURVIVED e três NO_COVERAGE. A análise apontou recusas sem cobertura e remoção de travas em `ReconciliationRepository` sem falha nos testes. As provas adicionais preparadas em cópia separada precisam de outro portão na branch. A leitura pessoal teve seis timeouts e sobreviveu a remoção da limpeza de memória. Os timeouts não contam como mutações detectadas.
+
+A revisão acumulada encontrou novas requisições depois de revogação. A [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11) deve ser integrada e validada antes do merge. A [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) registra a suspeita de recusa de exclusão em revisões altas para verificação após a GAST-10. A interface ainda depende do isolamento do ambiente e do histórico de item. Preservar as alterações preexistentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`.
 
 ## Importação e conciliação sintética validada
 

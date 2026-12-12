@@ -68,6 +68,13 @@ public class LedgerRepository {
     public boolean delete(UUID id, String owner) {
         var locked = jdbc.query("SELECT id FROM manual_transactions WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE", (rs, row) -> rs.getObject(1, UUID.class), id, owner);
         if (locked.isEmpty()) return false;
+        // Lock synthetic sources in a stable order before unlink triggers update decision history.
+        jdbc.query("SELECT s.id FROM reconciliation_sources s WHERE s.owner_id = ? AND EXISTS "
+                + "(SELECT 1 FROM reconciliation_captures c JOIN synthetic_capture_provenance p "
+                + "ON p.owner_id = c.owner_id AND p.capture_id = c.id JOIN reconciliation_links l "
+                + "ON l.owner_id = c.owner_id AND l.capture_id = c.id WHERE c.owner_id = s.owner_id "
+                + "AND c.source_id = s.id AND l.manual_transaction_id = ? AND l.unlinked_at IS NULL) "
+                + "ORDER BY s.id FOR UPDATE OF s", (rs, row) -> rs.getObject(1, UUID.class), owner, id);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         boolean linkedInstallment = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id));

@@ -1,5 +1,9 @@
 # Coordenação e revisão
 
+## Desenvolvimento manual autorizado nesta sessão
+
+Em 12/12/2026, o dono pediu continuidade manual a partir da GAST-9 e da GAST-10, até pedir uma pausa. Atualizar o Jira e os arquivos Markdown pertinentes, revisar o código, separar os commits e abrir PRs para a base do projeto. Antes de integrar cada PR, conferir o diff acumulado, resolver os achados confirmados, verificar o portão local e o check hospedado e reconferir o SHA revisado. A autorização de merge vale para esses incrementos. Contas reais, fila, agenda e publicação recorrente permanecem desativadas. Esta decisão não altera o contrato da rodada contínua.
+
 ## Rodada contínua
 
 O estado continua em [ESTADO.md](ESTADO.md). A [fila](FILA_CODEX.json) é a única entrada de tarefas para a rodada. Cada objeto em `itens` tem `id` estável, `prioridade` inteira (1 primeiro), `objetivo`, `aceite`, `limites`, `risco`, `verificacao`, `aprovacao`, `estado`, `branch` e `pr` (nulos até existirem). Mantenha `aprovacao` nula até a decisão do dono. Quando houver autorização, registre nela `decisao` (aprovada), `por` (dono), `data` (AAAA-MM-DD) e `referencia` com uma descrição publicável do escopo confirmado. O ciclo é sugerida → aprovada → em execução → em revisão → concluída após merge humano. Use bloqueada se houver impedimento. A proposta ao fim de uma entrada histórica, o plano fundacional e um comentário de PR não aprovam um item da fila.

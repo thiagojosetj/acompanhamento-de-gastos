@@ -2,6 +2,7 @@ package br.com.acompanhamento.integration.pluggy;
 
 import br.com.acompanhamento.ledger.ReconciliationRepository;
 import java.util.UUID;
+import java.util.Optional;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,30 +21,83 @@ public class SyntheticReconciliation {
     }
 
     @Transactional
-    public boolean link(String owner, UUID source, UUID item, UUID capture, UUID manual) {
+    public boolean link(String owner, UUID source, UUID item, UUID capture, UUID manual, long revision) {
         SyntheticLoopbackFlow.authorize(owner);
-        if (manual == null || !lock(owner, source, item, capture)) return false;
+        if (manual == null || !lockManual(owner, manual) || !lockRevision(owner, source, item, capture, revision)) return false;
         Boolean blocked = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM synthetic_capture_rejections "
                 + "WHERE owner_id = ? AND capture_id = ?) OR EXISTS (SELECT 1 FROM reconciliation_conflicts "
-                + "WHERE owner_id = ? AND capture_id = ? AND review_state = 'OPEN')",
-                Boolean.class, owner, capture, owner, capture);
+                + "WHERE owner_id = ? AND capture_id = ? AND review_state = 'OPEN') OR EXISTS "
+                + "(SELECT 1 FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL)",
+                Boolean.class, owner, capture, owner, capture, owner, capture);
         return !Boolean.TRUE.equals(blocked) && links.link(owner, UUID.randomUUID(), capture, manual);
     }
 
     @Transactional
-    public boolean unlink(String owner, UUID source, UUID item, UUID capture) {
+    public boolean unlink(String owner, UUID source, UUID item, UUID capture, long revision) {
         SyntheticLoopbackFlow.authorize(owner);
-        return lock(owner, source, item, capture) && links.unlink(owner, capture);
+        if (capture == null) return false;
+        var manual = jdbc.query("SELECT manual_transaction_id FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL",
+                (rs, row) -> rs.getObject(1, UUID.class), owner, capture);
+        if (manual.size() != 1 || !lockManual(owner, manual.getFirst()) || !lockRevision(owner, source, item, capture, revision)) return false;
+        Boolean same = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? "
+                + "AND manual_transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, capture, manual.getFirst());
+        return Boolean.TRUE.equals(same) && links.unlink(owner, capture);
     }
 
     @Transactional
-    public boolean reject(String owner, UUID source, UUID item, UUID capture) {
+    public boolean reject(String owner, UUID source, UUID item, UUID capture, long revision) {
         SyntheticLoopbackFlow.authorize(owner);
-        if (!lock(owner, source, item, capture)) return false;
-        return jdbc.update("INSERT INTO synthetic_capture_rejections (owner_id, capture_id) "
+        if (!lockRevision(owner, source, item, capture, revision)) return false;
+        int changed = jdbc.update("INSERT INTO synthetic_capture_rejections (owner_id, capture_id) "
                 + "SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM reconciliation_links "
                 + "WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL) ON CONFLICT DO NOTHING",
-                owner, capture, owner, capture) == 1;
+                owner, capture, owner, capture);
+        if (changed == 0) return false;
+        recordDecision(owner, capture, revision, "REJECT");
+        return true;
+    }
+
+    @Transactional
+    public boolean reopen(String owner, UUID source, UUID item, UUID capture, long revision) {
+        SyntheticLoopbackFlow.authorize(owner);
+        if (!lockRevision(owner, source, item, capture, revision)) return false;
+        int changed = jdbc.update("DELETE FROM synthetic_capture_rejections WHERE owner_id = ? AND capture_id = ?", owner, capture);
+        if (changed == 0) return false;
+        recordDecision(owner, capture, revision, "REOPEN");
+        return true;
+    }
+
+    public record RejectionState(long revision, boolean rejected, boolean priorHistoryUnknown) {
+        @Override public String toString() { return "RejectionState[redacted]"; }
+    }
+
+    @Transactional
+    public Optional<RejectionState> rejectionState(String owner, UUID source, UUID item, UUID capture) {
+        SyntheticLoopbackFlow.authorize(owner);
+        if (!lock(owner, source, item, capture)) return Optional.empty();
+        return jdbc.query("SELECT p.decision_revision, EXISTS (SELECT 1 FROM synthetic_capture_rejections r "
+                + "WHERE r.owner_id = p.owner_id AND r.capture_id = p.capture_id), p.prior_decision_history_unknown FROM synthetic_capture_provenance p "
+                + "WHERE p.owner_id = ? AND p.capture_id = ?", (rs, row) -> new RejectionState(rs.getLong(1), rs.getBoolean(2), rs.getBoolean(3)),
+                owner, capture).stream().findFirst();
+    }
+
+    private boolean lockRevision(String owner, UUID source, UUID item, UUID capture, long revision) {
+        if (revision < 0 || revision == Long.MAX_VALUE || !lock(owner, source, item, capture)) return false;
+        Long current = jdbc.queryForObject("SELECT decision_revision FROM synthetic_capture_provenance WHERE owner_id = ? AND capture_id = ?",
+                Long.class, owner, capture);
+        return current != null && current == revision;
+    }
+
+    private void recordDecision(String owner, UUID capture, long revision, String action) {
+        jdbc.update("UPDATE synthetic_capture_provenance SET decision_revision = ? WHERE owner_id = ? AND capture_id = ?",
+                revision + 1, owner, capture);
+        jdbc.update("INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) VALUES (?, ?, ?, ?)",
+                owner, capture, revision + 1, action);
+    }
+
+    private boolean lockManual(String owner, UUID manual) {
+        return !jdbc.query("SELECT id FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
+                (rs, row) -> rs.getObject(1, UUID.class), owner, manual).isEmpty();
     }
 
     private boolean lock(String owner, UUID source, UUID item, UUID capture) {

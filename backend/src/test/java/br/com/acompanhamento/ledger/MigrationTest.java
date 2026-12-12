@@ -9,6 +9,34 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesThirtyOneWithoutInventingRejectionHistory() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "synthetic_rejections_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("31").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a')");
+                sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('00000000-0000-0000-0000-000000000002', 'owner-a', '00000000-0000-0000-0000-000000000001')");
+                sql.executeUpdate("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003')");
+                sql.executeUpdate("INSERT INTO synthetic_capture_rejections (owner_id, capture_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000002')");
+                sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('00000000-0000-0000-0000-000000000004', 'owner-a', '00000000-0000-0000-0000-000000000001')");
+                sql.executeUpdate("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003')");
+                sql.executeUpdate("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES ('00000000-0000-0000-0000-000000000005', 'owner-a', '2026-12-01', 'synthetic', 100, 'EXPENSE')");
+                sql.executeUpdate("INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('00000000-0000-0000-0000-000000000006', 'owner-a', '00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000005')");
+                assertEquals(1, Flyway.configure().dataSource(url, user, password).schemas(schema).target("32").load().migrate().migrationsExecuted);
+                assertEquals(0, Flyway.configure().dataSource(url, user, password).schemas(schema).target("32").load().migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("SELECT decision_revision, prior_decision_history_unknown, (SELECT count(*) FROM synthetic_capture_rejections), (SELECT count(*) FROM synthetic_decision_events), (SELECT count(*) FROM reconciliation_links) FROM synthetic_capture_provenance ORDER BY capture_id")) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(0L, rows.getLong(1)); assertEquals(true, rows.getBoolean(2)); assertEquals(1, rows.getInt(3)); assertEquals(0, rows.getInt(4));
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(0L, rows.getLong(1)); assertEquals(true, rows.getBoolean(2)); assertEquals(1, rows.getInt(5));
+                }
+            }
+        } finally { try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); } }
+    }
+    @Test
     void upgradesThirtyWithoutAttributingExistingCaptures() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
