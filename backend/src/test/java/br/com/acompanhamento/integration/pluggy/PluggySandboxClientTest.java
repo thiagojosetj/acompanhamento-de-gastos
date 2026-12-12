@@ -41,6 +41,17 @@ class PluggySandboxClientTest {
     void cleanup() { server.stop(0); }
 
     @Test
+    void sandboxRejectsConflictingErrorAndTrailingDocuments() {
+        String valid = itemStatus;
+        itemStatus = valid.replace("\"status\"", "\"error\":{\"code\":\"EXPIRED\"},\"status\"");
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(2, calls);
+        itemStatus = valid + " {}";
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(4, calls);
+    }
+
+    @Test
     void readsOnlySandboxRecordsWithExactMoneyAndExplicitUnknowns() {
         var result = client().fetch(ITEM, "synthetic-id", "synthetic-secret");
         assertEquals(1, result.accounts().size());

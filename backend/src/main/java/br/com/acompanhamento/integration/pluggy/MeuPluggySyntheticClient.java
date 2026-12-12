@@ -35,7 +35,8 @@ final class MeuPluggySyntheticClient {
     private final int itemLimit;
     private final int requestLimit;
     private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private MeuPluggySyntheticClient(URI base, Duration requestTimeout, int itemLimit, int requestLimit, java.time.Clock clock) {
         this.base = base;
@@ -68,19 +69,21 @@ final class MeuPluggySyntheticClient {
     }
 
     public Snapshot fetch(UUID itemId, String clientId, String clientSecret) {
+        return fetch(itemId, clientId, clientSecret, () -> { });
+    }
+
+    Snapshot fetch(UUID itemId, String clientId, String clientSecret, Runnable beforeSend) {
         if (itemId == null || !"synthetic-id".equals(clientId) || !"synthetic-secret".equals(clientSecret)) {
             throw new PluggyException("Missing configuration");
         }
         try {
-            Budget budget = new Budget(itemLimit, requestLimit);
+            Budget budget = new Budget(itemLimit, requestLimit, beforeSend);
             String credentials = mapper.writeValueAsString(java.util.Map.of("clientId", clientId, "clientSecret", clientSecret));
             JsonNode auth = request("POST", "/auth", null, credentials, budget);
             String apiKey = requiredText(auth, "apiKey");
             JsonNode item = request("GET", "/items/" + itemId, apiKey, null, budget);
             if (!itemId.equals(requiredUuid(item, "id"))) throw new PluggyException("Invalid provider identity");
-            if ("LOGIN_ERROR".equals(item.path("status").asText())
-                    && ("USER_AUTHORIZATION_EXPIRED".equals(item.path("executionStatus").asText())
-                    || "USER_AUTHORIZATION_EXPIRED".equals(item.path("error").path("code").asText()))) {
+            if ("USER_AUTHORIZATION_EXPIRED".equals(item.path("executionStatus").asText())) {
                 throw new PluggyException("Personal authorization expired");
             }
             if (!"UPDATED".equals(requiredText(item, "status"))
@@ -89,11 +92,12 @@ final class MeuPluggySyntheticClient {
             }
             Instant expires = Instant.parse(requiredText(item, "consentExpiresAt"));
             if (!clock.instant().isBefore(expires)) throw new PluggyException("Personal authorization unavailable");
+            budget.expires = expires;
             Instant updated = Instant.parse(requiredText(item, "lastUpdatedAt"));
             List<Account> accounts = accounts(itemId, apiKey, budget);
             if (!clock.instant().isBefore(expires)) throw new PluggyException("Personal authorization unavailable");
             return new Snapshot(updated, expires, false, accounts);
-        } catch (PluggyException ex) {
+        } catch (PluggyException | SyntheticLoopbackFlow.FlowException ex) {
             throw ex;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -181,7 +185,12 @@ final class MeuPluggySyntheticClient {
         if (apiKey != null) builder.header("X-API-KEY", apiKey);
         if ("POST".equals(method)) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         else builder.GET();
-        var pending = http.sendAsync(builder.build(), ignored -> new BoundedBody());
+        var request = builder.build();
+        budget.beforeSend.run();
+        if (budget.expires != null && !clock.instant().isBefore(budget.expires)) {
+            throw new PluggyException("Personal authorization unavailable");
+        }
+        var pending = http.sendAsync(request, ignored -> new BoundedBody());
         final HttpResponse<byte[]> response;
         try {
             response = pending.get(requestTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -195,6 +204,10 @@ final class MeuPluggySyntheticClient {
         if (response.statusCode() != 200) throw new PluggyException("Provider rejected request");
         JsonNode json = mapper.readTree(response.body());
         if (json == null || !json.isObject()) throw new PluggyException("Invalid provider response");
+        if ("USER_AUTHORIZATION_EXPIRED".equals(json.path("error").path("code").asText())) {
+            throw new PluggyException("Personal authorization expired");
+        }
+        if (json.hasNonNull("error")) throw new PluggyException("Provider reported an error");
         return json;
     }
 
@@ -203,7 +216,13 @@ final class MeuPluggySyntheticClient {
         private final int requestLimit;
         private int items;
         private int requests;
-        Budget(int itemLimit, int requestLimit) { this.itemLimit = itemLimit; this.requestLimit = requestLimit; }
+        private final Runnable beforeSend;
+        private Instant expires;
+        Budget(int itemLimit, int requestLimit, Runnable beforeSend) {
+            this.itemLimit = itemLimit;
+            this.requestLimit = requestLimit;
+            this.beforeSend = java.util.Objects.requireNonNull(beforeSend);
+        }
         void item() { if (++items > itemLimit) throw new PluggyException("Item limit exceeded"); }
         void request() { if (++requests > requestLimit) throw new PluggyException("Request limit exceeded"); }
     }

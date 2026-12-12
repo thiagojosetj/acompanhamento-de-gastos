@@ -25,15 +25,26 @@ public class SyntheticPersonalBatch {
     }
 
     @Transactional
+    void requireCurrent(String owner, UUID source, long consentRevision, UUID item,
+            int keyVersion, long credentialRevision, SyntheticPersonalEvidence.Revisions revisions) {
+        bound.requireCurrent(owner, source, consentRevision, item, keyVersion, credentialRevision);
+        evidence.requireCurrent(owner, source, consentRevision, revisions);
+    }
+
+    private void checkExpiry(Instant itemExpiry) {
+        if (itemExpiry == null || !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT ? > clock_timestamp()", Boolean.class, Timestamp.from(itemExpiry)))) {
+            throw new SyntheticLoopbackFlow.FlowException();
+        }
+    }
+
+    @Transactional
     public SyntheticBatchService.Result store(String owner, UUID source, long consentRevision, UUID item,
             int keyVersion, long credentialRevision, SyntheticPersonalEvidence.Revisions revisions, Instant itemExpiry,
             List<IdempotentCaptureRepository.Data> records) {
         SyntheticLoopbackFlow.authorize(owner);
         evidence.requireCurrent(owner, source, consentRevision, revisions);
-        if (itemExpiry == null || !Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT ? > clock_timestamp()", Boolean.class, Timestamp.from(itemExpiry)))) {
-            throw new SyntheticLoopbackFlow.FlowException();
-        }
+        checkExpiry(itemExpiry);
         var result = bound.store(owner, source, consentRevision, item, keyVersion, credentialRevision, records);
         for (UUID captureId : result.createdIds()) {
             jdbc.update("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES (?, ?, ?)",
@@ -53,6 +64,9 @@ public class SyntheticPersonalBatch {
                     owner, source, record.accountKey(), record.recordKey(), item);
             uncertain |= Boolean.TRUE.equals(missingOrChanged);
         }
+        // The personal batch also writes provenance after the bound batch has returned.
+        requireCurrent(owner, source, consentRevision, item, keyVersion, credentialRevision, revisions);
+        checkExpiry(itemExpiry);
         return uncertain ? new SyntheticBatchService.Result(SyntheticBatchService.Status.REVIEW_REQUIRED,
                 result.created(), result.repeated(), result.conflicts(), result.unidentified(), result.createdIds()) : result;
     }

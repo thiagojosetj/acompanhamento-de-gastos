@@ -100,6 +100,18 @@ class SyntheticPersonalAuthorizationTest {
         assertEquals(0, calls.get());
     }
 
+    @Test void refusesSuppliedEvidenceThatExpiresAsTheLastRequestCompletes() {
+        Clock expiring = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return calls.get() < 3 ? NOW : NOW.plusSeconds(60); }
+        };
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> SyntheticPersonalAuthorization.read(
+                client, expiring, OWNER, SOURCE, OWNER, SOURCE, ITEM,
+                active(Layer.LOCAL), active(Layer.PROVIDER), active(Layer.BANK)));
+        assertEquals(3, calls.get());
+    }
+
     @Test void refusesToReturnDataIfSuppliedEvidenceExpiresDuringRead() {
         Clock advancing = new Clock() {
             private int checks;
@@ -110,6 +122,6 @@ class SyntheticPersonalAuthorizationTest {
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> SyntheticPersonalAuthorization.read(
                 client, advancing, OWNER, SOURCE, OWNER, SOURCE, ITEM,
                 active(Layer.LOCAL), active(Layer.PROVIDER), active(Layer.BANK)));
-        assertEquals(3, calls.get());
+        assertEquals(0, calls.get());
     }
 }

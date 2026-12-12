@@ -19,10 +19,14 @@ final class SyntheticPersonalAuthorization {
                 || !ConsentReadPolicy.permits(actor, source, local, provider, bank, clock.instant())) {
             throw new SyntheticLoopbackFlow.FlowException();
         }
-        var snapshot = client.fetch(boundItem, "synthetic-id", "synthetic-secret");
-        if (!ConsentReadPolicy.permits(actor, source, local, provider, bank, clock.instant())) {
-            throw new SyntheticLoopbackFlow.FlowException();
-        }
+        Runnable check = () -> {
+            SyntheticLoopbackFlow.authorize(actor.toString());
+            if (!ConsentReadPolicy.permits(actor, source, local, provider, bank, clock.instant())) {
+                throw new SyntheticLoopbackFlow.FlowException();
+            }
+        };
+        var snapshot = client.fetch(boundItem, "synthetic-id", "synthetic-secret", check);
+        check.run();
         return snapshot;
     }
 }

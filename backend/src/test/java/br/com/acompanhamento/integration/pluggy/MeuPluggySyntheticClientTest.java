@@ -24,7 +24,7 @@ class MeuPluggySyntheticClientTest {
     private String item;
     private String accounts;
     private String transactions;
-    private int calls;
+    private volatile int calls;
     private boolean delay;
     private boolean failTransactions;
     private boolean multiPage;
@@ -73,6 +73,18 @@ class MeuPluggySyntheticClientTest {
         assertEquals("Personal authorization expired", expired.getMessage()); assertEquals(2, calls);
         item = item.replace("LOGIN_ERROR", "UPDATED").replace("USER_AUTHORIZATION_EXPIRED", "SUCCESS").replace(ITEM.toString(), ACCOUNT.toString()); calls = 0;
         assertThrows(MeuPluggySyntheticClient.PluggyException.class, this::fetch); assertEquals(2, calls);
+    }
+
+    @Test void rejectsContradictoryAuthorizationEvenWithUpdatedStatus() {
+        item = item.replace("\"status\"", "\"error\":{\"code\":\"USER_AUTHORIZATION_EXPIRED\"},\"status\"");
+        assertThrows(MeuPluggySyntheticClient.PluggyException.class, this::fetch);
+        assertEquals(2, calls);
+    }
+
+    @Test void rejectsTrailingJsonBeforeFollowingTheItem() {
+        item += " {}";
+        assertThrows(MeuPluggySyntheticClient.PluggyException.class, this::fetch);
+        assertEquals(2, calls);
     }
 
     @Test void emptyAccountsAreUnconfirmedRatherThanProofOfNoMovements() {
@@ -134,6 +146,33 @@ class MeuPluggySyntheticClientTest {
         };
         var client = MeuPluggySyntheticClient.forLoopbackTest(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), Duration.ofSeconds(2), advancing);
         assertThrows(MeuPluggySyntheticClient.PluggyException.class, () -> client.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(2, calls);
+    }
+
+    @Test void financialPagesWithAnErrorCannotBeInterpretedAsSuccess() {
+        transactions = transactions.replace("\"results\"", "\"error\":{\"code\":\"USER_AUTHORIZATION_EXPIRED\"},\"results\"");
+        assertThrows(MeuPluggySyntheticClient.PluggyException.class, this::fetch);
+        assertEquals(4, calls);
+    }
+
+    @Test void expirationAfterTheFinalPageStillInvalidatesTheResult() {
+        Clock expiring = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return calls < 4 ? CLOCK.instant() : CLOCK.instant().plusSeconds(86400); }
+        };
+        var reader = MeuPluggySyntheticClient.forLoopbackTest(
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort()), Duration.ofSeconds(2), expiring);
+        assertThrows(MeuPluggySyntheticClient.PluggyException.class, () -> reader.fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(4, calls);
+    }
+
+    @Test void aRevokedPageGuardPreventsTheCursorRequest() {
+        transactions = "{\"results\":[],\"next\":\"?accountId=" + ACCOUNT + "&after=next1\"}";
+        assertThrows(SyntheticLoopbackFlow.FlowException.class,
+                () -> client().fetch(ITEM, "synthetic-id", "synthetic-secret", () -> {
+                    if (calls == 4) throw new SyntheticLoopbackFlow.FlowException();
+                }));
         assertEquals(4, calls);
     }
 

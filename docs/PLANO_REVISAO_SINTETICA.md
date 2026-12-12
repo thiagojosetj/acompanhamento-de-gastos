@@ -1,6 +1,6 @@
 # Plano: revisão, rejeição e histórico sintéticos
 
-> Em 12/12/2026, a GAST-9 está em validação na sequência manual autorizada. Contas reais, agenda, fila e publicação recorrente permanecem desativadas. O plano não autoriza credenciais reais nem prova consentimento bancário.
+> Em 12/12/2026, a GAST-9 e a GAST-11 passaram pelo portão local. O merge depende da revisão e da verificação hospedada. Contas reais, agenda, fila e publicação recorrente permanecem desativadas. O plano não autoriza credenciais reais nem prova consentimento bancário.
 
 ## Objetivo e avaliação
 

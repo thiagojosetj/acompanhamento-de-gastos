@@ -51,7 +51,9 @@ public class SyntheticPersonalFlow {
             if (!Arrays.equals(secret, "synthetic-secret".getBytes(StandardCharsets.UTF_8))) {
                 throw new SyntheticLoopbackFlow.FlowException();
             }
-            var snapshot = client.fetch(items.getFirst(), "synthetic-id", "synthetic-secret");
+            var snapshot = client.fetch(items.getFirst(), "synthetic-id", "synthetic-secret",
+                    () -> batch.requireCurrent(owner, source, consentRevision, items.getFirst(),
+                            keyVersion, credentials.getFirst(), revisions));
             var records = snapshot.accounts().stream().flatMap(account -> account.transactions().stream().map(movement ->
                     new IdempotentCaptureRepository.Data(account.id().toString(), movement.id().toString(),
                             movement.amountMinor().orElse(null), movement.currency().orElse(null), null,

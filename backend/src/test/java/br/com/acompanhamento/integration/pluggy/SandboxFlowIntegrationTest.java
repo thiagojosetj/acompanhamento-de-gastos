@@ -775,6 +775,8 @@ class SandboxFlowIntegrationTest {
                 org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
         assertThrows(SyntheticLoopbackFlow.FlowException.class,
                 () -> personalEvidence.set(owner, source, "BANK", false, Instant.now().plusSeconds(3600)));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> personalEvidence.current(owner, source));
+        authenticate();
         assertEquals(original, personalEvidence.current(owner, source));
         assertEquals(0, requests.get());
     }
@@ -785,6 +787,78 @@ class SandboxFlowIntegrationTest {
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> personalBatch.store(owner, source, 1, ITEM,
                 1, 1, revisions, Instant.now().minusSeconds(1), singleRecordBatch(TRANSACTION, -1234L)));
         assertTrue(capturedAmounts(source).isEmpty());
+    }
+
+    @Test
+    void bankRevocationWhileWaitingForSourcePreventsEvenAuthentication() throws Exception {
+        activatePersonalEvidence();
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+                personalEvidence.set(owner, source, "BANK", false, Instant.now().plusSeconds(3600));
+                var read = pool.submit(() -> {
+                    authenticate();
+                    try { return runPersonalFlow(); }
+                    finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                awaitCompetingLock();
+                return read;
+            });
+            var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+            assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+            assertEquals(0, requests.get());
+            assertTrue(capturedAmounts(source).isEmpty());
+        }
+    }
+
+    @Test
+    void expirationDuringStorageRollsBackTheEntireBatch() {
+        activatePersonalEvidence();
+        var revisions = personalEvidence.current(owner, source);
+        jdbc.execute("CREATE FUNCTION expire_evidence() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                + "UPDATE synthetic_personal_evidence SET expires_at = clock_timestamp() "
+                + "WHERE owner_id = NEW.owner_id AND source_id = NEW.source_id AND layer = 'BANK'; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER expire_evidence AFTER INSERT ON reconciliation_captures "
+                + "FOR EACH ROW EXECUTE FUNCTION expire_evidence()");
+        try {
+            assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> personalBatch.store(owner, source, 1, ITEM,
+                    1, 1, revisions, Instant.now().plusSeconds(3600), singleRecordBatch(TRANSACTION, -1234L)));
+            assertTrue(capturedAmounts(source).isEmpty());
+            assertEquals(revisions, personalEvidence.current(owner, source));
+        } finally {
+            jdbc.execute("DROP TRIGGER expire_evidence ON reconciliation_captures");
+            jdbc.execute("DROP FUNCTION expire_evidence()");
+        }
+    }
+
+    @Test
+    void disabledCredentialDuringCaptureRollsBackSandboxBatch() {
+        duringBatch("reconciliation_captures", () -> boundBatch.store(owner, source, 1, ITEM, 1, 1,
+                singleRecordBatch(TRANSACTION, -1234L)));
+    }
+
+    @Test
+    void disabledCredentialDuringProvenanceRollsBackPersonalBatch() {
+        activatePersonalEvidence();
+        var revisions = personalEvidence.current(owner, source);
+        duringBatch("synthetic_capture_provenance", () -> personalBatch.store(owner, source, 1, ITEM,
+                1, 1, revisions, Instant.now().plusSeconds(3600), singleRecordBatch(TRANSACTION, -1234L)));
+    }
+
+    private void duringBatch(String table, Runnable store) {
+        jdbc.execute("CREATE FUNCTION disable_on_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                + "UPDATE credential_envelopes SET disabled_at = clock_timestamp(), disabled_consent_revision = 1 "
+                + "WHERE owner_id = NEW.owner_id; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER disable_on_insert AFTER INSERT ON " + table
+                + " FOR EACH ROW EXECUTE FUNCTION disable_on_insert()");
+        try {
+            assertThrows(SyntheticLoopbackFlow.FlowException.class, store::run);
+            assertTrue(capturedAmounts(source).isEmpty());
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credential_envelopes "
+                    + "WHERE owner_id = ? AND source_id = ? AND disabled_at IS NULL", Integer.class, owner, source));
+        } finally {
+            jdbc.execute("DROP TRIGGER disable_on_insert ON " + table);
+            jdbc.execute("DROP FUNCTION disable_on_insert()");
+        }
     }
 
     private void activatePersonalEvidence() {
@@ -807,6 +881,7 @@ class SandboxFlowIntegrationTest {
                 releaseItem.countDown();
                 var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
                 assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(2, requests.get(), "No page may be requested after authorization changes");
                 assertTrue(capturedAmounts(source).isEmpty());
             } finally { releaseItem.countDown(); }
         }
@@ -853,6 +928,7 @@ class SandboxFlowIntegrationTest {
                 releaseItem.countDown();
                 var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
                 assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(2, requests.get(), "No page may be requested after authorization changes");
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
             } finally {
                 releaseItem.countDown();
@@ -875,6 +951,7 @@ class SandboxFlowIntegrationTest {
                 releaseItem.countDown();
                 var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
                 assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(2, requests.get(), "No page may be requested after authorization changes");
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
             } finally { releaseItem.countDown(); }
         }
@@ -916,6 +993,7 @@ class SandboxFlowIntegrationTest {
                 releaseItem.countDown();
                 var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
                 assertInstanceOf(SyntheticLoopbackFlow.FlowException.class, failure.getCause());
+                assertEquals(2, requests.get(), "No page may be requested after authorization changes");
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_captures WHERE owner_id = ? AND source_id = ?", Integer.class, owner, source));
             } finally { releaseItem.countDown(); }
         }

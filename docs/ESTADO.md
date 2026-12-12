@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Portão conjunto da GAST-9 e da GAST-11
+
+Na branch `codex/plano-meu-pluggy`, o complemento da GAST-9 ficou em `a0a5115`. A execução de `pwsh -NoProfile -File scripts/verify.ps1` com a correção da GAST-11 passou em 293 testes Java e 120 JavaScript, sem testes pulados, 15 verificações de prontidão, três provas de backup sintético, PMD e build. Os 123 arquivos do portão conferiram por hash. O XML registrou 1.852 mutações, com 1.561 KILLED, 23 TIMED_OUT, 208 SURVIVED e 60 NO_COVERAGE. O resumo textual soma os timeouts às detecções, por isso a contagem aqui usa os estados individuais do XML.
+
+Em `SyntheticReconciliation` foram 59 KILLED e um SURVIVED no retorno de uma consulta usada apenas para detectar presença. Em `ReconciliationRepository`, 14 KILLED, três SURVIVED de mapeamento e um NO_COVERAGE no caso de lançamento ausente com vínculo ativo, impedido pela chave estrangeira. As duas remoções de `lockSyntheticSource` foram detectadas pelos testes de disputa. Houve seis timeouts na leitura pessoal, cinco na leitura sandbox, quatro nas evidências, três no cliente sandbox e cinco em categorias.
+
+Sobreviveram remoções de verificações individuais de autorização e de expiração no lote pessoal, cujos controles se repetem em momentos diferentes. A limpeza dos vetores temporários e algumas conferências iniciais nos leitores também precisam de provas específicas. O portão não demonstra limpeza de toda a memória nem revogação externa. As revisões independentes da V32 e dos dois fluxos não encontraram bloqueios pendentes nesse escopo. A próxima etapa é conferir a série no PR, incluindo o check hospedado e o SHA, e seguir com as gerações de item da GAST-10.
+
 ## Revisão sintética e continuidade manual em 12/12/2026
 
 A [GAST-8](https://tjprojects.atlassian.net/browse/GAST-8) entregou o [plano](PLANO_REVISAO_SINTETICA.md) em `e3ca093`. Por pedido expresso do dono, retomar a [GAST-9](https://tjprojects.atlassian.net/browse/GAST-9), conferir o portão e o PIT, seguir pela [GAST-10](https://tjprojects.atlassian.net/browse/GAST-10) e continuar em incrementos manuais com Jira, Markdown, revisão e PRs. A autorização desta sessão permite integrar cada PR após revisão e verificações aprovadas. Contas reais, agenda, fila e publicação recorrente continuam desativadas.
@@ -10,7 +18,15 @@ Os sete arquivos da implementação, testes e migração conferiram com os hashe
 
 As provas adicionais da GAST-9 cobrem a rejeição repetida, a reabertura sem rejeição, a captura ausente, a troca concorrente de lançamento, a espera pela fonte e a gravação de novos eventos depois de restaurar o backup. Os cinco testes dirigidos de disputa passaram. Em cópia separada sem as duas travas de fonte do repositório, as provas de vínculo e desvínculo falharam, uma por impasse e outra por bloqueio antecipado do vínculo. As travas originais foram preservadas. A cópia de backup exigiu uma raiz Git própria, sem remoto. Com ela, as três verificações passaram e o banco restaurado registrou `1:LINK,2:UNLINK`.
 
-A revisão acumulada encontrou novas requisições depois de revogação. A [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11) deve ser integrada e validada antes do merge. A [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) registra a suspeita de recusa de exclusão em revisões altas para verificação após a GAST-10. A interface ainda depende do isolamento do ambiente e do histórico de item. Preservar as alterações preexistentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`.
+A revisão acumulada encontrou novas requisições depois de revogação, tratadas no incremento seguinte. A [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) registra a suspeita de recusa de exclusão em revisões altas para verificação após a GAST-10. A interface ainda depende do isolamento do ambiente e do histórico de item. Preservar as alterações preexistentes em `AGENTS.md`, `docs/PROMPT_COORDENADOR.md` e `CLAUDE.md`.
+
+## Controle de autorização durante a leitura sintética
+
+Na [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11), cada envio dos dois fluxos em loopback faz uma validação curta do principal, do consentimento local, do vínculo e da versão ativa da credencial. A leitura pessoal exige também as duas evidências fictícias na revisão original e, assim que conhecida, a validade do item. O cliente recusa erros explícitos mesmo em respostas aparentemente bem-sucedidas, campos duplicados e documentos JSON excedentes. Depois da última página, as verificações voltam a ocorrer no lote, inclusive ao terminar de gravar as capturas e a proveniência. Falhas revertem a transação.
+
+O teste que mantém a fonte bloqueada até confirmar uma revogação passou de quatro envios indevidos para zero. Quando a mudança acontece durante a leitura do item, ficam somente os dois envios já iniciados. O fluxo libera o banco antes da rede. Uma mudança entre a última validação e o envio ainda pode coincidir com uma requisição, e não há como retirar um envio feito. O prazo HTTP limita cada requisição, sem limitar a espera pelas travas ou a duração total. Esses ensaios não consultam uma instituição nem detectam revogação real.
+
+A revisão independente dos doze arquivos da correção não encontrou novos bloqueios. A troca de item seguida de retorno ao mesmo identificador permanece no escopo da GAST-10.
 
 ## Estorno manual em 360 px
 

@@ -59,7 +59,8 @@ public class SyntheticLoopbackFlow {
         if (revisions.size() != 1) throw new FlowException();
         byte[] secret = vault.load(owner, source, revision, keyVersion, key).orElseThrow(FlowException::new);
         try {
-            var snapshot = client.fetch(items.getFirst(), clientId, new String(secret, StandardCharsets.UTF_8));
+            var snapshot = client.fetch(items.getFirst(), clientId, new String(secret, StandardCharsets.UTF_8),
+                    () -> batches.requireCurrent(owner, source, revision, items.getFirst(), keyVersion, revisions.getFirst()));
             var records = snapshot.accounts().stream().flatMap(account -> account.transactions().stream().map(movement ->
                     new IdempotentCaptureRepository.Data(account.id().toString(), movement.id().toString(),
                             movement.amountMinor().orElse(null), movement.currency().orElse(null), null,

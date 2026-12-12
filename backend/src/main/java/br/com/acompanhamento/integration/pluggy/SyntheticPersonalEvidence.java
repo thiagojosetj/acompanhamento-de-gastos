@@ -41,6 +41,7 @@ public class SyntheticPersonalEvidence {
     record Revisions(long provider, long bank) { }
 
     Revisions current(String owner, UUID source) {
+        SyntheticLoopbackFlow.authorize(owner);
         var values = jdbc.query("SELECT e.layer, e.revision FROM synthetic_personal_evidence e JOIN synthetic_source_bindings b "
                 + "ON b.owner_id = e.owner_id AND b.source_id = e.source_id AND b.item_id = e.item_id "
                 + "WHERE e.owner_id = ? AND e.source_id = ? AND e.active AND e.expires_at > clock_timestamp() ORDER BY e.layer",

@@ -1,6 +1,6 @@
 # Plano: integração pessoal pelo Meu Pluggy
 
-Atualizado em 2026-12-07. Objetivo: consultar as próprias contas e movimentações, em BRL, com consentimento, sem iniciar pagamentos. Este é um plano, não uma integração operacional nem autorização para conectar contas reais. Escopo pessoal sem uso comercial; reconfirmar elegibilidade, limite, cobertura e termos com o provedor antes do uso real.
+Plano de 07/12/2026 com incrementos locais atualizados em 12/12/2026. O objetivo é consultar as próprias contas e movimentações, em BRL, com consentimento, sem iniciar pagamentos. A integração operacional continua pendente. O uso pessoal e sem finalidade comercial depende de nova autorização e de reconfirmar elegibilidade, limites, cobertura e termos com o provedor.
 
 ## Estado e evidência
 
@@ -44,17 +44,17 @@ Antes da implementação foi criada a GAST-7 após consulta ao quadro; a busca p
 
 ## Continuidade
 
-Plano e validação dirigidos concluídos; implementação operacional, sandbox remoto e verificação real permanecem pendentes. Próxima ação técnica: especificar e executar o primeiro incremento sintético do contrato do adaptador pessoal, respeitando o portão de código e sem remover a restrição sandbox do cliente existente. A agenda e a fila continuam desativadas. Não criar PR ou conectar dados reais apenas com base neste documento.
+Os incrementos internos já permitem ensaiar leitura, autorização, importação e decisões sintéticas. A [GAST-9](https://tjprojects.atlassian.net/browse/GAST-9) registra a reabertura e as decisões com revisão esperada. A [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11) confere a autorização antes de cada envio e ao finalizar a gravação. O próximo passo é distinguir gerações do item, conforme o [plano de revisão](PLANO_REVISAO_SINTETICA.md). Consultar o [estado](ESTADO.md) para a execução manual autorizada. Sandbox remoto, uso real, agenda, fila e publicação recorrente permanecem desativados.
 
 ## Primeiro incremento sintético
 
-`MeuPluggySyntheticClient` é um leitor experimental separado do cliente sandbox, sem bean, rota, persistência, agendamento ou conexão de produção. Sua única origem permitida é HTTP em `127.0.0.1` literal com porta explícita, sem proxy; ele aceita apenas as credenciais fictícias fixas dos testes. Não usar este componente com dados reais: a restrição de rede não prova que o servidor local contém somente dados sintéticos. O `PluggySandboxClient` permanece inalterado e continua rejeitando itens não sandbox.
+`MeuPluggySyntheticClient` é um leitor experimental separado do cliente sandbox, sem bean, rota, persistência, agendamento ou conexão de produção. Sua única origem permitida é HTTP em `127.0.0.1` literal com porta explícita, sem proxy; ele aceita apenas as credenciais fictícias fixas dos testes. Não usar este componente com dados reais: a restrição de rede não prova que o servidor local contém somente dados sintéticos. O `PluggySandboxClient` continua exigindo item sandbox e também recusa erros explícitos e conteúdo adicional depois do documento JSON.
 
 O leitor valida ID, estado, data da última atualização e expiração da autorização antes da coleta, verifica novamente o horário de expiração antes de devolver o resultado, e recusa dados parciais após erro. Mantém valores em centavos exatos com BRL explícito, preserva tipo, data e estado sem inferir semântica, e não transforma lista vazia em prova de cobertura: `complete` é sempre falso. Pagina contas e transações sob limites de tamanho, páginas, itens, requisições e tempo; recusa respostas ambíguas e cursores para outros destinos. A validade é uma verificação local do relógio e do item inicial: não comprova consentimento bancário, titularidade, revogação do provedor durante a leitura, completude ou atualidade. Dados e IDs na JVM exigem proteção antes de uso real; nenhuma credencial ou conta real foi consultada.
 
 Faltam adaptador operacional autorizado, validação no sandbox remoto, credenciais/cofre, consentimentos, persistência segura, conciliação, interface e teste real. A etapa sintética não ativa agenda ou fila.
 
-## Próximo incremento: contrato sintético de autorização
+## Contrato sintético de autorização
 
 Antes de ligar o leitor pessoal a qualquer fluxo persistente, exercitar uma composição exclusivamente local: verificar a identidade sintética autenticada e o vínculo dono–fonte–item, obter evidências separadas das camadas local, provedor e banco e aplicar `ConsentReadPolicy` antes de iniciar a leitura. Evidência ausente, expirada, revogada, com identidade ou fonte divergente deve negar a chamada. Após a leitura, a gravação experimental deve conferir novamente o vínculo, a revisão local e a versão da credencial sob as mesmas garantias transacionais do lote; recusar o resultado se alguma tiver mudado. Nenhum resultado parcial deve ser gravado.
 

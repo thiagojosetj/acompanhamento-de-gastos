@@ -34,7 +34,8 @@ public final class PluggySandboxClient {
     private final int itemLimit;
     private final int requestLimit;
     private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private PluggySandboxClient(URI base, Duration requestTimeout, int itemLimit, int requestLimit) {
         this.base = base;
@@ -71,11 +72,15 @@ public final class PluggySandboxClient {
     }
 
     public Snapshot fetch(UUID itemId, String clientId, String clientSecret) {
+        return fetch(itemId, clientId, clientSecret, () -> { });
+    }
+
+    Snapshot fetch(UUID itemId, String clientId, String clientSecret, Runnable beforeSend) {
         if (itemId == null || clientId == null || clientSecret == null || clientId.isBlank() || clientSecret.isBlank()) {
             throw new PluggyException("Missing configuration");
         }
         try {
-            Budget budget = new Budget(itemLimit, requestLimit);
+            Budget budget = new Budget(itemLimit, requestLimit, beforeSend);
             String credentials = mapper.writeValueAsString(java.util.Map.of("clientId", clientId, "clientSecret", clientSecret));
             JsonNode auth = request("POST", "/auth", null, credentials, budget);
             String apiKey = requiredText(auth, "apiKey");
@@ -89,7 +94,7 @@ public final class PluggySandboxClient {
             Instant updated = Instant.parse(requiredText(item, "lastUpdatedAt"));
             List<Account> accounts = accounts(itemId, apiKey, budget);
             return new Snapshot(updated, accounts);
-        } catch (PluggyException ex) {
+        } catch (PluggyException | SyntheticLoopbackFlow.FlowException ex) {
             throw ex;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -177,7 +182,9 @@ public final class PluggySandboxClient {
         if (apiKey != null) builder.header("X-API-KEY", apiKey);
         if ("POST".equals(method)) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         else builder.GET();
-        var pending = http.sendAsync(builder.build(), ignored -> new BoundedBody());
+        var request = builder.build();
+        budget.beforeSend.run();
+        var pending = http.sendAsync(request, ignored -> new BoundedBody());
         final HttpResponse<byte[]> response;
         try {
             response = pending.get(requestTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -191,6 +198,7 @@ public final class PluggySandboxClient {
         if (response.statusCode() != 200) throw new PluggyException("Provider rejected request");
         JsonNode json = mapper.readTree(response.body());
         if (json == null || !json.isObject()) throw new PluggyException("Invalid provider response");
+        if (json.hasNonNull("error")) throw new PluggyException("Provider reported an error");
         return json;
     }
 
@@ -199,7 +207,12 @@ public final class PluggySandboxClient {
         private final int requestLimit;
         private int items;
         private int requests;
-        Budget(int itemLimit, int requestLimit) { this.itemLimit = itemLimit; this.requestLimit = requestLimit; }
+        private final Runnable beforeSend;
+        Budget(int itemLimit, int requestLimit, Runnable beforeSend) {
+            this.itemLimit = itemLimit;
+            this.requestLimit = requestLimit;
+            this.beforeSend = java.util.Objects.requireNonNull(beforeSend);
+        }
         void item() { if (++items > itemLimit) throw new PluggyException("Item limit exceeded"); }
         void request() { if (++requests > requestLimit) throw new PluggyException("Request limit exceeded"); }
     }
