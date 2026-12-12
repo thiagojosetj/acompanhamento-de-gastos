@@ -9,6 +9,70 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesThirtyTwoWithoutReassigningPriorCapturesAndEvidence() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "synthetic_generations_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            Flyway.configure().dataSource(url, user, password).schemas(schema).target("32").load().migrate();
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES ('00000000-0000-0000-0000-000000000001', 'owner-a')");
+                sql.executeUpdate("INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000003')");
+                sql.executeUpdate("INSERT INTO synthetic_personal_evidence (owner_id, source_id, item_id, layer, active, revision, expires_at) "
+                        + "SELECT owner_id, source_id, item_id, 'BANK', TRUE, 4, clock_timestamp() + interval '1 hour' FROM synthetic_source_bindings");
+                sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES ('00000000-0000-0000-0000-000000000002', 'owner-a', '00000000-0000-0000-0000-000000000001')");
+                sql.executeUpdate("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id, decision_revision) VALUES ('owner-a','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003', 1)");
+                sql.executeUpdate("INSERT INTO synthetic_capture_rejections (owner_id, capture_id) VALUES ('owner-a','00000000-0000-0000-0000-000000000002')");
+                sql.executeUpdate("INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) VALUES ('owner-a','00000000-0000-0000-0000-000000000002', 1, 'REJECT')");
+                var migration = Flyway.configure().dataSource(url, user, password).schemas(schema).target("33").load();
+                assertEquals(1, migration.migrate().migrationsExecuted);
+                assertEquals(0, migration.migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("""
+                        SELECT (SELECT count(*) FROM synthetic_binding_history h
+                                   JOIN synthetic_source_bindings b USING (owner_id, source_id, item_id, item_generation)
+                                   WHERE h.item_generation = 1 AND h.prior_history_unknown AND h.previous_item_id IS NULL),
+                               (SELECT count(*) FROM synthetic_reviewed_bindings),
+                               (SELECT count(*) FROM synthetic_personal_evidence WHERE item_generation IS NULL AND active AND revision = 4),
+                               (SELECT count(*) FROM synthetic_capture_provenance p
+                                   JOIN synthetic_capture_rejections r USING (owner_id, capture_id)
+                                   JOIN synthetic_decision_events e USING (owner_id, capture_id)
+                                   WHERE p.item_generation IS NULL AND p.source_id IS NULL AND p.reader IS NULL
+                                     AND p.decision_revision = e.revision AND e.action = 'REJECT')
+                        """)) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(1, rows.getInt(1));
+                    assertEquals(0, rows.getInt(2));
+                    assertEquals(1, rows.getInt(3));
+                    assertEquals(1, rows.getInt(4));
+                }
+                sql.executeUpdate("UPDATE synthetic_source_bindings SET item_id = '00000000-0000-0000-0000-000000000004'");
+                try (var rows = sql.executeQuery("SELECT count(*) FROM synthetic_binding_history WHERE item_generation = 2 "
+                        + "AND previous_item_id = '00000000-0000-0000-0000-000000000003' AND NOT prior_history_unknown")) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(1, rows.getInt(1));
+                }
+                // Saturation is unreachable by iterating the normal API. Seed it only in this disposable schema.
+                sql.execute("ALTER TABLE synthetic_source_bindings DISABLE TRIGGER synthetic_binding_transition");
+                sql.executeUpdate("UPDATE synthetic_source_bindings SET item_generation = 9223372036854775807");
+                sql.execute("ALTER TABLE synthetic_source_bindings ENABLE TRIGGER synthetic_binding_transition");
+                org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () ->
+                        sql.executeUpdate("UPDATE synthetic_source_bindings SET item_id = '00000000-0000-0000-0000-000000000003'"));
+                try (var rows = sql.executeQuery("SELECT item_generation, (SELECT count(*) FROM synthetic_binding_history) "
+                        + "FROM synthetic_source_bindings WHERE item_id = '00000000-0000-0000-0000-000000000004'")) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(Long.MAX_VALUE, rows.getLong(1));
+                    assertEquals(2, rows.getInt(2));
+                }
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+                sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            }
+        }
+    }
+
+    @Test
     void upgradesThirtyOneWithoutInventingRejectionHistory() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

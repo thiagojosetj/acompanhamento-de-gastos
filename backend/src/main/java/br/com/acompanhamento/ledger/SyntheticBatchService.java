@@ -30,13 +30,16 @@ public class SyntheticBatchService {
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken
                 || owner == null || !owner.equals(authentication.getName())) throw new BatchException();
-        if (records == null || records.size() > MAX_RECORDS) throw new BatchException();
-        List<IdempotentCaptureRepository.Data> copy = new java.util.ArrayList<>();
-        for (var data : records) {
-            if (data == null || copy.size() == MAX_RECORDS) throw new BatchException();
-            copy.add(data);
-        }
-        if (!consent.lockForBatch(owner, source, revision)) throw new BatchException();
+        var copy = snapshot(records);
+        if (!consent.lockForUnboundBatch(owner, source, revision)) throw new BatchException();
+        var result = collect(copy, data -> captures.save(owner, source, revision, UUID.randomUUID(), data));
+        if (!consent.lockForUnboundBatch(owner, source, revision)) throw new BatchException();
+        return result;
+    }
+
+    /** Aggregate an already bounded snapshot. This helper has no database access or authorization of its own. */
+    public static Result collect(List<IdempotentCaptureRepository.Data> copy,
+            java.util.function.Function<IdempotentCaptureRepository.Data, IdempotentCaptureRepository.Result> save) {
         if (copy.isEmpty()) return new Result(Status.EMPTY_UNCONFIRMED, 0, 0, 0, 0, List.of());
         int created = 0;
         int repeated = 0;
@@ -45,7 +48,7 @@ public class SyntheticBatchService {
         List<UUID> createdIds = new java.util.ArrayList<>();
         for (var data : copy) {
             if (data.accountKey() == null) unidentified++;
-            var result = captures.save(owner, source, revision, UUID.randomUUID(), data);
+            var result = save.apply(data);
             switch (result.outcome()) {
                 case CREATED -> { created++; createdIds.add(result.captureId()); }
                 case REPEATED -> repeated++;
@@ -59,6 +62,16 @@ public class SyntheticBatchService {
         }
         return new Result(conflicts == 0 && unidentified == 0 ? Status.STORED_UNVERIFIED : Status.REVIEW_REQUIRED,
                 created, repeated, conflicts, unidentified, createdIds);
+    }
+
+    public static List<IdempotentCaptureRepository.Data> snapshot(List<IdempotentCaptureRepository.Data> records) {
+        if (records == null || records.size() > MAX_RECORDS) throw new BatchException();
+        List<IdempotentCaptureRepository.Data> copy = new java.util.ArrayList<>();
+        for (var data : records) {
+            if (data == null || copy.size() == MAX_RECORDS) throw new BatchException();
+            copy.add(data);
+        }
+        return List.copyOf(copy);
     }
 
     public static final class BatchException extends RuntimeException {

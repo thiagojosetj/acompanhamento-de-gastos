@@ -37,3 +37,7 @@ Um serviço restrito ao perfil sintético sem `remote` integra o leitor a servid
 Nos fluxos internos com banco e HTTP local, o serviço confere o usuário, o vínculo, o consentimento local e a credencial antes de cada envio. A leitura pessoal verifica também as evidências de banco e de provedor simulados e a expiração informada no item. Após gravar, uma nova verificação ainda dentro da transação impede a confirmação de um lote que perdeu autorização. O cliente isolado não faz as verificações do banco.
 
 A transação de verificação termina antes do envio. Uma revogação pode ocorrer nesse intervalo ou com a chamada em curso. O próximo envio depende de nova verificação. O prazo é de cada chamada HTTP e não abrange as esperas pelo banco nem o tempo total. A simulação não verifica mudanças de consentimento em bancos reais.
+
+## Verificação da geração na GAST-10
+
+A partir da V33, cada leitor guarda a geração junto do item antes da requisição. Trocar o item e retornar ao valor anterior invalida a leitura em curso. A nova geração exige confirmação explícita e o leitor pessoal também exige evidências renovadas. Uma identidade já usada em outra geração não é importada automaticamente. Ver [regras de origem](INTEGRACAO_SEGURA.md#gerações-e-revisão-de-origem-na-gast-10).

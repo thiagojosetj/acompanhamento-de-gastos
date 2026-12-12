@@ -42,7 +42,7 @@ class SyntheticBatchBoundaryTest {
     void acceptsTheDocumentedMaximumBatchSize() {
         var consent = mock(LocalConsentRepository.class);
         var captures = mock(IdempotentCaptureRepository.class);
-        when(consent.lockForBatch(anyString(), any(), anyLong())).thenReturn(true);
+        when(consent.lockForUnboundBatch(anyString(), any(), anyLong())).thenReturn(true);
         when(captures.save(anyString(), any(), anyLong(), any(), any())).thenReturn(
                 new IdempotentCaptureRepository.Result(IdempotentCaptureRepository.Outcome.CREATED, UUID.randomUUID(), null));
         var service = new SyntheticBatchService(consent, captures);
@@ -57,7 +57,7 @@ class SyntheticBatchBoundaryTest {
     void deniesMissingAnonymousUnauthenticatedAndDifferentPrincipalBeforeProcessing() {
         var consent = mock(LocalConsentRepository.class);
         var captures = mock(IdempotentCaptureRepository.class);
-        when(consent.lockForBatch(anyString(), any(), anyLong())).thenReturn(true);
+        when(consent.lockForUnboundBatch(anyString(), any(), anyLong())).thenReturn(true);
         var service = new SyntheticBatchService(consent, captures);
         UUID source = UUID.randomUUID();
         assertThrows(SyntheticBatchService.BatchException.class, () -> service.ingest("owner-a", source, 1, List.of()));

@@ -31,10 +31,20 @@ public class LocalConsentRepository {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public boolean lockForBatch(String owner, UUID source, long expectedRevision) {
         if (owner == null || owner.isBlank() || source == null || expectedRevision < 0) return false;
+        // Checks after the lock must see evidence or bindings committed by the previous writer.
         return !jdbc.query("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? "
+                + "AND current_setting('transaction_isolation') = 'read committed' "
                 + "AND local_consent_revision = ? AND local_consent_active "
                 + "AND local_consent_expires_at > clock_timestamp() FOR UPDATE",
                 (rs, row) -> rs.getObject(1, UUID.class), owner, source, expectedRevision).isEmpty();
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    boolean lockForUnboundBatch(String owner, UUID source, long expectedRevision) {
+        // The binding may have changed while waiting for the source. Read it in a fresh statement.
+        if (!lockForBatch(owner, source, expectedRevision)) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT EXISTS (SELECT 1 FROM synthetic_source_bindings "
+                + "WHERE owner_id = ? AND source_id = ?)", Boolean.class, owner, source));
     }
 
     @Transactional
