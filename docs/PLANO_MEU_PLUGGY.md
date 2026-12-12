@@ -32,7 +32,7 @@ Após renovar, conferir o item; não assumir que seu ID é o mesmo. A listagem g
 
 ## Preparação da importação e conciliação sintética
 
-Implementação sintética validada na [GAST-7](https://tjprojects.atlassian.net/browse/GAST-7): a migração V31 acrescenta proveniência e rejeição sintéticas sem atribuir item às capturas existentes. A decisão interna autenticada consulta dono, fonte e item e não gera lançamento manual; conflito aberto impede vínculo. Capturas sem data ou estado conhecido permanecem em revisão. Alterações de item observadas são sinalizadas, mas não há histórico que detecte uma troca seguida de retorno ao item original sem leitura intermediária. Não há tela nem rota de conciliação nesta etapa. Consultar `ESTADO.md` para os resultados e limitações do portão.
+Implementação sintética validada na [GAST-7](https://tjprojects.atlassian.net/browse/GAST-7): a migração V31 acrescenta proveniência e rejeição sintéticas sem atribuir item às capturas existentes. A decisão interna autenticada consulta dono, fonte e item e não gera lançamento manual; conflito aberto impede vínculo. Capturas sem data ou estado conhecido permanecem em revisão. Na V31, uma troca seguida de retorno ao item original podia passar despercebida. A V33 passa a registrar cada geração. Não há tela nem rota de conciliação nesta etapa. Consultar `ESTADO.md` para os resultados e limitações do portão.
 
 Situação conferida na branch `codex/plano-meu-pluggy`, commit `8b0e580`: o fluxo pessoal local já grava capturas sintéticas em área separada e o repositório distingue repetição idêntica de divergência, sem sobrescrever a captura. O conflito pode ser reconhecido ou reaberto. O modelo também contém vínculos com lançamentos manuais, mas isso não demonstra uma conciliação pessoal completa nem garante a semântica dos identificadores do provedor. O fluxo atual descarta a data recebida e grava o estado como `UNKNOWN`; não apresentar esses dados como completos ou confirmados.
 
@@ -44,7 +44,7 @@ Antes da implementação foi criada a GAST-7 após consulta ao quadro; a busca p
 
 ## Continuidade
 
-Os incrementos internos já permitem ensaiar leitura, autorização, importação e decisões sintéticas. A [GAST-9](https://tjprojects.atlassian.net/browse/GAST-9) registra a reabertura e as decisões com revisão esperada. A [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11) confere a autorização antes de cada envio e ao finalizar a gravação. O próximo passo é distinguir gerações do item, conforme o [plano de revisão](PLANO_REVISAO_SINTETICA.md). Consultar o [estado](ESTADO.md) para a execução manual autorizada. Sandbox remoto, uso real, agenda, fila e publicação recorrente permanecem desativados.
+Os incrementos internos já permitem ensaiar leitura, autorização, importação e decisões sintéticas. A [GAST-9](https://tjprojects.atlassian.net/browse/GAST-9) registra a reabertura e as decisões com revisão esperada. A [GAST-11](https://tjprojects.atlassian.net/browse/GAST-11) confere a autorização antes de cada envio e ao finalizar a gravação. A [GAST-10](https://tjprojects.atlassian.net/browse/GAST-10) separa as gerações do item. O [plano de revisão](PLANO_REVISAO_SINTETICA.md) prevê uma interface local isolada para examinar as capturas fictícias. Consultar o [estado](ESTADO.md) para a execução manual autorizada. Sandbox remoto, uso real, agenda, fila e publicação recorrente permanecem desativados.
 
 ## Primeiro incremento sintético
 

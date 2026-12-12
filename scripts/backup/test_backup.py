@@ -85,6 +85,18 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id) VALUES ('30000000-0000-0000-0000-000000000001', 'owner-a', '20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001');
             INSERT INTO reconciliation_captures (id, owner_id, source_id, external_account_key, external_record_key, amount_minor, currency, capture_state) VALUES ('20000000-0000-0000-0000-000000000002', 'owner-a', '10000000-0000-0000-0000-000000000001', 'synthetic-account', 'synthetic-record', -123, 'BRL', 'PENDING');
             INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000002', '60000000-0000-0000-0000-000000000001');
+            INSERT INTO reconciliation_captures (id, owner_id, source_id)
+            VALUES ('20000000-0000-0000-0000-000000000008', 'owner-a', '10000000-0000-0000-0000-000000000001');
+            INSERT INTO synthetic_capture_provenance (owner_id, capture_id, source_id, item_id, item_generation, reader)
+            SELECT owner_id, '20000000-0000-0000-0000-000000000008', source_id, item_id, item_generation, 'PERSONAL'
+            FROM synthetic_source_bindings WHERE owner_id = 'owner-a';
+            INSERT INTO synthetic_personal_evidence (owner_id, source_id, item_id, item_generation, layer, active, revision, expires_at)
+            SELECT owner_id, source_id, item_id, item_generation, 'BANK', TRUE, 1, clock_timestamp() + interval '2 hours'
+            FROM synthetic_source_bindings WHERE owner_id = 'owner-a';
+            UPDATE synthetic_source_bindings SET item_id = '60000000-0000-0000-0000-000000000099' WHERE owner_id = 'owner-a';
+            UPDATE synthetic_source_bindings SET item_id = '60000000-0000-0000-0000-000000000001' WHERE owner_id = 'owner-a';
+            INSERT INTO synthetic_binding_reviews (owner_id, source_id, item_id, item_generation)
+            SELECT owner_id, source_id, item_id, item_generation FROM synthetic_source_bindings WHERE owner_id = 'owner-a';
             INSERT INTO synthetic_capture_rejections (owner_id, capture_id) VALUES ('owner-a', '20000000-0000-0000-0000-000000000002');
             UPDATE synthetic_capture_provenance SET decision_revision=1 WHERE owner_id='owner-a' AND capture_id='20000000-0000-0000-0000-000000000002';
             INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) VALUES ('owner-a', '20000000-0000-0000-0000-000000000002', 1, 'REJECT');
@@ -134,8 +146,9 @@ class BackupIntegration(unittest.TestCase):
         self.sql("restored_db", """
             INSERT INTO reconciliation_captures (id, owner_id, source_id)
             VALUES ('20000000-0000-0000-0000-000000000009', 'owner-a', '10000000-0000-0000-0000-000000000001');
-            INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id)
-            VALUES ('owner-a', '20000000-0000-0000-0000-000000000009', '60000000-0000-0000-0000-000000000001');
+            INSERT INTO synthetic_capture_provenance (owner_id, capture_id, source_id, item_id, item_generation, reader)
+            SELECT owner_id, '20000000-0000-0000-0000-000000000009', source_id, item_id, item_generation, 'PERSONAL'
+            FROM synthetic_reviewed_bindings WHERE owner_id = 'owner-a';
             INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id)
             VALUES ('30000000-0000-0000-0000-000000000009', 'owner-a', '20000000-0000-0000-0000-000000000009', '00000000-0000-0000-0000-000000000001');
             UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp())
@@ -177,6 +190,20 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT p.name FROM manual_categories c JOIN manual_categories p ON c.parent_id=p.id AND c.owner_id=p.owner_id WHERE c.name='synthetic-child'"), "synthetic-category")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM reconciliation_links WHERE unlinked_at IS NULL"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_source_bindings WHERE owner_id='owner-a'"), "1")
+        self.assertEqual(self.sql("restored_db", """
+            SELECT string_agg(item_generation::text || ':' || right(item_id::text, 2) || ':' ||
+                              coalesce(right(previous_item_id::text, 2), '-'), ',' ORDER BY item_generation)
+            FROM synthetic_binding_history WHERE owner_id = 'owner-a'
+        """), "1:01:-,2:99:01,3:01:99")
+        self.assertEqual(self.sql("restored_db", """
+            SELECT string_agg(coalesce(item_generation::text, '?'), ',' ORDER BY capture_id)
+            FROM synthetic_capture_provenance WHERE owner_id = 'owner-a'
+        """), "?,1,3")
+        self.assertEqual(self.sql("restored_db", "SELECT item_generation FROM synthetic_reviewed_bindings WHERE owner_id='owner-a'"), "3")
+        self.assertEqual(self.sql("restored_db", "SELECT item_generation FROM synthetic_personal_evidence WHERE owner_id='owner-a'"), "1")
+        self.sql("restored_db", "UPDATE synthetic_source_bindings SET item_id = '60000000-0000-0000-0000-000000000099' WHERE owner_id = 'owner-a'")
+        self.assertEqual(self.sql("restored_db", "SELECT max(item_generation) FROM synthetic_binding_history WHERE owner_id='owner-a'"), "4")
+        self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_reviewed_bindings WHERE owner_id='owner-a'"), "0")
         restored_envelope = self.sql("restored_db", "SELECT encode(envelope, 'hex') FROM credential_envelopes WHERE owner_id='owner-a'")
         verified = subprocess.run(["java", "-cp", self.probe_classes.name, "CredentialBackupProbe", "verify"], input=restored_envelope, capture_output=True, text=True, timeout=15)
         self.assertEqual(verified.returncode, 0, "synthetic envelope recovery failed")
