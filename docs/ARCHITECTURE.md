@@ -8,6 +8,8 @@ Interface PWA em TypeScript/React, API Java/Spring Boot e PostgreSQL, inicialmen
 ## Fluxo de dados
 Conector -> captura bruta minimizada e protegida -> normalização -> validação -> candidatos de conciliação -> revisão se ambíguo -> registro canônico -> relatórios. ID do provedor, conta e identificador externo garantem idempotência quando disponíveis; sem ID confiável, comparação por conta, valor, moeda, data e descrição gera sugestão, nunca prova automática. Alterações de fonte e múltiplos candidatos são auditáveis e reversíveis. Notificações e email podem não representar transação liquidada; nunca somar em duplicidade. Importações registram lote, resultados e erros sem vazar conteúdo.
 
+Na prova local do Meu Pluggy, as capturas ficam separadas do livro manual. O lote sintético registra a proveniência de novos itens, sinaliza informação incompleta e não cria lançamento ou vínculo automático. Um serviço interno com perfil sintético exige principal autenticado para decisão explícita; conflito aberto, rejeição e inconsistência de item impedem vínculo. A prova ainda não oferece interface de decisão, histórico completo de troca de item ou integração com instituição real; ela não demonstra a estabilidade dos identificadores de um provedor.
+
 Saldo do banco é instantâneo com data, fonte e cobertura; cálculo derivado só pode usar ponto inicial e eventos completos, com sinalização. Transações de cartão, transferências e investimentos têm semântica própria. API usa inteiros para centavos e datas com fuso explícito.
 
 ## Segurança e operação

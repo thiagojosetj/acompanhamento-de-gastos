@@ -16,7 +16,22 @@ PostgreSQL; IDs UUID, `user_id` obrigatório e validado em todas as entidades pr
 Tombstones `deleted_at` para registros sincronizáveis; remoção lógica preserva conciliação e versionamento otimista. Exclusão definitiva e retenção são política própria com propagação a backups, limitações comunicadas e obrigações aplicáveis; tombstone não é conservação eterna. Índices por usuário/data, conta/data e fonte/ID; índices finais definidos e medidos por consultas reais.
 
 ## Migrações
+
 Ferramenta proposta Flyway: scripts versionados imutáveis, checksum, ordenação e transação quando suportada. Testar banco vazio e atualização da versão anterior com dados sintéticos, integridade, concorrência e restauração de backup. Mudanças destrutivas exigem plano expandir/migrar/contrair, backup testado e janela de recuperação; sem reset automático. Corrigir migração já aplicada com nova versão. Testar no mesmo motor e versão principal de produção.
+
+### V32 — histórico de rejeição sintética
+
+Na GAST-9, a proveniência armazena a revisão de decisão. Os eventos `LINK`, `UNLINK`, `UNLINK_DELETED`, `REJECT` e `REOPEN` preservam a sequência por dono e captura. Um gatilho registra vínculos e desfazimentos, inclusive o causado pela exclusão manual. Proveniências anteriores à migração mantêm revisão zero e marca permanente de histórico anterior desconhecido; nenhum evento antigo é inventado. O serviço exige autenticação, origem consistente e revisão esperada e grava estado e evento na mesma transação. No limite de `BIGINT`, alterações manuais continuam possíveis, mas decisões sintéticas ficam bloqueadas e o histórico é marcado incompleto. Uma repetição antiga é recusada, mas ainda não há recibo por identificador de operação: após resposta perdida, a leitura do estado não comprova qual pedido causou uma alteração concorrente. Essa estrutura não demonstra integridade contra administração direta do banco ou restauração de backup antigo e não constitui evidência bancária real.
+
+O repositório interno revalida rejeição e conflito aberto e segue a ordem de travas, mas não autentica o chamador nem valida item e revisão esperada. Rotas futuras devem usar o serviço sintético autenticado, não chamar o repositório diretamente.
+
+### V31 — decisões de conciliação sintética
+
+`synthetic_capture_provenance` associa item fictício a uma captura recém-criada, por dono; a migração não atribui item às capturas antigas. `synthetic_capture_rejections` registra a rejeição explícita de uma captura com proveniência. A escrita ocorre na transação do lote, e a decisão interna verifica o principal, dono, fonte e item, serializa a captura e mantém o lançamento manual intacto. Vínculo é bloqueado para conflito aberto ou rejeição; histórico de itens diferentes bloqueia decisões, inclusive desfazer vínculo, até existir um fluxo de revisão. São tabelas sintéticas sem proteção contra administração direta do banco, sem histórico completo de alterações de vínculo e sem interface para revisão. A V32 acrescenta reabertura versionada.
+
+### V30 — evidências pessoais sintéticas
+
+`synthetic_personal_evidence` registra, por dono, fonte e camada fictícia (`PROVIDER` ou `BANK`), o item vinculado, estado, revisão e expiração. A chave estrangeira exige uma fonte com vínculo sintético; a migração não inventa consentimentos. Esses registros não são evidências reais do provedor ou banco. A escrita de evidências pelo serviço sintético serializa na fonte e no vínculo. Antes de gravar capturas, o lote trava a fonte, verifica as revisões e expirações, confere o vencimento do item recebido, e trava e compara vínculo e revisão da credencial. O fluxo não mantém transação aberta durante HTTP; uma requisição enviada antes da revogação não pode ser recolhida. Nenhum controle aqui protege contra alteração direta por quem administra o banco.
 
 ## Esquema implementado no protótipo local
 As migrações V1–V3 criam `manual_transactions` com UUID, `owner_id` do principal autenticado, data, descrição, centavos BIGINT, tipo, data de criação, `deleted_at` e `request_id`; índice único parcial por proprietário e pedido. `owner_id` é o nome de usuário configurado, não o modelo futuro de usuários por UUID; não alterar o nome sem migração planejada. Não há contas, cartões ou usuários em tabelas nesta versão; V4 prepara fontes mínimas de reconciliação. A exclusão é lógica; ainda não há função de restauração nem política de eliminação definitiva.
