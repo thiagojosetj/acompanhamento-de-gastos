@@ -126,6 +126,99 @@ class SandboxFlowIntegrationTest {
     }
 
     @Test
+    void noOpDecisionsWithCurrentRevisionDoNotInventHistory() {
+        activatePersonalEvidence();
+        UUID capture = runPersonalFlow().createdIds().getFirst();
+        UUID missing = UUID.randomUUID();
+        assertTrue(decisions.rejectionState(owner, source, ITEM, missing).isEmpty());
+        assertFalse(decisions.reject(owner, source, ITEM, missing, 0));
+        assertFalse(decisions.reopen(owner, source, ITEM, missing, 0));
+        assertFalse(decisions.unlink(owner, source, ITEM, null, 0));
+        assertFalse(decisions.reopen(owner, source, ITEM, capture, 0));
+        assertTrue(decisions.reject(owner, source, ITEM, capture, 0));
+        assertFalse(decisions.reject(owner, source, ITEM, capture, 1));
+        assertTrue(decisions.reopen(owner, source, ITEM, capture, 1));
+        assertFalse(decisions.reopen(owner, source, ITEM, capture, 2));
+        assertEquals(new SyntheticReconciliation.RejectionState(2, false, false),
+                decisions.rejectionState(owner, source, ITEM, capture).orElseThrow());
+        assertEquals(List.of("REJECT", "REOPEN"), jdbc.queryForList(
+                "SELECT action FROM synthetic_decision_events WHERE owner_id = ? ORDER BY revision", String.class, owner));
+    }
+
+    @Test
+    void missingManualDoesNotWaitForLockedSource() throws Exception {
+        activatePersonalEvidence();
+        UUID capture = runPersonalFlow().createdIds().getFirst();
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.executeWithoutResult(status -> {
+                jdbc.queryForObject("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? FOR UPDATE",
+                        UUID.class, owner, source);
+                var pending = pool.submit(() -> {
+                    authenticate();
+                    try {
+                        return tx.execute(ignored -> {
+                            jdbc.execute("SET LOCAL lock_timeout = '750ms'");
+                            return decisions.link(owner, source, ITEM, capture, UUID.randomUUID(), 0);
+                        });
+                    } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                assertFalse(assertDoesNotThrow(() -> pending.get(5, TimeUnit.SECONDS)));
+            });
+        }
+    }
+
+    @Test
+    void waitingUnlinkDoesNotActOnASubstitutedManualEvenWithMatchingRevision() throws Exception {
+        verifyWaitingUnlink(false);
+    }
+
+    @Test
+    void directUnlinkCannotSubstituteAnotherManualAfterWaiting() throws Exception {
+        verifyWaitingUnlink(true);
+    }
+
+    private void verifyWaitingUnlink(boolean direct) throws Exception {
+        activatePersonalEvidence();
+        UUID capture = runPersonalFlow().createdIds().getFirst();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        for (UUID manual : List.of(first, second)) {
+            ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                    br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        }
+        assertTrue(decisions.link(owner, source, ITEM, capture, first, 0));
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+                jdbc.queryForObject("SELECT id FROM manual_transactions WHERE owner_id = ? AND id = ? FOR UPDATE", UUID.class, owner, first);
+                var unlink = pool.submit(() -> {
+                    authenticate();
+                    try { return direct ? reconciliation.unlink(owner, capture) : decisions.unlink(owner, source, ITEM, capture, 3); }
+                    finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                });
+                awaitCompetingLock();
+                assertTrue(decisions.unlink(owner, source, ITEM, capture, 1));
+                assertTrue(decisions.link(owner, source, ITEM, capture, second, 2));
+                return unlink;
+            });
+            assertFalse(pending.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(second, jdbc.queryForObject("SELECT manual_transaction_id FROM reconciliation_links "
+                + "WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL", UUID.class, owner, capture));
+        assertEquals(3, decisions.rejectionState(owner, source, ITEM, capture).orElseThrow().revision());
+    }
+
+    private void awaitCompetingLock() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM pg_locks "
+                    + "WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))", Boolean.class))) return;
+            try { Thread.sleep(15); }
+            catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
+        }
+        fail("Expected the competing transaction to wait for our lock");
+    }
+
+    @Test
     void reopeningRequiresCurrentRevisionAndPreservesDecisionHistory() {
         activatePersonalEvidence();
         runPersonalFlow();
@@ -222,6 +315,28 @@ class SandboxFlowIntegrationTest {
     }
 
     @Test
+    void directRepositoryLinkRechecksRejectionAfterWaitingForSource() throws Exception {
+        activatePersonalEvidence();
+        UUID capture = runPersonalFlow().createdIds().getFirst();
+        UUID manual = UUID.randomUUID();
+        ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
+                br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+                jdbc.queryForObject("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? FOR UPDATE",
+                        UUID.class, owner, source);
+                var link = pool.submit(() -> reconciliation.link(owner, UUID.randomUUID(), capture, manual));
+                awaitCompetingLock();
+                assertTrue(decisions.reject(owner, source, ITEM, capture, 0));
+                return link;
+            });
+            assertFalse(pending.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
+        assertEquals(1, decisions.rejectionState(owner, source, ITEM, capture).orElseThrow().revision());
+    }
+
+    @Test
     void directRepositoryUnlinkLocksSourceBeforeChangingSyntheticLink() throws Exception {
         activatePersonalEvidence();
         runPersonalFlow();
@@ -232,14 +347,14 @@ class SandboxFlowIntegrationTest {
         assertTrue(decisions.link(owner, source, ITEM, capture, first, 0));
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>>();
-            var started = new CountDownLatch(1);
             new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 jdbc.query("SELECT id FROM reconciliation_sources WHERE owner_id = ? AND id = ? FOR UPDATE",
                         (rs, row) -> rs.getObject(1, UUID.class), owner, source);
-                pending.set(pool.submit(() -> { started.countDown(); return reconciliation.unlink(owner, capture); }));
-                try { assertTrue(started.await(5, TimeUnit.SECONDS)); }
-                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
-                assertThrows(java.util.concurrent.TimeoutException.class, () -> pending.get().get(500, TimeUnit.MILLISECONDS));
+                pending.set(pool.submit(() -> reconciliation.unlink(owner, capture)));
+                awaitCompetingLock();
+                assertEquals(first, jdbc.queryForObject("SELECT manual_transaction_id FROM reconciliation_links "
+                        + "WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL FOR UPDATE NOWAIT",
+                        UUID.class, owner, capture));
                 assertFalse(decisions.link(owner, source, ITEM, capture, second, 1));
             });
             assertTrue(pending.get().get(10, TimeUnit.SECONDS));

@@ -131,6 +131,20 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_capture_provenance p JOIN synthetic_capture_rejections r ON r.owner_id=p.owner_id AND r.capture_id=p.capture_id WHERE p.owner_id='owner-a' AND p.item_id='60000000-0000-0000-0000-000000000001'"), "1")
         self.assertEqual(self.sql("restored_db", "SELECT p.decision_revision::text || ':' || e.action FROM synthetic_capture_provenance p JOIN synthetic_decision_events e ON e.owner_id=p.owner_id AND e.capture_id=p.capture_id AND e.revision=p.decision_revision WHERE p.owner_id='owner-a'"), "1:REJECT")
+        self.sql("restored_db", """
+            INSERT INTO reconciliation_captures (id, owner_id, source_id)
+            VALUES ('20000000-0000-0000-0000-000000000009', 'owner-a', '10000000-0000-0000-0000-000000000001');
+            INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id)
+            VALUES ('owner-a', '20000000-0000-0000-0000-000000000009', '60000000-0000-0000-0000-000000000001');
+            INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id)
+            VALUES ('30000000-0000-0000-0000-000000000009', 'owner-a', '20000000-0000-0000-0000-000000000009', '00000000-0000-0000-0000-000000000001');
+            UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp())
+            WHERE owner_id = 'owner-a' AND id = '30000000-0000-0000-0000-000000000009';
+        """)
+        self.assertEqual(self.sql("restored_db", """
+            SELECT string_agg(revision::text || ':' || action, ',' ORDER BY revision)
+            FROM synthetic_decision_events WHERE owner_id = 'owner-a' AND capture_id = '20000000-0000-0000-0000-000000000009'
+        """), "1:LINK,2:UNLINK")
         self.assertEqual(self.sql("restored_db", "SELECT amount_minor::text FROM monthly_category_budgets WHERE owner_id='owner-a'"), "0")
         self.assertEqual(self.sql("restored_db", "SELECT name || ':' || total_minor::text || ':' || part_count::text || ':' || (original_payload->>'total') FROM installment_plans WHERE owner_id='owner-a'"), "synthetic-plan:100:3:100")
         self.assertEqual(self.sql("restored_db", "SELECT token::text FROM installment_owner_tokens WHERE owner_id='owner-a'"), "50000000-0000-0000-0000-000000000003")
