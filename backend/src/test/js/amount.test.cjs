@@ -33,6 +33,16 @@ const document = {
   }
 };
 const source = fs.readFileSync(path.join(__dirname, "../../main/resources/static/app.js"), "utf8");
+async function waitForTestCallback(ready) {
+  const deadline = Date.now() + 5000;
+  while (!ready() && Date.now() < deadline) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(ready(), "The expected asynchronous request was never made");
+}
+
+function sourceWithLedger(owner) {
+  // These panel tests start after the first month has supplied an owner context.
+  return source + "\n;ledgerOwnerToken = " + JSON.stringify(owner) + ";";
+}
 const context = testContext({document, fetch: () => new Promise(() => {}), console, URLSearchParams});
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
@@ -73,7 +83,7 @@ test("logout during assignment CSRF leaves a durable pending key and does not se
   const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, isolated);
   const pending = app.write("CATEGORY", {action: "CATEGORY", targetId: "synthetic", revision: 0, value: null});
-  while (!finishCsrf) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => finishCsrf);
   app.logout(); finishCsrf({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await pending;
   assert.equal(writes, 0); assert.match([...storage.values()][0], /^CATEGORY:/);
 });
@@ -117,7 +127,7 @@ test("late ledger success after logout leaves receipt pending for the owner", as
   const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, isolated);
   const pending = app.write("DELETE", {action: "DELETE", targetId: "target", revision: 0});
-  while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => finish);
   app.logout(); document.getElementById("form-message").textContent = "new session";
   finish({ok: true, status: 204}); await pending;
   assert.match([...storage.values()][0], new RegExp(`^DELETE:${id}:[0-9a-f]{64}$`));
@@ -135,7 +145,7 @@ test("logout during ledger digest prevents sending under the next session", asyn
   const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto});
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, isolated);
   const pending = app.write("CREATE", {date: "2024-01-01", description: "synthetic", amountMinor: 100, kind: "EXPENSE"});
-  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => release);
   app.logout(); release(new Uint8Array(32).buffer); await pending;
   assert.equal(posts, 0); assert.equal(storage.size, 0);
 });
@@ -154,7 +164,7 @@ test("logout while obtaining CSRF prevents a ledger write in the next session", 
   const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}});
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, isolated);
   const pending = app.write("CREATE", {date: "2024-01-01", description: "synthetic", amountMinor: 100, kind: "EXPENSE"});
-  while (!csrfDone) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => csrfDone);
   app.logout(); csrfDone({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await pending;
   assert.equal(posts, 0); assert.equal(storage.size, 1);
 });
@@ -173,7 +183,7 @@ test("two tabs cannot create different ledger entries under one pending request"
   function make() { const controls = new Map(), document = {getElementById(key) { if (!controls.has(key)) controls.set(key, element()); return controls.get(key); }, createElement() { return element(); }};
     return vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; writeLedgerOperation`, testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}})); }
   const one = make(), two = make(), payload = {date: "2024-01-01", description: "synthetic", amountMinor: 100, kind: "EXPENSE"};
-  const pending = one("CREATE", payload); while (!fail) await new Promise((resolve) => setImmediate(resolve));
+  const pending = one("CREATE", payload); await waitForTestCallback(() => fail);
   await assert.rejects(two("CREATE", {...payload, amountMinor: 200}), /Outra aba/); assert.equal(posts, 1);
   fail(new Error("lost")); await pending;
   await assert.rejects(two("CREATE", {...payload, amountMinor: 200}), /mesmos dados/); assert.equal(posts, 1);
@@ -293,7 +303,7 @@ test("due report distinguishes unknown and zero without summing invoices", async
   const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null};
   const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: [invoice, {...invoice, id: "two", totalMinor: 0}]})} : new Promise(() => {});
   const isolated = testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
-  const load = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
+  const load = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
   await load("2024-02");
   const rows = document.getElementById("invoice-due-list").children;
   assert.equal(rows.length, 2);
@@ -315,7 +325,7 @@ test("lost invoice creation invalidates an earlier due report response", async (
     return new Promise(() => {});
   };
   const isolated = testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}});
-  const {load, write} = vm.runInContext(source + `\n;invoiceOwnerToken = '${owner}'; ({load: loadInvoiceDue, write: writeFinance})`, isolated);
+  const {load, write} = vm.runInContext(sourceWithLedger(owner) + `\n;invoiceOwnerToken = '${owner}'; ({load: loadInvoiceDue, write: writeFinance})`, isolated);
   const pending = load("2024-02");
   await new Promise((resolve) => setImmediate(resolve));
   await write("CARD", null, {name: "synthetic"});
@@ -330,7 +340,7 @@ test("due report response after logout cannot alter the new session", async () =
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? new Promise((resolve) => { finish = resolve; }) : new Promise(() => {});
   const isolated = testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
-  const app = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; ({load: loadInvoiceDue, logout: showLogin})", isolated);
+  const app = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;invoiceOwnerToken = 'owner'; ({load: loadInvoiceDue, logout: showLogin})", isolated);
   const pending = app.load("2024-02"); await new Promise((resolve) => setImmediate(resolve));
   app.logout(); document.getElementById("invoice-due-status").textContent = "new session";
   finish({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
@@ -343,7 +353,7 @@ test("late due report cannot replace a newer month", async () => {
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? new Promise((resolve) => { resolvers.set(url, resolve); }) : new Promise(() => {});
   const isolated = testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
-  const load = vm.runInContext(source + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
+  const load = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
   const old = load("2024-02"), current = load("2024-03");
   await new Promise((resolve) => setImmediate(resolve));
   resolvers.get("/api/manual-invoice-due?month=2024-03")({ok: true, json: async () => ({month: "2024-03", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await current;
@@ -362,13 +372,13 @@ test("late payment response after logout preserves the pending receipt", async (
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") return new Promise((resolve) => { finish = resolve; });
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices, logout: showLogin})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  const app = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices, logout: showLogin})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
   await app.load();
   const pending = app.write("PAYMENT", null, {invoiceId: "invoice", transactionId: "transaction", transactionRevision: 0});
-  while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => finish);
   app.logout();
   document.getElementById("invoice-message").textContent = "new session";
   finish({ok: true, status: 204}); await pending;
@@ -385,12 +395,12 @@ test("lost payment unlink survives reload and retries the same immutable link", 
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "DELETE") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
     return new Promise(() => {});
   };
   function make() {
     const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, localStorage, navigator, fetch}));
+    return vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, localStorage, navigator, fetch}));
   }
   let app = make(); await app.load(); await app.write("UNPAY", key);
   assert.deepEqual([...storage.values()], [`UNPAY:${key}`]);
@@ -409,12 +419,12 @@ test("lost payment link rejects a different transaction after reload", async () 
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
     if (url.startsWith("/api/manual-finance-operations/")) return {ok: false, status: 404};
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
     return new Promise(() => {});
   };
   function make() {
     const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+    return vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
   }
   const body = {invoiceId: "synthetic-invoice", transactionId: "synthetic-payment", transactionRevision: 0};
   let app = make(); await app.load(); await app.write("PAYMENT", null, body);
@@ -436,11 +446,11 @@ test("card write preserves text changed while the digest is pending", async () =
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") return {ok: true, status: 204};
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
     return new Promise(() => {});
   };
   const crypto = {randomUUID: () => key, subtle: {digest: async () => new Promise((resolve) => { release = resolve; })}};
-  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto}));
+  const app = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto}));
   await app.load();
   const pending = app.write("CARD", null, {name: "Synthetic"});
   await new Promise((resolve) => setImmediate(resolve));
@@ -454,9 +464,9 @@ test("invoice display distinguishes unknown total and informed zero without assu
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null, items: [], payments: []};
-  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice, {...invoice, id: "id2", totalMinor: 0}]})} : new Promise(() => {});
+  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice, {...invoice, id: "id2", totalMinor: 0}]})} : new Promise(() => {});
   const localStorage = {getItem: () => null};
-  const load = vm.runInContext(source + "\n;loadInvoices", testContext({document, URLSearchParams, localStorage, fetch}));
+  const load = vm.runInContext(sourceWithLedger("00000000-0000-4000-8000-000000000002") + "\n;loadInvoices", testContext({document, URLSearchParams, localStorage, fetch}));
   await load();
   const rows = document.getElementById("invoice-list").children;
   assert.match(rows[0].children[0].textContent, /valor desconhecido.*cobertura e quitação desconhecidas/);
@@ -469,8 +479,8 @@ test("multiple invoice payments stay individually visible without claiming settl
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const payments = [{id: "one", description: "Partial one", date: "2024-02-10", amountMinor: 30}, {id: "two", description: "Partial two", date: "2024-02-11", amountMinor: 70}];
   const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: 100, items: [], payments};
-  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice]})} : new Promise(() => {});
-  const load = vm.runInContext(source + "\n;loadInvoices", testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch}));
+  const fetch = async (url) => url === "/api/manual-invoices" ? {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", cards: [], invoices: [invoice]})} : new Promise(() => {});
+  const load = vm.runInContext(sourceWithLedger("00000000-0000-4000-8000-000000000002") + "\n;loadInvoices", testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch}));
   await load();
   const children = document.getElementById("invoice-list").children[0].children;
   assert.match(children[0].textContent, /quitação desconhecidas/);
@@ -491,10 +501,10 @@ for (const changed of [false, true]) test(`confirmed card creation ${changed ? "
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { created = true; throw new Error("lost"); }
     if (url.startsWith("/api/manual-finance-operations/")) return {ok: true, status: 200, json: async () => ({status: "CARD"})};
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: created ? [{id: key, name: "Synthetic card"}] : [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: created ? [{id: key, name: "Synthetic card"}] : [], invoices: []})};
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+  const app = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
   await app.load(); await app.write("CARD", null, {name: "Synthetic card"});
   if (changed) document.getElementById("card-name").value = "New card";
   await app.load();
@@ -512,12 +522,12 @@ test("invoice operation survives reload and rejects different payload", async ()
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { sent.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
     if (url.startsWith("/api/manual-finance-operations/")) return {ok: false, status: 404};
-    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, cards: [], invoices: []})};
+    if (url === "/api/manual-invoices") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, cards: [], invoices: []})};
     return new Promise(() => {});
   };
   function make() {
     const controls = new Map(), document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-    return vm.runInContext(source + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+    return vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeFinance, load: loadInvoices})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
   }
   const body = {cardId: "synthetic-card", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: 0};
   let app = make(); await app.load(); await app.write("INVOICE", null, body);
@@ -539,12 +549,12 @@ test("lost installment link reuses opaque operation after reload", async () => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "PUT") { paths.push(url); if (first) { first = false; throw new Error("lost"); } return {ok: true, status: 204}; }
     if (url.startsWith("/api/installment-links/")) return {ok: false, status: 404};
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
     return new Promise(() => {});
   };
   function make() {
     const controls = new Map(); const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-    return vm.runInContext(source + "\n;({write: writeInstallmentLink, load: loadInstallments})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
+    return vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeInstallmentLink, load: loadInstallments})", testContext({document, URLSearchParams, TextEncoder, localStorage, navigator, fetch, crypto: {randomUUID: () => key, subtle: webcrypto.subtle}}));
   }
   const body = {planId: "synthetic-plan", partNumber: 1, transactionId: "synthetic-transaction", transactionRevision: 0};
   let app = make(); await app.load(); await app.write("PUT", null, body);
@@ -564,11 +574,11 @@ test("a pending link is not displayed as a confirmed or projected state", async 
   const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
   const plan = {id: "id", requestId: "req", name: "Synthetic", totalMinor: 100, count: 1, firstDate: "2024-01-31", active: true, revision: 0, parts: [{number: 1, amountMinor: 100, referenceDate: "2024-01-31", linkId: null}]};
   const fetch = async (url) => {
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: [plan]})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: [plan]})};
     if (url.startsWith("/api/installment-links/")) return {ok: false, status: 404};
     return new Promise(() => {});
   };
-  const load = vm.runInContext(source + "\n;loadInstallments", testContext({document, URLSearchParams, localStorage, fetch}));
+  const load = vm.runInContext(sourceWithLedger(owner) + "\n;loadInstallments", testContext({document, URLSearchParams, localStorage, fetch}));
   await load();
   assert.match(document.getElementById("installment-list").children[0].children[0].textContent, /estado não confirmado/);
 });
@@ -581,11 +591,11 @@ test("a canceled pending link is resolved by its durable receipt", async () => {
   const localStorage = {getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k)};
   const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
   const fetch = async (url) => {
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
     if (url.startsWith("/api/installment-links/")) return {ok: true, status: 200, json: async () => ({active: false, canceled: true})};
     return new Promise(() => {});
   };
-  const load = vm.runInContext(source + "\n;loadInstallments", testContext({document, URLSearchParams, localStorage, navigator, fetch}));
+  const load = vm.runInContext(sourceWithLedger(owner) + "\n;loadInstallments", testContext({document, URLSearchParams, localStorage, navigator, fetch}));
   await load();
   assert.equal(storage.size, 0);
   assert.equal(document.getElementById("installment-abort").hidden, true);
@@ -611,12 +621,12 @@ for (const changed of [false, true]) test(`lost installment creation ${changed ?
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") { created = true; throw new Error("synthetic lost response"); }
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: created ? [plan] : []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: created ? [plan] : []})};
     return new Promise(() => {});
   };
   const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
   const isolated = testContext({document: fakeDocument, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => key}});
-  const {write, load} = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", isolated);
+  const {write, load} = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeInstallment, load: loadInstallments})", isolated);
   await load();
   await write({name: "Compra", totalMinor: 100, count: 3, firstDate: "2024-01-31"});
   if (changed) fakeDocument.getElementById("installment-name").value = "Outro nome";
@@ -634,11 +644,11 @@ test("installment creation reuses its opaque key after reload without storing fi
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") { sentKeys.push(options.headers["Idempotency-Key"]); throw new Error("lost"); }
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
     return new Promise(() => {});
   };
   const navigator = {locks: {request: async (_name, options, callback) => (callback || options)({})}};
-  const make = () => vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document: fakeDocument, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => key}}));
+  const make = () => vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document: fakeDocument, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => key}}));
   let app = make(); await app.load();
   const payload = {name: "Synthetic purchase", totalMinor: 123, count: 3, firstDate: "2024-01-31"};
   await app.write(payload);
@@ -659,13 +669,13 @@ test("two tabs cannot send installment creations at the same time", async () => 
   const fakeFetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") { posts++; return new Promise((_resolve, reject) => { rejectWrite = reject; }); }
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
     return new Promise(() => {});
   };
   function make() {
     const controls = new Map();
     const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-    return vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
+    return vm.runInContext(sourceWithLedger("00000000-0000-4000-8000-000000000002") + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch: fakeFetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
   }
   const one = make(), two = make(); await one.load(); await two.load();
   const payload = {name: "Synthetic", totalMinor: 100, count: 2, firstDate: "2024-01-31"};
@@ -688,10 +698,10 @@ test("a stale confirmation cannot remove another tab's newer pending key", async
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") throw new Error("lost");
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: swapOnConfirmation ? [plan] : []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: swapOnConfirmation ? [plan] : []})};
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => oldKey}}));
+  const app = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => oldKey}}));
   await app.load(); await app.write({name: "Synthetic", totalMinor: 100, count: 1, firstDate: "2024-01-31"});
   swapOnConfirmation = true; await app.load();
   assert.equal(storage.get(storageKey), newKey);
@@ -707,10 +717,10 @@ test("a pending key removed by another tab is not reused for a new creation", as
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") { keys.push(options.headers["Idempotency-Key"]); throw new Error("lost"); }
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: owner, plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: owner, plans: []})};
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => ids.shift()}}));
+  const app = vm.runInContext(sourceWithLedger(owner) + "\n;({write: writeInstallment, load: loadInstallments})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => ids.shift()}}));
   await app.load(); await app.write({name: "First", totalMinor: 100, count: 1, firstDate: "2024-01-31"});
   storage.delete(`gastos-installment-pending:${owner}`);
   await app.write({name: "Second", totalMinor: 200, count: 1, firstDate: "2024-01-31"});
@@ -726,10 +736,10 @@ test("a definitely rejected new installment creation permits correction", async 
   const fetch = async (url, options = {}) => {
     if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
     if (options.method === "POST") { posts++; return {ok: false, status: 400}; }
-    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: testOwnerToken, ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
+    if (url === "/api/installment-plans") return {ok: true, json: async () => ({currency: "BRL", ownerToken: "00000000-0000-4000-8000-000000000002", plans: []})};
     return new Promise(() => {});
   };
-  const app = vm.runInContext(source + "\n;({write: writeInstallment, load: loadInstallments, payload: installmentPayload})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
+  const app = vm.runInContext(sourceWithLedger("00000000-0000-4000-8000-000000000002") + "\n;({write: writeInstallment, load: loadInstallments, payload: installmentPayload})", testContext({document, URLSearchParams, localStorage, navigator, fetch, crypto: {randomUUID: () => "00000000-0000-4000-8000-000000000001"}}));
   await app.load();
   document.getElementById("installment-name").value = "Synthetic"; document.getElementById("installment-total").value = "1,00";
   document.getElementById("installment-count").value = "2"; document.getElementById("installment-date").value = "9998-12-31";
@@ -755,7 +765,7 @@ test("recurrence toggle preserves an unfinished edit", async () => {
     fetch: async (url) => url.startsWith("/api/recurrences?")
       ? ({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, rules: [rule]})})
       : new Promise(() => {})});
-  const load = vm.runInContext(source + "\n;loadRecurrences", isolated);
+  const load = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;loadRecurrences", isolated);
   await load("2024-02");
   const row = fakeDocument.getElementById("recurrence-list").children[0];
   row.children[1].listeners.click();
@@ -790,7 +800,7 @@ for (const changed of [false, true]) test(`confirming an uncertain recurrence cr
     return new Promise(() => {});
   };
   const isolated = testContext({document: fakeDocument, URLSearchParams, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}});
-  const {write, load} = vm.runInContext(source + "\n;({write: writeRecurrence, load: loadRecurrences})", isolated);
+  const {write, load} = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;({write: writeRecurrence, load: loadRecurrences})", isolated);
   await write(null, {name: "Aluguel", kind: "EXPENSE", amountMinor: 1000, day: 31, startMonth: "2024-01", endMonth: null});
   if (changed) fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
   await load("2024-02");
@@ -1621,7 +1631,7 @@ test("CSV preview response cannot confirm edited text or survive logout", async 
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({logout: showLogin})`, isolated);
   document.getElementById("csv-input").value = "synthetic";
   const pending = document.getElementById("csv-preview").listeners.click();
-  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => release);
   app.logout();
   release({ok: true, json: async () => [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, kind: "EXPENSE", state: "NEW"}]});
   await pending;
@@ -1734,7 +1744,7 @@ test("uncertain account rename hides transfer labels and blocks old refresh", as
   };
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}'; ({change: changeAccount, load: loadTransfers})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   const pending = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
-  while (!resolveWrite) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => resolveWrite);
   await app.load(); assert.equal(reads, 0);
   resolveWrite(new Error("lost")); await pending; await app.load();
   assert.equal(reads, 0); assert.match(document.getElementById("transfer-status").textContent, /indisponíveis/);
@@ -1803,7 +1813,7 @@ test("logout during account CSRF leaves only commitment and sends no write", asy
   const fetch = async (url, options = {}) => { if (url === "/api/csrf") return new Promise((resolve) => { finishCsrf = resolve; }); if (options.method === "PUT") writes++; return new Promise(() => {}); };
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch}));
   const pending = app.write("ACCOUNT_CREATE", {action: "ACCOUNT_CREATE", name: "synthetic", kind: "ACCOUNT"});
-  while (!finishCsrf) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => finishCsrf);
   app.logout(); finishCsrf({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await assert.rejects(pending, /Sessão alterada/);
   assert.equal(writes, 0); assert.equal(storage.size, 0);
 });
@@ -1822,7 +1832,7 @@ test("account read started before lost edit cannot restore stale names", async (
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({read: loadAccounts, change: changeAccount})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   const read = app.read();
   const write = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
-  while (!failWrite) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => failWrite);
   failWrite(new Error("lost")); await write;
   finishRead({ok: true, json: async () => [{id: "a", name: "old", kind: "ACCOUNT", balanceStatus: "UNKNOWN", balanceMinor: null, balanceDate: null, currency: "BRL", balanceRevision: 0, metadataRevision: 0}]});
   await read; assert.equal(document.getElementById("account-list").children.length, 0);
@@ -1842,7 +1852,7 @@ test("transfer read started before lost account edit cannot restore stale names"
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({read: loadTransfers, change: changeAccount})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   const read = app.read();
   const write = app.change("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: "synthetic", revision: 0, name: "new", kind: "ACCOUNT"});
-  while (!failWrite) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => failWrite);
   failWrite(new Error("lost")); await write;
   finishRead({ok: true, json: async () => ({candidates: [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, accountName: "old", revision: 0}], links: [], moreCandidates: false, moreLinks: false})});
   await read; assert.equal(document.getElementById("transfer-first").children.length, 0);
@@ -1883,7 +1893,7 @@ test("logout after account commitment preserves pending and prevents write", asy
   };
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({write: writeLedgerOperation, logout: showLogin})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch}));
   const pending = app.write("ACCOUNT_CREATE", {action: "ACCOUNT_CREATE", name: "synthetic", kind: "ACCOUNT"});
-  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => release);
   app.logout(); release({ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})}); await pending;
   assert.equal(writes, 0); assert.equal(storage.size, 1); assert.ok(![...storage.values()][0].includes("synthetic"));
 });
@@ -1977,6 +1987,461 @@ for (const action of ["REFUND_CREATE", "REFUND_DELETE"]) test(`lost ${action} hi
   await a.app.load(); assert.equal(a.document.getElementById("expenses").textContent, "- R$ 0,60");
 });
 
+function refundSelectionApp(page, overrides = {}) {
+  let ready = false;
+  const controls = new Map(), requests = [];
+  function element() {
+    return {
+      value: "", hidden: false, disabled: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; },
+      append(...children) { this.children.push(...children); },
+      setAttribute() {}, reset() {}, focus() {}, querySelector() { return {disabled: false}; }
+    };
+  }
+  const document = {
+    getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { return element(); }
+  };
+  const fetch = async (url, options = {}) => {
+    if (!url.startsWith("/api/refunds/candidates?")) {
+      if (ready && overrides.fetch) return overrides.fetch(url, options);
+      return new Promise(() => {});
+    }
+    requests.push({url, context: options.headers?.["X-Ledger-Context"]});
+    return page(requests.length);
+  };
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}'; authenticated = true;
+    ({load: loadRefundCandidates, month: loadMonth, logout: showLogin, pending: hideLedgerUntilResolved,
+      write: writeLedgerOperation, owner: () => ledgerOwnerToken, aux: fetchLedger, categories: loadCategories,
+      session: (id) => { authenticated = true; ledgerOwnerToken = invoiceOwnerToken = installmentOwnerToken = id; },
+      installments: loadInstallments, invoices: loadInvoices,
+      finance: writeFinance, purchase: writeInstallment, link: writeInstallmentLink})`,
+    testContext({...overrides, document, fetch, URLSearchParams, TextEncoder}));
+  ready = true;
+  const control = (name) => document.getElementById("refund-" + name);
+  const select = (id) => { control("original").value = id; control("original").listeners.change(); };
+  return {app, control, select, requests, document};
+}
+
+function refundRows() {
+  const prefix = "Despesa de teste " + "x".repeat(76);
+  return [
+    {id: "00000000-0000-4000-8000-000000000001", date: "2026-12-02", description: prefix + " A <teste>",
+      kind: "EXPENSE", amountMinor: 10000, refundedMinor: 2525, revision: 0},
+    {id: "00000000-0000-4000-8000-000000000002", date: "2026-12-03", description: prefix + " B",
+      kind: "CARD_PURCHASE", amountMinor: 123456, refundedMinor: 123455, revision: 3}
+  ];
+}
+
+test("refund selection shows full text and exact original, refunded and available cents", async () => {
+  const rows = refundRows();
+  const {app, control, select, requests} = refundSelectionApp(() => ({ok: true, json: async () => ({candidates: rows, more: false})}));
+  await app.load();
+  assert.equal(requests[0].context, testOwnerToken);
+  assert.equal(control("selection").hidden, true);
+  control("amount").listeners.input();
+  assert.equal(control("submit").disabled, true);
+  select(rows[0].id);
+  assert.equal(control("selection").hidden, false);
+  assert.equal(control("selection-description").textContent, rows[0].description);
+  assert.equal(control("selection-date").textContent, "02/12/2026");
+  assert.equal(control("selection-original").textContent, "R$ 100,00");
+  assert.equal(control("selection-refunded").textContent, "R$ 25,25");
+  assert.equal(control("selection-available").textContent, "R$ 74,75");
+  select(rows[1].id);
+  assert.equal(control("selection-description").textContent, rows[1].description);
+  assert.equal(control("selection-date").textContent, "03/12/2026");
+  assert.equal(control("selection-original").textContent, "R$ 1.234,56");
+  assert.equal(control("selection-refunded").textContent, "R$ 1.234,55");
+  assert.equal(control("selection-available").textContent, "R$ 0,01");
+  select("");
+  assert.equal(control("selection").hidden, true);
+  assert.equal(control("submit").disabled, true);
+  for (const field of ["description", "date", "original", "refunded", "available", "kind", "reference"]) {
+    assert.equal(control("selection-" + field).textContent, "");
+  }
+});
+
+test("refund selection clears before pagination, rejects incomplete or duplicate data, and forgets old totals", async () => {
+  let finish;
+  const rows = refundRows();
+  const {app, control, select} = refundSelectionApp((attempt) => {
+    if (attempt === 2) return new Promise((resolve) => { finish = resolve; });
+    const result = attempt === 1 ? rows : attempt === 3 ? [rows[0], rows[0]]
+      : [{...rows[0], refundedMinor: 4000}];
+    return {ok: true, json: async () => ({candidates: result, more: true})};
+  });
+  await app.load(); select(rows[0].id);
+  control("next").listeners.click();
+  assert.equal(control("selection").hidden, true);
+  assert.equal(control("original").children.length, 0);
+  finish({ok: true, json: async () => ({candidates: [rows[0], {...rows[1], amountMinor: null}], more: false})});
+  await new Promise((resolve) => setImmediate(resolve));
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) await app.load();
+    assert.equal(control("original").children.length, 0);
+    control("amount").listeners.input();
+    assert.equal(control("submit").disabled, true);
+    assert.equal(control("selection-description").textContent, "");
+  }
+  await app.load();
+  assert.equal(control("selection").hidden, true);
+  select(rows[0].id);
+  assert.equal(control("selection-available").textContent, "R$ 60,00");
+  app.pending();
+  assert.equal(control("selection-description").textContent, "");
+  assert.equal(control("selection").hidden, true);
+});
+
+test("refund selection cannot reappear after logout or a different ledger context", async () => {
+  const rows = refundRows();
+  for (const change of ["logout", "different"]) {
+    let finish;
+    const {app, control, select} = refundSelectionApp((attempt) => {
+      if (attempt === 1) return {ok: true, json: async () => ({candidates: rows, more: true})};
+      if (change === "different") return {ok: false, status: 412};
+      return {ok: true, json: async () => new Promise((resolve) => { finish = resolve; })};
+    });
+    await app.load(); select(rows[0].id);
+    const pending = app.load();
+    if (change === "logout") {
+      await new Promise((resolve) => setImmediate(resolve));
+      app.logout();
+      finish({candidates: rows, more: false});
+    }
+    await pending;
+    assert.equal(control("original").children.length, 0);
+    assert.equal(control("selection").hidden, true);
+    assert.equal(control("selection-description").textContent, "");
+    assert.equal(control("submit").disabled, true);
+  }
+});
+
+test("refund draft is discarded if the month comes from a different signed-in user", async () => {
+  const rows = refundRows();
+  const {app, control, select, document, requests} = refundSelectionApp(
+    () => ({ok: true, json: async () => ({candidates: rows, more: false})}),
+    {fetch: async (url) => {
+      if (!url.startsWith("/api/transactions?")) return new Promise(() => {});
+      return {ok: true, json: async () => ({month: "2026-12", currency: "BRL", ownerToken: rows[1].id,
+        expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
+    }});
+  document.getElementById("month").value = "2026-12";
+  await app.load(); select(rows[0].id);
+  control("date").value = "2026-12-05"; control("amount").value = "10,00"; control("amount").listeners.input();
+  assert.equal(control("submit").disabled, false);
+  await app.month();
+  assert.equal(app.owner(), null);
+  assert.equal(requests.length, 1);
+  assert.equal(control("date").value, "");
+  assert.equal(control("amount").value, "");
+  assert.equal(control("submit").disabled, true);
+  assert.equal(control("selection").hidden, true);
+  assert.match(document.getElementById("login-message").textContent, /sessão mudou/i);
+});
+
+test("refund selection distinguishes otherwise identical expenses and card purchases", async () => {
+  const [a, b] = refundRows();
+  const candidates = [a, {...a, id: b.id, kind: b.kind}];
+  const {app, control, select} = refundSelectionApp(() => ({ok: true, json: async () => ({candidates, more: false})}));
+  await app.load();
+  for (const [index, kind] of ["Despesa", "Compra no cartão"].entries()) {
+    select(candidates[index].id);
+    assert.equal(control("selection-kind").textContent, kind);
+    assert.equal(control("selection-reference").textContent, candidates[index].id);
+    assert.ok(control("original").children[index + 1].textContent.includes(kind));
+  }
+});
+
+test("refund selection uses a persistent live region before the fields and wraps the history", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
+  const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
+  assert.match(html, /id="refund-original"[^>]+aria-describedby="refund-selection-status"/);
+  assert.match(html, /id="refund-selection-status" role="status" aria-atomic="true">\s*<div[^>]+id="refund-selection" hidden>/);
+  assert.ok(html.indexOf('id="refund-selection"') < html.indexOf('id="refund-date"'));
+  assert.match(styles, /#refund-list li span\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
+function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
+  const sent = [];
+  const localStorage = {
+    getItem: (k) => storage.get(k) || null,
+    setItem: (k, v) => storage.set(k, v),
+    removeItem: (k) => storage.delete(k)
+  };
+  const app = refundSelectionApp(() => ({ok: true, json: async () => ({candidates: refundRows(), more: false})}), {
+    customAccountCommitment: true, localStorage, ...extra,
+    fetch: async (url, options) => {
+      if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+      sent.push({url, method: options.method, context: options.headers?.["X-Ledger-Context"], csrf: options.headers?.["X-CSRF"]});
+      if (url.includes("/refund-commitment?")) {
+        return {ok: true, json: async () => ({commitment: "a".repeat(96)})};
+      }
+      if (url.startsWith("/api/transactions?")) {
+        return {ok: true, json: async () => ({month: "2026-12", currency: "BRL", ownerToken: testOwnerToken,
+          expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
+      }
+      return handler(url, options);
+    }
+  });
+  app.document.getElementById("month").value = "2026-12";
+  app.document.getElementById("category-recovery").hidden = true;
+  return {...app, sent, storage};
+}
+
+const testRefund = {action: "REFUND_CREATE", originalId: refundRows()[0].id, revision: 0, date: "2026-12-04", amountMinor: 1};
+
+test("ledger context keeps a lost refund until its owner recovers the receipt", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const a = ledgerSessionApp(async (url, options) => {
+    if (url.endsWith("/refund")) throw new Error("lost");
+    if (url.endsWith("/cancel")) {
+      return options.headers["X-Ledger-Context"] === testOwnerToken ? {ok: false, status: 412} : {ok: true, status: 204};
+    }
+    return new Promise(() => {});
+  });
+  assert.equal(await a.app.write(testRefund.action, testRefund), false);
+  const saved = a.storage.get(key);
+  assert.match(saved, /^REFUND_CREATE:/);
+  await a.document.getElementById("ledger-cancel-pending").listeners.click();
+  assert.equal(a.storage.get(key), saved);
+  assert.equal(a.app.owner(), null);
+  assert.match(a.document.getElementById("login-message").textContent, /sessão mudou/i);
+  assert.equal(a.sent.length, 3);
+  for (const request of a.sent) {
+    assert.equal(request.context, testOwnerToken);
+    assert.equal(request.csrf, "synthetic");
+  }
+  const back = ledgerSessionApp(async (url) => url.startsWith("/api/ledger-operations/")
+    ? {ok: true, json: async () => ({status: "APPLIED", action: testRefund.action})}
+    : new Promise(() => {}), a.storage);
+  await back.app.month();
+  assert.equal(back.storage.size, 0);
+  assert.equal(back.sent.filter((request) => request.method === "PUT").length, 0);
+  assert.ok(back.sent.some((request) => request.url.startsWith("/api/ledger-operations/")));
+  assert.ok(back.sent.every((request) => request.context === testOwnerToken));
+  assert.match(back.document.getElementById("form-message").textContent, /anterior confirmada/i);
+});
+
+for (const changedAt of ["write", "cancel", "receipt"]) {
+  test(`ledger context preserves the original operation on session change at ${changedAt}`, async () => {
+    const a = ledgerSessionApp(async (url) => {
+      if (url.endsWith("/refund")) {
+        if (changedAt === "receipt") throw new Error("lost");
+        return {ok: false, status: changedAt === "write" ? 412 : 409};
+      }
+      if (url.startsWith("/api/ledger-operations/")) return {ok: false, status: 412};
+      return new Promise(() => {});
+    });
+    assert.equal(await a.app.write(testRefund.action, testRefund), false);
+    if (changedAt === "receipt") await a.app.month();
+    assert.equal(a.app.owner(), null);
+    assert.equal(a.storage.size, 1);
+    assert.equal(a.sent.filter(({url}) => url.endsWith("/cancel")).length, changedAt === "cancel" ? 1 : 0);
+    assert.ok(a.sent.every((request) => request.context === testOwnerToken));
+  });
+}
+
+test("ledger context does not reuse an old payload if a lock resolves after logout", async () => {
+  let run;
+  const navigator = {locks: {request: (_key, _options, callback) => new Promise((resolve, reject) => {
+    run = () => callback({}).then(resolve, reject);
+  })}};
+  const a = ledgerSessionApp(async () => ({ok: true, status: 204}), new Map(), {navigator});
+  const pending = a.app.write(testRefund.action, testRefund);
+  a.app.logout();
+  await run();
+  assert.equal(await pending, false);
+  assert.deepEqual(a.sent, []);
+  assert.equal(a.storage.size, 0);
+});
+
+test("ledger context keeps the panel closed if the first month fails after login", async () => {
+  const sent = [];
+  const a = refundSelectionApp(() => ({}), {fetch: async (url) => {
+    sent.push(url);
+    if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+    if (url === "/login") return {ok: true, status: 204};
+    return {ok: false, status: 500};
+  }});
+  a.app.logout();
+  await a.document.getElementById("login-form").listeners.submit({preventDefault() {}});
+  assert.equal(a.app.owner(), null);
+  assert.equal(a.document.getElementById("app-view").hidden, true);
+  assert.equal(a.document.getElementById("login-view").hidden, false);
+  assert.match(a.document.getElementById("login-message").textContent, /carregar/);
+  assert.ok(sent.some((url) => url.startsWith("/api/transactions?")));
+  await assert.rejects(a.app.aux("/api/recurrences", {method: "POST"}));
+  await assert.rejects(a.app.aux("/api/categories", {cache: "no-store"}));
+  assert.ok(!sent.includes("/api/recurrences") && !sent.includes("/api/categories"));
+});
+
+test("ledger context removes previous category names on session change and failed refresh", async () => {
+  let fail = false;
+  const a = ledgerSessionApp(async (url) => {
+    if (url === "/api/categories") {
+      if (fail) return {ok: false, status: 500};
+      return {ok: true, json: async () => [{id: "synthetic-owner-a", name: "Só do primeiro usuário", parentId: null}]};
+    }
+    return {ok: false, status: 412};
+  });
+  const options = () => a.document.getElementById("category-parent").children.map((e) => e.textContent);
+  await a.app.categories();
+  assert.ok(options().includes("Só do primeiro usuário"));
+  fail = true;
+  await a.app.categories();
+  assert.ok(!options().includes("Só do primeiro usuário"));
+  fail = false;
+  await a.app.categories();
+  assert.ok(options().includes("Só do primeiro usuário"));
+  await a.app.aux("/api/accounts", {cache: "no-store"});
+  assert.equal(a.app.owner(), null);
+  assert.ok(!options().includes("Só do primeiro usuário"));
+});
+
+for (const action of ["purchase", "card", "link", "cancelCard", "cancelLink", "cancelLedger"]) {
+  test(`ledger context ignores an old ${action} callback after login as another user`, async () => {
+    let resume;
+    const navigator = {locks: {request: (_name, _options, callback) => new Promise((resolve, reject) => {
+      resume = () => callback({}).then(resolve, reject);
+    })}};
+    const later = refundRows()[1].id, id = refundRows()[0].id;
+    const otherKeys = new Map([
+      ["gastos-finance-operation:" + later, "CARD:" + id + ":" + "a".repeat(64)],
+      ["gastos-installment-link:" + later, "PUT:" + id + ":" + "b".repeat(64)],
+      ["gastos-ledger-operation:" + later, "DELETE:" + id + ":" + "c".repeat(64)]
+    ]);
+    const storage = action.startsWith("cancel") ? new Map(otherKeys) : new Map();
+    const a = ledgerSessionApp(async () => ({ok: false, status: 500}), storage, {navigator});
+    a.app.session(testOwnerToken);
+    const actions = {
+      purchase: () => a.app.purchase({name: "synthetic", count: 2, totalMinor: 1000, firstDate: "2026-12-01"}),
+      card: () => a.app.finance("CARD", null, {name: "synthetic"}),
+      link: () => a.app.link("PUT", null, {planId: id, partNumber: 1, transactionId: id, transactionRevision: 0}),
+      cancelCard: () => a.document.getElementById("invoice-cancel-pending").listeners.click(),
+      cancelLink: () => a.document.getElementById("installment-abort").listeners.click(),
+      cancelLedger: () => a.document.getElementById("ledger-cancel-pending").listeners.click()
+    };
+    const pending = actions[action]();
+    assert.equal(typeof resume, "function");
+    a.app.logout();
+    a.app.session(later);
+    await resume();
+    await pending;
+    assert.deepEqual(a.sent, []);
+    assert.deepEqual(a.storage, action.startsWith("cancel") ? otherKeys : new Map());
+  });
+}
+
+for (const area of ["installments", "invoices"]) {
+  test(`ledger context rejects a delayed ${area} receipt after another owner signs in`, async () => {
+    let resume;
+    const navigator = {locks: {request: (_name, callback) => new Promise((resolve, reject) => {
+      resume = () => callback({}).then(resolve, reject);
+    })}};
+    const isCard = area === "invoices";
+    const id = refundRows()[0].id;
+    const key = (isCard ? "gastos-finance-operation:" : "gastos-installment-link:") + testOwnerToken;
+    const pending = (isCard ? "CARD:" : "PUT:") + id + ":" + "a".repeat(64);
+    const plan = {id, requestId: id, name: "Primeiro dono", totalMinor: 100, count: 1, firstDate: "2026-12-02",
+      active: true, revision: 0, parts: [{number: 1, amountMinor: 100, referenceDate: "2026-12-02", linkId: null}]};
+    const a = ledgerSessionApp(async (url) => {
+      if (url === "/api/installment-plans") return {ok: true, json: async () => ({
+        currency: "BRL", ownerToken: testOwnerToken, plans: [plan]})};
+      if (url === "/api/manual-invoices") return {ok: true, json: async () => ({
+        currency: "BRL", ownerToken: testOwnerToken, cards: [{id, name: plan.name}], invoices: []})};
+      return {ok: true, json: async () => ({status: "CARD"})};
+    }, new Map([[key, pending]]), {navigator});
+    const request = a.app[area]();
+    await waitForTestCallback(() => resume);
+    a.app.logout();
+    a.app.session(refundRows()[1].id);
+    await resume(); await request;
+    assert.equal(a.storage.get(key), pending);
+    assert.equal(a.document.getElementById(isCard ? "invoice-card" : "installment-list").children.length, 0);
+  });
+}
+
+test("ledger context prevents a lost category parent from becoming a top-level write", async () => {
+  let fail = false;
+  const a = ledgerSessionApp(async (url) => {
+    if (url === "/api/categories" && !fail) return {ok: true, json: async () => [
+      {id: "root", name: "Principal de teste", parentId: null}]};
+    return {ok: false, status: 500};
+  });
+  await a.app.categories();
+  const parent = a.document.getElementById("category-parent");
+  parent.value = "root";
+  a.document.getElementById("category-name").value = "Subcategoria";
+  fail = true;
+  await a.app.categories();
+  assert.equal(parent.disabled, true);
+  await a.document.getElementById("category-form").listeners.submit({preventDefault() {}});
+  assert.equal(a.sent.filter((r) => r.method === "PUT").length, 0);
+  assert.match(a.document.getElementById("category-message").textContent, /atualize/i);
+  fail = false;
+  await a.app.categories();
+  assert.equal(parent.disabled, false);
+  assert.equal(parent.value, "root");
+});
+
+test("ledger context keeps an unreserved category pending until confirmed cancellation", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "CATEGORY_CREATE:" + refundRows()[0].id + ":" + "a".repeat(96);
+  const a = ledgerSessionApp(async (url) => {
+    if (url.endsWith("/cancel")) return {ok: true, status: 204};
+    if (url.startsWith("/api/ledger-operations/")) return {ok: false, status: 404};
+    return new Promise(() => {});
+  }, new Map([[key, pending]]));
+  const field = (id) => a.document.getElementById(id);
+  field("category-name").value = "Subcategoria";
+  await a.app.month();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(field("category-recovery").hidden, false);
+  assert.equal(field("category-recovery-retry").disabled, true);
+  assert.match(field("category-recovery-status").textContent, /Cancelar operação não confirmada/);
+  assert.match(field("category-recovery-status").textContent, /confirmação/);
+  assert.doesNotMatch(field("form-message").textContent, /Repita os mesmos dados/);
+  await field("category-form").listeners.submit({preventDefault() {}});
+  assert.match(field("category-message").textContent, /Retomar categoria/);
+  assert.equal(a.storage.get(key), pending);
+  assert.equal(a.sent.filter((r) => r.method === "PUT").length, 0);
+  assert.equal(field("ledger-cancel-pending").hidden, false);
+  await field("ledger-cancel-pending").listeners.click();
+  assert.equal(a.storage.has(key), false);
+  assert.equal(field("category-name").value, "Subcategoria");
+  assert.equal(field("category-recovery").hidden, true);
+});
+
+test("ledger context restarts incomplete startup when another tab resolves the pending receipt", async () => {
+  const callbacks = [];
+  const window = {addEventListener(type, cb) { if (type === "storage") callbacks.push(cb); }};
+  const id = refundRows()[0].id;
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "DELETE:" + id + ":" + "c".repeat(64);
+  let release, receipts = 0;
+  const a = ledgerSessionApp(async (url) => {
+    if (!url.startsWith("/api/ledger-operations/")) return new Promise(() => {});
+    receipts++;
+    if (receipts === 1) return new Promise((resolve) => { release = resolve; });
+    return {ok: true, json: async () => ({status: "APPLIED", action: "DELETE"})};
+  }, new Map([[key, pending]]), {window});
+  a.app.logout();
+  a.document.getElementById("login-view").hidden = true;
+  const boot = a.app.month();
+  await waitForTestCallback(() => release);
+  a.storage.delete(key);
+  for (const cb of callbacks) cb({key, oldValue: pending, newValue: null});
+  release({ok: false, status: 404});
+  await boot;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(receipts, 2);
+  assert.equal(a.document.getElementById("app-view").hidden, false);
+  assert.equal(a.document.getElementById("login-view").hidden, true);
+  assert.equal(a.document.getElementById("expenses").textContent, "R$ 0,00");
+});
+
 test("refund history distinguishes a voided record from a current refund", () => {
   const controls = new Map();
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
@@ -2017,7 +2482,7 @@ for (const mode of ["window", "logout", "pending"]) test(`late evolution respons
   };
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution, logout: showLogin, write: writeLedgerOperation})`, testContext({document, URLSearchParams, TextEncoder, localStorage, fetch, crypto: {randomUUID: () => id, subtle: webcrypto.subtle}}));
   document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-01";
-  const pending = app.load(); while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  const pending = app.load(); await waitForTestCallback(() => finish);
   if (mode === "window") { document.getElementById("evolution-end").value = "2026-02"; document.getElementById("evolution-end").listeners.input(); }
   if (mode === "logout") app.logout();
   if (mode === "pending") await app.write("REFUND_CREATE", {action: "REFUND_CREATE", originalId: id, revision: 0, date: "2026-01-01", amountMinor: 60});
@@ -2062,7 +2527,7 @@ for (const failed of [false, true]) test(`superseded ledger refresh ends evoluti
   const fetch = async (url) => url.startsWith("/api/evolution?") ? new Promise((resolve, reject) => { finish = failed ? () => reject(new Error("offline")) : resolve; }) : new Promise(() => {});
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution, bump: () => requestVersion++})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-01";
-  const pending = app.load(); while (!finish) await new Promise((resolve) => setImmediate(resolve));
+  const pending = app.load(); await waitForTestCallback(() => finish);
   app.bump(); finish({ok: true, json: async () => ({})}); await pending;
   assert.match(document.getElementById("evolution-status").textContent, /não confirmada/); assert.equal(document.getElementById("evolution-list").children.length, 0);
 });

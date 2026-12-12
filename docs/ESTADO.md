@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Estorno e troca de usuário entre abas em 12/12/2026
+
+Na [GAST-13](https://tjprojects.atlassian.net/browse/GAST-13), o resumo junto ao seletor mantém a descrição inteira, a referência e os três valores do original escolhido. A prova com duas descrições longas distinguiu o sufixo correto pelo teclado. Com R$ 99,99 já estornados de R$ 100,00, o ensaio recusou excesso, registrou R$ 0,01 e conferiu recarga e reversão. No navegador de 360 × 800, o conteúdo do histórico passou de 521 para 345 px. Não foram usados aparelho físico nem leitor de tela.
+
+Na [GAST-14](https://tjprojects.atlassian.net/browse/GAST-14), a sessão autenticada continua determinando o dono. A [verificação de contexto](ARCHITECTURE.md#troca-de-usuário-entre-abas) impede que a nova sessão receba consultas, escritas e cancelamentos solicitados pela aba antiga. Os testes reproduziram respostas atrasadas após a entrada de outro usuário, inclusive na recuperação de parcelas e faturas. Os campos de categoria não permitem substituir uma subcategoria por uma raiz se a lista falhar. Sem reserva, a interface preserva a pendência e orienta aguardar o cancelamento antes de começar de novo.
+
+No aplicativo local, com estorno e categoria fictícios preenchidos, a rotação do contexto no PostgreSQL descartável fez a próxima consulta voltar ao login sem exibir o painel anterior. Após nova entrada, data, valor, original e categoria principal estavam limpos. A sessão foi encerrada, o processo de teste foi desligado e o banco foi descartado. A revisão local independente não deixou bloqueios. Os clientes sem cabeçalho e a primeira consulta têm os limites descritos na arquitetura.
+
+As oito mutações de `LedgerContextGuard` foram detectadas. O [portão conjunto](#exclusão-após-muitas-edições-em-12122026) inclui a correção de exclusão em `6567e05`. A próxima verificação é o PR das três tarefas para `docs/fundacao`. As GAST-18 e GAST-19 tratam em separado de transações com fotografia antiga no diário. Contas reais, agenda, fila e publicação recorrente continuam desativadas.
+
 ## Exclusão após muitas edições em 12/12/2026
 
 A [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) corrige a exclusão por recibo. A comparação de dois objetos `Long` recusava com 409 uma revisão válida fora da faixa de valores habitualmente reutilizados pelo Java. A ação compara o valor integral de 64 bits. Os testes cobrem revisões 128 e 4.294.967.424, revisão obsoleta, outro dono e repetição sem uma segunda exclusão.

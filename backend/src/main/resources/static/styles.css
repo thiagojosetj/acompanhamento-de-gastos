@@ -16,4 +16,42 @@
   text-decoration: none;
 }
 
+.refund-reference { margin-top: 5px; font-size: 12px; color: #4a6756; }
+#refund-selection-reference { font-variant-numeric: tabular-nums; }
+#refund-list { padding: 0; margin: 12px 0 0; list-style: none; }
+#refund-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  border-top: 1px solid #e0e8e0;
+  padding: 12px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+#refund-list li span { overflow-wrap: anywhere; }
+#refund-list button { justify-self: start; padding: 8px 0; }
+.refund-controls { grid-template-columns: minmax(0, 1fr); }
+.refund-selection {
+  margin: 2px 0 4px;
+  padding: 14px;
+  border: 1px solid #dbe8df;
+  border-radius: 10px;
+  background: #f5f9f5;
+  color: #344d3d;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.refund-selection-heading, .refund-selection dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3px 12px;
+}
+.refund-selection-heading { color: #4a6756; font-size: 12px; }
+#refund-selection-description { display: block; margin-top: 5px; font-size: 14px; }
+.refund-selection dl { display: grid; gap: 6px; margin: 12px 0 0; }
+.refund-selection dd { margin: 0 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 650; }
+.refund-available { padding-top: 8px; border-top: 1px solid #d5e5d9; color: #215e41; font-weight: 700; }
 .report-controls,.refund-controls{display:grid;gap:8px;margin-top:16px;max-width:100%}.report-controls label,.refund-controls label{font-size:12px;font-weight:700;color:#4c5d52}.report-controls input,.refund-controls input,.refund-controls select{width:100%;min-width:0;max-width:100%;border:1px solid #e0e8e0;border-radius:8px;padding:10px;background:#fff;color:#34463a}.refund-controls small{color:#718a7c;font-size:12px}.refund-controls button,.report-controls button{justify-self:start;max-width:100%}
