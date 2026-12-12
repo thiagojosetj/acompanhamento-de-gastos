@@ -81,7 +81,7 @@ public class LedgerOperationController {
         } else {
             var versions = jdbc.query("SELECT revision FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE", (rs, row) -> rs.getLong(1), owner, input.targetId());
             if (versions.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-            if (versions.get(0) != input.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            if (!input.revision().equals(versions.get(0))) throw new ResponseStatusException(HttpStatus.CONFLICT);
             if (!ledger.delete(input.targetId(), owner)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         jdbc.update("INSERT INTO ledger_operations (owner_id, id, status, action, transaction_id, payload) VALUES (?, ?, 'APPLIED', ?, ?, jsonb_build_object('action', ?::text, 'target', ?::text, 'revision', ?::bigint, 'date', ?::text, 'description', ?::text, 'amount', ?::bigint, 'kind', ?::text))",

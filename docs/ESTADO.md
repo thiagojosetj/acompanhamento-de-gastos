@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Exclusão após muitas edições em 12/12/2026
+
+A [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) corrige a exclusão por recibo. A comparação de dois objetos `Long` recusava com 409 uma revisão válida fora da faixa de valores habitualmente reutilizados pelo Java. A ação compara o valor integral de 64 bits. Os testes cobrem revisões 128 e 4.294.967.424, revisão obsoleta, outro dono e repetição sem uma segunda exclusão.
+
+No navegador em 360 × 800, a exclusão de R$ 0,88 na revisão 128 foi confirmada uma vez. O lançamento permaneceu ausente após recarregar, o total sintético caiu de R$ 75,64 para R$ 74,76 e o PostgreSQL descartável registrou uma única exclusão lógica.
+
+Na branch `codex/revisao-exclusao-estorno`, o portão conjunto das GAST-12, GAST-13 e GAST-14 passou com `pwsh -NoProfile -File scripts/verify.ps1`. Foram 336 testes Java, 144 JavaScript, 15 verificações de prontidão, três provas de backup sintético, PMD e build. Os 125 arquivos conferiram por hash e não houve falhas nem testes pulados. O XML do PIT registrou 1.917 mutações, com 1.656 KILLED, sete TIMED_OUT, 204 SURVIVED e 50 NO_COVERAGE. Houve cinco timeouts em categorias e dois no cliente sandbox.
+
+O PIT detectou a inversão da comparação da revisão. Em `LedgerOperationController`, 83 mutações foram detectadas. Sobreviveram cinco mudanças nos limites de validação da entrada, a remoção da verificação de outras reservas e a substituição do retorno de uma consulta de recibo. As provas adicionais desses caminhos estão em preparação na [GAST-19](https://tjprojects.atlassian.net/browse/GAST-19).
+
 ## Histórico de item sintético em 12/12/2026
 
 Na [GAST-10](https://tjprojects.atlassian.net/browse/GAST-10), os cinco testes iniciais reproduziram leitura obsoleta nos dois fluxos, reaproveitamento de evidência e decisão anteriores e repetição sem proveniência. A [V33](DATABASE.md#v33--gerações-de-item-sintético) registra a geração e o histórico. A revisão independente revelou também um desvio na entrada genérica de lotes e o vencimento de autorização ao salvar o vínculo inicial. Os dois casos falharam antes da correção e passaram depois. A primeira rodada ampliada passou em 132 testes e PMD. A revisão seguinte levou a três provas negativas em `REPEATABLE READ`. Uma transação antiga podia ignorar a criação de um vínculo, uma revogação ou uma nova divergência. As gravações de lote e as decisões passaram a exigir o isolamento padrão `READ COMMITTED` e a conferir o estado após a espera pela fonte.
@@ -16,7 +26,7 @@ A execução final de `pwsh -NoProfile -File scripts/verify.ps1` passou com 331 
 
 As 26 mutações em `SyntheticBindings` e as 11 em `SyntheticPersonalFlow` foram detectadas, assim como as verificações de expiração e autorização reforçadas após o primeiro portão. Nos serviços e repositórios alterados, sobreviveram substituições do valor de linhas usadas apenas para conferir presença ou quantidade. Em `LocalConsentRepository`, sobreviveram também o limite da revisão inicial e o retorno de `saveCapture`, fora da mudança da V33. O retorno para argumentos inválidos de `lockForBatch` e a representação de `RejectionState` ficaram sem cobertura. O portão não demonstra consentimento bancário, histórico anterior à V33 ou integração real.
 
-A próxima verificação desta entrega é o PR contra `docs/fundacao`. Os ensaios de exclusão, de estorno e de troca de sessão das GAST-12 a GAST-14 estão separados deste código. A [GAST-15](https://tjprojects.atlassian.net/browse/GAST-15) e a [GAST-17](https://tjprojects.atlassian.net/browse/GAST-17) tratam de recibos e da revisão do lançamento escolhido antes da futura interface. A [GAST-16](https://tjprojects.atlassian.net/browse/GAST-16) trata das consultas paginadas. Continuar apenas com dados fictícios, agenda e fila desativadas.
+O [PR #4](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/4) integrou `e4c8144` em `docs/fundacao`. Conferi os 23 arquivos do diff remoto, o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/48994995274/job/150697959867) aprovado e a ausência de comentários ou revisões pendentes. O [merge `c2ed5cb`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/c2ed5cb21baa50e528ca640c8f3a0612977e9038) manteve os pais esperados e a árvore revisada. Os ensaios de exclusão, de estorno e de troca de sessão das GAST-12 a GAST-14 estão separados deste código. A [GAST-15](https://tjprojects.atlassian.net/browse/GAST-15) e a [GAST-17](https://tjprojects.atlassian.net/browse/GAST-17) tratam de recibos e da revisão do lançamento escolhido antes da futura interface. A [GAST-16](https://tjprojects.atlassian.net/browse/GAST-16) trata das consultas paginadas. Continuar apenas com dados fictícios, agenda e fila desativadas.
 
 ## Portão conjunto da GAST-9 e da GAST-11
 

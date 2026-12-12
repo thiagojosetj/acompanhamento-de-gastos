@@ -1137,6 +1137,47 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void durableDeleteChecksTheFullNumericRevisionAndReplaysOnlyTheSameReceipt() throws Exception {
+        for (long revision : new long[]{128L, 4_294_967_424L}) {
+            UUID target = UUID.randomUUID(), operation = UUID.randomUUID();
+            ledger.insert(target, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 100,
+                    Transaction.Kind.EXPENSE);
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.update(
+                    "UPDATE manual_transactions SET revision = ? WHERE owner_id = ? AND id = ?", revision, alice, target));
+            String url = "/api/ledger-operations/" + operation;
+            String request = """
+                    {"action":"DELETE","targetId":"%s","revision":%d}
+                    """;
+            String valid = request.formatted(target, revision);
+            String stale = request.formatted(target, revision == 128L ? 127L : 128L);
+            mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(valid))
+                    .andExpect(status().isNotFound());
+            mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(stale))
+                    .andExpect(status().isConflict());
+            mvc.perform(get(url).with(user(alice))).andExpect(status().isNotFound());
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL AND revision = ?",
+                    Integer.class, alice, target, revision));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(valid))
+                        .andExpect(status().isNoContent());
+            }
+            mvc.perform(get(url).with(user(alice))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("APPLIED")).andExpect(jsonPath("$.action").value("DELETE"))
+                    .andExpect(jsonPath("$.transactionId").value(target.toString()));
+            mvc.perform(get(url).with(user(bob))).andExpect(status().isNotFound());
+            mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(stale))
+                    .andExpect(status().isConflict());
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NOT NULL",
+                    Integer.class, alice, target));
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM ledger_operations WHERE owner_id = ? AND transaction_id = ? AND action = 'DELETE'",
+                    Integer.class, alice, target));
+        }
+    }
+
+    @Test
     void durableLedgerOperationsAreIdempotentAndCancelable() throws Exception {
         UUID create = UUID.randomUUID(), edit = UUID.randomUUID(), delete = UUID.randomUUID(), canceled = UUID.randomUUID();
         String body = "{\"date\":\"2024-01-01\",\"description\":\"synthetic\",\"amountMinor\":100,\"kind\":\"EXPENSE\"}";
