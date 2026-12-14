@@ -2290,6 +2290,61 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void olderSnapshotCannotEditAManualAfterLinkCommit() {
+        checkOldSnapshot(false);
+    }
+
+    @Test
+    void olderSnapshotCannotLeaveAnActiveLinkOnADeletedManual() {
+        checkOldSnapshot(true);
+    }
+
+    private void checkOldSnapshot(boolean deleting) {
+        var date = java.time.LocalDate.of(2026, 12, 10);
+        for (int isolation : java.util.List.of(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ,
+                org.springframework.transaction.TransactionDefinition.ISOLATION_SERIALIZABLE)) {
+            UUID manual = UUID.randomUUID(), capture = UUID.randomUUID(), source = UUID.randomUUID(), item = UUID.randomUUID();
+            ledger.insert(manual, UUID.randomUUID(), alice, date, "synthetic", 100, Transaction.Kind.EXPENSE);
+            jdbc.update("INSERT INTO reconciliation_sources (id, owner_id) VALUES (?, ?)", source, alice);
+            jdbc.update("INSERT INTO synthetic_source_bindings (owner_id, source_id, item_id) VALUES (?, ?, ?)", alice, source, item);
+            jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, alice, source);
+            jdbc.update("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, source_id, item_id, item_generation, reader) "
+                    + "VALUES (?, ?, ?, ?, 1, 'PERSONAL')", alice, capture, source, item);
+            var snapshot = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            snapshot.setIsolationLevel(isolation);
+            var writer = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            writer.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            var refusal = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> snapshot.executeWithoutResult(status -> {
+                        var pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.activeLink(alice, capture).isEmpty());
+                        writer.executeWithoutResult(other -> {
+                            org.junit.jupiter.api.Assertions.assertNotEquals(pid, jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                            org.junit.jupiter.api.Assertions.assertTrue(reconciliation.link(alice, UUID.randomUUID(), capture, manual));
+                        });
+                        org.junit.jupiter.api.Assertions.assertTrue(reconciliation.activeLink(alice, capture).isEmpty());
+                        if (deleting) ledger.delete(manual, alice);
+                        else ledger.update(manual, alice, 0, date, "synthetic edit", 200, Transaction.Kind.INCOME);
+                    }));
+            org.junit.jupiter.api.Assertions.assertEquals(409, refusal.getStatusCode().value());
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_transactions "
+                    + "WHERE owner_id = ? AND id = ? AND revision = 0 AND amount_minor = 100 AND kind = 'EXPENSE' AND deleted_at IS NULL",
+                    Integer.class, alice, manual));
+            org.junit.jupiter.api.Assertions.assertEquals(manual, reconciliation.activeLink(alice, capture).orElseThrow().manualId());
+            org.junit.jupiter.api.Assertions.assertFalse(ledger.delete(manual, bob));
+            org.junit.jupiter.api.Assertions.assertFalse(ledger.update(manual, bob, 0, date, "synthetic edit", 300, Transaction.Kind.INCOME));
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> ledger.update(manual, alice, 0, date, "synthetic edit", 200, Transaction.Kind.INCOME));
+            org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(manual, alice));
+            org.junit.jupiter.api.Assertions.assertFalse(ledger.delete(manual, alice));
+            org.junit.jupiter.api.Assertions.assertTrue(reconciliation.activeLink(alice, capture).isEmpty());
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("LINK", "UNLINK_DELETED"),
+                    jdbc.queryForList("SELECT action FROM synthetic_decision_events WHERE owner_id = ? AND capture_id = ? ORDER BY revision",
+                            String.class, alice, capture));
+        }
+    }
+
+    @Test
     void editingWaitsForConcurrentLinkAndThenRejectsIt() throws Exception {
         UUID id = UUID.randomUUID();
         ledger.insert(id, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 10),

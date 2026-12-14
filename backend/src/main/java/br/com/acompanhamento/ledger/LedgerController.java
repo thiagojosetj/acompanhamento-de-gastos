@@ -96,10 +96,6 @@ public class LedgerController {
     public ResponseEntity<Created> create(@RequestBody NewEntry input, @RequestHeader("Idempotency-Key") UUID requestId, Principal principal) {
         validate(input);
         String owner = principal.getName();
-        LedgerOperationController.lock(jdbc, owner, requestId);
-        LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
-        var previous = jdbc.query("SELECT status, action FROM ledger_operations WHERE owner_id = ? AND id = ?", (rs, row) -> rs.getString(1) + ":" + rs.getString(2), owner, requestId);
-        if (!previous.isEmpty() && !"APPLIED:CREATE".equals(previous.get(0))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         UUID id = repository.insert(UUID.randomUUID(), requestId, owner, input.date(), input.description().strip(), input.amountMinor(), input.kind());
         jdbc.update("INSERT INTO ledger_operations (owner_id, id, status, action, payload, transaction_id) VALUES (?, ?, 'APPLIED', 'CREATE', jsonb_build_object('date', ?::text, 'description', ?::text, 'amount', ?::bigint, 'kind', ?::text), ?) ON CONFLICT (owner_id, id) DO NOTHING",
                 owner, requestId, input.date().toString(), input.description().strip(), input.amountMinor(), input.kind().name(), id);

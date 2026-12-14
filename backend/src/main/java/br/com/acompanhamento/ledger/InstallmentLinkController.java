@@ -41,7 +41,7 @@ public class InstallmentLinkController {
     }
 
     private void lockOperation(UUID id) {
-        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 0)) IS NULL", Boolean.class, id.toString());
+        LedgerWriteIsolation.lock(jdbc, id.toString(), 0);
     }
 
     @PutMapping("/{id}")

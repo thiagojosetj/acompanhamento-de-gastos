@@ -17,11 +17,17 @@ public class LedgerRepository {
         this.jdbc = jdbc;
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind) {
         // Imported rows also receive request IDs; reserve that identity under the same lock.
         LedgerOperationController.lock(jdbc, owner, requestId);
         LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
+        Boolean unavailable = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ledger_operations WHERE owner_id = ? AND id = ? "
+                + "AND (status <> 'APPLIED' OR action IS DISTINCT FROM 'CREATE'))", Boolean.class, owner, requestId);
+        if (Boolean.TRUE.equals(unavailable)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        }
         jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
                 + "original_occurred_on, original_description, original_amount_minor, original_kind) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
@@ -66,6 +72,7 @@ public class LedgerRepository {
 
     @org.springframework.transaction.annotation.Transactional
     public boolean delete(UUID id, String owner) {
+        LedgerWriteIsolation.requireFreshStatements(jdbc);
         var locked = jdbc.query("SELECT id FROM manual_transactions WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE", (rs, row) -> rs.getObject(1, UUID.class), id, owner);
         if (locked.isEmpty()) return false;
         // Lock synthetic sources in a stable order before unlink triggers update decision history.
@@ -89,6 +96,7 @@ public class LedgerRepository {
     @org.springframework.transaction.annotation.Transactional
     public boolean update(UUID id, String owner, long revision, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind) {
+        LedgerWriteIsolation.requireFreshStatements(jdbc);
         List<Long> revisions = jdbc.query("SELECT revision FROM manual_transactions "
                 + "WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE",
                 (rs, row) -> rs.getLong("revision"), id, owner);

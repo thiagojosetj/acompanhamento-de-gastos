@@ -99,6 +99,7 @@ public class AccountController {
     @PutMapping("/transaction/{id}")
     @Transactional
     public ResponseEntity<Void> assign(@PathVariable UUID id, @RequestBody Assignment input, Principal principal) {
+        LedgerWriteIsolation.requireFreshStatements(jdbc);
         if (input == null || input.revision() == null || input.revision() < 0 || input.revision() == Long.MAX_VALUE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }

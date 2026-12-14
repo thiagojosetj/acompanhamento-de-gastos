@@ -99,7 +99,9 @@ public class ManualInvoiceController {
         return ResponseEntity.noContent().build();
     }
 
-    private void lock(UUID id) { jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 1)) IS NULL", Boolean.class, id.toString()); }
+    private void lock(UUID id) {
+        LedgerWriteIsolation.lock(jdbc, id.toString(), 1);
+    }
 
     private void ensureAvailable(UUID id, String otherTable) {
         lock(id);
