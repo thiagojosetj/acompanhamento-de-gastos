@@ -37,4 +37,4 @@ O backup não inclui variáveis de ambiente, senhas, chaves externas, configura�
 Referências: [PostgreSQL: pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html), [PostgreSQL: pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html), [OWASP: armazenamento criptográfico](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
 
 
-O ensaio automatizado de backup inclui restauração de um vínculo V9 sintético, além dos dados anteriores. Essa verificação não é uma cópia ou recuperação de dados reais e não verifica uma chave real fora da máquina.
+O ensaio restaura um vínculo V9 e os [recibos sintéticos da V34](DATABASE.md#v34--recibos-de-decisão-sintética). Confere a decisão aplicada na geração 1 com revisão manual `9007199254740993`, a recusa sem referências e o histórico após voltar ao mesmo item na geração 3. Depois da restauração, desfaz o vínculo com outra chave e confere os recibos antigo e novo. Essa prova usa dados fictícios. A recuperação da instalação do titular com a chave guardada fora da máquina continua pendente na [GAST-3](https://tjprojects.atlassian.net/browse/GAST-3).

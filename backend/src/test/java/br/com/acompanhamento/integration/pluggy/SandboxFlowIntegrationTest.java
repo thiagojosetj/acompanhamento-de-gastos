@@ -115,14 +115,14 @@ class SandboxFlowIntegrationTest {
                 br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
         assertFalse(decisions.link(owner, source, ORIGINAL, capture, null, 0));
-        assertFalse(decisions.link(owner, null, ORIGINAL, capture, manual, 0));
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertFalse(decisions.link(owner, null, ORIGINAL, capture, selected(manual), 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         assertTrue(decisions.unlink(owner, source, ORIGINAL, capture, 1));
         assertFalse(decisions.unlink(owner, source, ORIGINAL, capture, 1));
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
-        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
     }
 
     @Test
@@ -159,7 +159,7 @@ class SandboxFlowIntegrationTest {
                     try {
                         return tx.execute(ignored -> {
                             jdbc.execute("SET LOCAL lock_timeout = '750ms'");
-                            return decisions.link(owner, source, ORIGINAL, capture, UUID.randomUUID(), 0);
+                            return decisions.link(owner, source, ORIGINAL, capture, selected(UUID.randomUUID()), 0);
                         });
                     } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
                 });
@@ -197,7 +197,7 @@ class SandboxFlowIntegrationTest {
             ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
                     br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
         }
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, first, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(first), 0));
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
                 jdbc.queryForObject("SELECT id FROM manual_transactions WHERE owner_id = ? AND id = ? FOR UPDATE", UUID.class, owner, first);
@@ -208,7 +208,7 @@ class SandboxFlowIntegrationTest {
                 });
                 awaitCompetingLock(unlink);
                 assertTrue(decisions.unlink(owner, source, ORIGINAL, capture, 1));
-                assertTrue(decisions.link(owner, source, ORIGINAL, capture, next, 2));
+                assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(next), 2));
                 return unlink;
             });
             assertFalse(pending.get(10, TimeUnit.SECONDS));
@@ -253,14 +253,14 @@ class SandboxFlowIntegrationTest {
         UUID manual = UUID.randomUUID();
         ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
                 br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         assertTrue(decisions.unlink(owner, source, ORIGINAL, capture, 1));
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, 0));
         assertEquals(2, decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow().revision());
         assertTrue(decisions.reject(owner, source, ORIGINAL, capture, 2));
         assertTrue(decisions.reopen(owner, source, ORIGINAL, capture, 3));
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 4));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 4));
         assertFalse(decisions.unlink(owner, source, ORIGINAL, capture, 1));
         assertEquals(List.of("LINK", "UNLINK", "REJECT", "REOPEN", "LINK"), jdbc.queryForList(
                 "SELECT action FROM synthetic_decision_events WHERE owner_id = ? AND capture_id = ? ORDER BY revision", String.class, owner, capture));
@@ -274,7 +274,7 @@ class SandboxFlowIntegrationTest {
         UUID manual = UUID.randomUUID();
         ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
                 br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         assertTrue(ledger.delete(manual, owner));
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, 1));
         assertEquals(2, decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow().revision());
@@ -290,12 +290,13 @@ class SandboxFlowIntegrationTest {
         UUID manual = UUID.randomUUID();
         ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
                 br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         jdbc.update("UPDATE synthetic_capture_provenance SET decision_revision = ? WHERE owner_id = ? AND capture_id = ?", Long.MAX_VALUE, owner, capture);
         assertTrue(ledger.delete(manual, owner));
         var state = decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow();
         assertEquals(Long.MAX_VALUE, state.revision());
         assertTrue(state.priorHistoryUnknown());
+        assertEquals("RejectionState[redacted]", state.toString());
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, Long.MAX_VALUE));
     }
 
@@ -307,7 +308,7 @@ class SandboxFlowIntegrationTest {
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
         ledger.insert(first, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic-a", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
         ledger.insert(second, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic-b", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, first, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(first), 0));
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>>();
             var started = new CountDownLatch(1);
@@ -318,11 +319,11 @@ class SandboxFlowIntegrationTest {
                 try { assertTrue(started.await(5, TimeUnit.SECONDS)); }
                 catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
                 assertThrows(java.util.concurrent.TimeoutException.class, () -> pending.get().get(500, TimeUnit.MILLISECONDS));
-                assertFalse(decisions.link(owner, source, ORIGINAL, capture, second, 1));
+                assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(second), 1));
             });
             assertTrue(pending.get().get(10, TimeUnit.SECONDS));
         }
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, second, 1));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(second), 1));
         assertEquals(2, decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow().revision());
     }
 
@@ -356,7 +357,7 @@ class SandboxFlowIntegrationTest {
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
         ledger.insert(first, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic-a", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
         ledger.insert(second, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic-b", 100, br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, first, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(first), 0));
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>>();
             new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
@@ -367,7 +368,7 @@ class SandboxFlowIntegrationTest {
                 assertEquals(first, jdbc.queryForObject("SELECT manual_transaction_id FROM reconciliation_links "
                         + "WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL FOR UPDATE NOWAIT",
                         UUID.class, owner, capture));
-                assertFalse(decisions.link(owner, source, ORIGINAL, capture, second, 1));
+                assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(second), 1));
             });
             assertTrue(pending.get().get(10, TimeUnit.SECONDS));
         }
@@ -386,7 +387,7 @@ class SandboxFlowIntegrationTest {
                 jdbc.update("INSERT INTO reconciliation_captures (id, owner_id, source_id) VALUES (?, ?, ?)", capture, owner, sourceAndItem[0]);
                 jdbc.update("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id, source_id, item_generation, reader) "
                         + "VALUES (?, ?, ?, ?, 1, 'PERSONAL')", owner, capture, sourceAndItem[1], sourceAndItem[0]);
-                assertTrue(decisions.link(owner, sourceAndItem[0], new SyntheticBindings.Binding(sourceAndItem[1], 1), capture, manual, 0));
+                assertTrue(decisions.link(owner, sourceAndItem[0], new SyntheticBindings.Binding(sourceAndItem[1], 1), capture, selected(manual), 0));
             }
         }
         var start = new CountDownLatch(1);
@@ -495,12 +496,12 @@ class SandboxFlowIntegrationTest {
         jdbc.execute("CREATE FUNCTION fail_link_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic failure'; END $$");
         jdbc.execute("CREATE TRIGGER fail_link_event BEFORE INSERT ON synthetic_decision_events FOR EACH ROW EXECUTE FUNCTION fail_link_event()");
         try {
-            assertThrows(org.springframework.dao.DataAccessException.class, () -> decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+            assertThrows(org.springframework.dao.DataAccessException.class, () -> decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
             assertEquals(0, decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow().revision());
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ? AND capture_id = ?", Integer.class, owner, capture));
         } finally { jdbc.execute("DROP TRIGGER fail_link_event ON synthetic_decision_events"); }
         try {
-            assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+            assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
             jdbc.execute("CREATE TRIGGER fail_link_event BEFORE INSERT ON synthetic_decision_events FOR EACH ROW EXECUTE FUNCTION fail_link_event()");
             assertThrows(org.springframework.dao.DataAccessException.class, () -> ledger.delete(manual, owner));
             assertEquals(1, decisions.rejectionState(owner, source, ORIGINAL, capture).orElseThrow().revision());
@@ -522,10 +523,10 @@ class SandboxFlowIntegrationTest {
                 br.com.acompanhamento.domain.Transaction.Kind.CARD_PURCHASE);
         changed.set(true);
         assertEquals(SyntheticBatchService.Status.REVIEW_REQUIRED, runPersonalFlow().status());
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         assertTrue(decisions.reject(owner, source, ORIGINAL, capture, 0));
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, 0));
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, manual, 1));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 1));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, owner));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
     }
@@ -563,7 +564,7 @@ class SandboxFlowIntegrationTest {
         UUID manual = UUID.randomUUID();
         ledger.insert(manual, UUID.randomUUID(), owner, java.time.LocalDate.of(2026, 12, 1), "synthetic", 1234,
                 br.com.acompanhamento.domain.Transaction.Kind.EXPENSE);
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("other-owner", null, List.of()));
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> decisions.unlink(owner, source, ORIGINAL, capture, 1));
@@ -653,7 +654,7 @@ class SandboxFlowIntegrationTest {
                 br.com.acompanhamento.domain.Transaction.Kind.OWN_TRANSFER);
         var start = new CountDownLatch(1);
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            var link = pool.submit(() -> { start.await(); authenticate(); try { return decisions.link(owner, source, ORIGINAL, capture, manual, 0); }
+            var link = pool.submit(() -> { start.await(); authenticate(); try { return decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0); }
                 finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } });
             var reject = pool.submit(() -> { start.await(); authenticate(); try { return decisions.reject(owner, source, ORIGINAL, capture, 0); }
                 finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } });
@@ -680,7 +681,7 @@ class SandboxFlowIntegrationTest {
                 boundBatch.storePersonal(owner, source, 1, ORIGINAL, 1, 1, revisions, Instant.now().plusSeconds(3600),
                         singleRecordBatch(TRANSACTION, -999L));
                 pending.set(pool.submit(() -> { authenticate(); started.countDown();
-                    try { return decisions.link(owner, source, ORIGINAL, capture, manual, 0); }
+                    try { return decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0); }
                     finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); } }));
                 try { assertTrue(started.await(5, TimeUnit.SECONDS)); }
                 catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
@@ -1179,13 +1180,13 @@ class SandboxFlowIntegrationTest {
     void oldManualLinkCanBeUndoneWithoutClaimingTheNewOrigin() {
         activatePersonalEvidence();
         UUID capture = runPersonalFlow().createdIds().getFirst(), manual = createManual();
-        assertTrue(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+        assertTrue(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         var returned = returnAndReview();
         assertFalse(decisions.unlink(owner, source, ORIGINAL, capture, 1));
         assertFalse(decisions.unlink(owner, source, returned, capture, 0));
         assertTrue(decisions.unlink(owner, source, returned, capture, 1));
         assertFalse(decisions.unlink(owner, source, returned, capture, 1));
-        assertFalse(decisions.link(owner, source, returned, capture, manual, 2));
+        assertFalse(decisions.link(owner, source, returned, capture, selected(manual), 2));
         assertFalse(reconciliation.link(owner, UUID.randomUUID(), capture, manual));
         assertFalse(decisions.reject(owner, source, returned, capture, 2));
         assertEquals(2L, decisions.rejectionState(owner, source, returned, capture).orElseThrow().revision());
@@ -1214,7 +1215,7 @@ class SandboxFlowIntegrationTest {
         activatePersonalEvidence();
         assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, 0));
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, createManual(), 0));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(createManual()), 0));
         assertTrue(decisions.rejectionState(owner, source, ORIGINAL, capture).isEmpty());
         var returned = returnAndReview();
         assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
@@ -1251,7 +1252,7 @@ class SandboxFlowIntegrationTest {
         personalEvidence.set(owner, source, ORIGINAL, "PROVIDER", true, Instant.now().plusSeconds(3600));
         assertEquals(ORIGINAL, personalEvidence.current(owner, source).binding());
         assertTrue(decisions.reopen(owner, source, ORIGINAL, capture, 1));
-        assertFalse(decisions.link(owner, source, ORIGINAL, capture, createManual(), 2));
+        assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(createManual()), 2));
         assertFalse(decisions.reject(owner, source, ORIGINAL, capture, 2));
         assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runPersonalFlow);
         changed.set(true);
@@ -1449,7 +1450,7 @@ class SandboxFlowIntegrationTest {
             update.executeWithoutResult(inner -> assertEquals(1,
                     boundBatch.storePersonal(owner, source, 1, ORIGINAL, 1, 1, revisions,
                             Instant.now().plusSeconds(60), singleRecordBatch(TRANSACTION, -999L)).conflicts()));
-            assertFalse(decisions.link(owner, source, ORIGINAL, capture, manual, 0));
+            assertFalse(decisions.link(owner, source, ORIGINAL, capture, selected(manual), 0));
         });
         assertEquals(1, reviews.findOpen(owner).size());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM reconciliation_links WHERE owner_id = ?", Integer.class, owner));
@@ -1756,6 +1757,10 @@ class SandboxFlowIntegrationTest {
         assertThrows(SyntheticLoopbackFlow.FlowException.class, this::runFlow);
         assertThrows(SyntheticLoopbackFlow.FlowException.class, () -> flow.read(owner, UUID.randomUUID(), 1, 1, key,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "synthetic-id"));
+    }
+
+    private static SyntheticReconciliation.ManualSelection selected(UUID manual) {
+        return new SyntheticReconciliation.ManualSelection(manual, 0);
     }
 
     private UUID createBoundSource(UUID item) {
