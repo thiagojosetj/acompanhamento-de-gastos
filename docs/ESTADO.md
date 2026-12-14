@@ -1,5 +1,23 @@
 # Estado vivo
 
+## Ensaio local e decisões por chave em 14/12/2026
+
+O [PR #7](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/7) integrou as GAST-15, 16 e 17 pelo [merge `29af060`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/29af06061b5e2d77602df884987b5c0f02a63751). A [CI de `b9bf187`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49292488550/job/151663254784) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.
+
+As [GAST-20](https://tjprojects.atlassian.net/browse/GAST-20), [GAST-21](https://tjprojects.atlassian.net/browse/GAST-21) e [GAST-22](https://tjprojects.atlassian.net/browse/GAST-22) ocupam três commits em `codex/ensaio-revisao-local`. O [ensaio de revisão](REVISAO_SINTETICA.md) é executado separadamente com PostgreSQL 17 descartável, esquema próprio e servidor de teste restrito a `127.0.0.1`. Nenhuma rota de revisão foi acrescentada ao painel.
+
+As consultas exibem oito capturas fictícias e cinco lançamentos, com revisões e centavos como texto decimal. A aplicação por chave e a consulta do recibo usam a sessão e o contexto atual. Uma gravação exige também CSRF. A API distingue resultado histórico, recusa definitiva, ausência inconclusiva e conflito. Duas provas que falhavam após uma troca de sessão passaram quando a leitura passou a conferir o contexto de novo após consultar o banco. A prova de espera na gravação confirmou a reversão com a [verificação dos recibos](INTEGRACAO_SEGURA.md#recibos-de-decisão).
+
+A revisão independente confirmou a repetição simultânea, a recuperação após perda de resposta, a preservação do diário e dos totais e a restrição entre usuários. Abertura de sessão ou saída durante a última etapa de confirmação exige conferir a chave ao voltar. Ausência de recibo não autoriza concluir que a transação foi cancelada.
+
+Nos commits intermediários, passaram 53 provas do primeiro conjunto e 64 na versão com consultas, com PMD e sobreposição entre as execuções. Na versão conjunta, `pwsh -NoProfile -File scripts/review/Start-SyntheticReview.ps1 -SmokeTest` terminou sem deixar contêiner novo. O lançador recusou as 16 configurações herdadas testadas. A verificação do JAR passou nos seis pacotes de controle e a inspeção das 407 entradas do pacote final confirmou a aplicação e a V34 sem arquivos da demonstração.
+
+Os 30 testes Java da demonstração incluem 19 provas do servidor e das rotas e 11 de contrato. O PIT padrão mede as classes de produção. Para avaliar as duas APIs e a verificação de sessão que ficam no código de teste, usei uma cópia isolada sem empacotar e conferi os 12 arquivos Java por hash. A execução dirigida das provas de contrato, com limite de tempo padrão, detectou 35 mutações de decisão, 29 de consulta e 17 de sessão, todas as 81 geradas. Essa contagem é separada do portão.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 427 testes Java, 145 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O XML do PIT registrou 2.004 mutações, com 1.778 KILLED, 3 TIMED_OUT, 180 SURVIVED e 43 NO_COVERAGE. Conferi os 145 arquivos por hash. Os tempos excedidos atingiram categoria e o cliente de teste. Na comparação com a etapa anterior, duas mutações que anulam o valor mapeado nas consultas de trava de `LedgerRepository.delete` passaram de KILLED para SURVIVED. O método só precisa da presença da linha ou do efeito da trava. O código de produção não mudou entre as duas medições.
+
+Antes da entrega da GAST-23, conferir o diff e o SHA do PR das APIs, a CI e a integração na base `docs/fundacao`. Conta real, agenda e fila permanecem desativadas.
+
 ## Recibos e consultas de revisão em 14/12/2026
 
 O [PR #6](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/6) integrou as GAST-18 e 19 pelo [merge `7eedd4c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/7eedd4c141e9ecfc817b9191fc41c2f5eded9e9d). A [CI de `9564707`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49285567021/job/151639201236) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.
