@@ -80,3 +80,21 @@ No lote, a lista de até mil registros é copiada uma vez antes de consultar ide
 As gravações de lotes, de mudança de vínculo e de decisões exigem `READ COMMITTED` no PostgreSQL. Depois da espera pela trava da fonte, uma nova consulta nesse isolamento vê as mudanças confirmadas pelo gravador anterior. Uma transação externa com fotografia fixa poderia ignorar vínculo, revogação ou divergência posterior e é recusada nesses caminhos.
 
 O histórico é prospectivo e não resiste a adulteração administrativa nem ao retorno de um backup antigo. A revisão não comprova titularidade, equivalência de contas ou consentimento bancário. Uma chamada já iniciada pode terminar depois de uma mudança. Nenhum ensaio autoriza dados reais.
+
+## Recibos de decisão
+
+`SyntheticDecisionReceipts` é interno ao perfil `synthetic-integration & !remote`. Para aplicar ou consultar, exige uma identidade autenticada com nome preenchido e igual ao dono. Cada intenção de vincular, desvincular, rejeitar ou reabrir recebe uma chave UUID que o chamador precisa conservar até conhecer o resultado.
+
+1. O serviço recusa uma transação externa. Abre a própria transação em `READ COMMITTED`, serializa dono e chave e só então consulta a [V34](DATABASE.md#v34--recibos-de-decisão-sintética). Uma colisão na trava pode atrasar outra operação. A consulta compara a chave completa e o dono.
+2. Na primeira execução, resolve o item internamente pela geração observada. Para vincular, trava o lançamento antes da fonte e confere a revisão manual. A conciliação verifica de novo origem, permissão para a ação e revisão da decisão. Decisão, evento e recibo são atômicos. Uma condição obsoleta pode gerar uma recusa definitiva sem alterar a captura. Falha técnica ou perda da sessão detectada pela verificação local antes de confirmar um recibo novo reverte a transação.
+3. Uma repetição idêntica devolve o recibo histórico mesmo após outra decisão. Reutilizar uma chave aplicada com outro comando gera conflito. Uma chave recusada sempre retorna a mesma recusa, pois o pedido rejeitado não foi guardado. Uma nova intenção exige nova leitura e outra chave.
+
+Uma mudança de sessão ou falha de entrega após a última conferência pode coincidir com uma gravação confirmada. O dono deve consultar a chave original. Ausência também pode significar que a operação ainda está em curso. Nunca deduza o resultado de um pedido anterior pelo estado atual da captura ou tente recuperá-lo com uma chave nova.
+
+## Consultas para revisão
+
+Na [GAST-16](https://tjprojects.atlassian.net/browse/GAST-16), `SyntheticReviewQueries` usa a identidade da sessão em cada página. No mesmo perfil interno, `captures` lê capturas de fontes com vínculo sintético do dono e `manuals` lê seus lançamentos ativos. Cada página usa uma consulta, em ordem de UUID crescente, com limite de 1 a 50. Comece sem cursor e passe o último UUID devolvido como `next` somente se houver página seguinte. O cursor é exclusivo. Alterações entre páginas podem exigir recomeçar a leitura.
+
+As linhas preservam centavos inteiros, moeda, data, estado, revisões e valores desconhecidos. A captura distingue a geração atual da observada na origem, histórico anterior desconhecido, leitor, conflito aberto ou reconhecido, vínculo e rejeição. O serviço omite descrições, item e identificadores externos. Não sugere pares nem calcula totais.
+
+As ações exibem possibilidades no instante da consulta. Sem revisão válida ou no sandbox, a lista fica vazia. Uma nova decisão requer origem pessoal da geração revisada. Divergência aberta impede vínculo. O dono ainda pode reabrir uma rejeição ou desfazer um vínculo ativo de geração anterior. Cada gravação repete as verificações necessárias.

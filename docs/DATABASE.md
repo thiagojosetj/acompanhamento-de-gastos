@@ -19,6 +19,14 @@ Tombstones `deleted_at` para registros sincronizáveis; remoção lógica preser
 
 Ferramenta proposta Flyway: scripts versionados imutáveis, checksum, ordenação e transação quando suportada. Testar banco vazio e atualização da versão anterior com dados sintéticos, integridade, concorrência e restauração de backup. Mudanças destrutivas exigem plano expandir/migrar/contrair, backup testado e janela de recuperação; sem reset automático. Corrigir migração já aplicada com nova versão. Testar no mesmo motor e versão principal de produção.
 
+### V34 — recibos de decisão sintética
+
+A [GAST-15](https://tjprojects.atlassian.net/browse/GAST-15) acrescenta `synthetic_decision_receipts`, com uma chave de operação UUID por dono. A atualização da V33 preserva os eventos anteriores sem lhes atribuir chaves. A nova restrição única dos eventos permite conferir dono, captura, revisão e ação juntos.
+
+Cada recibo `APPLIED` identifica uma captura da fonte, uma geração do histórico e um único evento de decisão. A revisão esperada é a revisão desse evento menos um. A geração é a que o dono observou ao decidir, que pode ser diferente da geração da captura ao desfazer uma ação. Apenas `LINK` exige o lançamento do mesmo dono e a revisão manual observada. A [GAST-17](https://tjprojects.atlassian.net/browse/GAST-17) confere essa revisão sob trava. Uma edição ou exclusão lógica posterior preserva o registro histórico.
+
+Uma recusa `DECLINED` conserva somente dono, chave e resultado. Os campos do pedido ficam nulos, inclusive quando a entrada aponta para uma referência que não pertence ao dono. A chave não volta a executar. A tabela não armazena texto livre, item ou identificador externo. Consulte o [contrato de repetição](INTEGRACAO_SEGURA.md#recibos-de-decisão) e o [teste de restauração](BACKUP.md#teste-automatizado-sintético).
+
 ### V33 — gerações de item sintético
 
 A [GAST-10](https://tjprojects.atlassian.net/browse/GAST-10) introduz `item_generation` no vínculo por dono e fonte. A geração 1 de um vínculo V32 é apenas a primeira observação, marcada com passado desconhecido. Uma troca de item incrementa a geração e registra valor anterior, novo e instante em `synthetic_binding_history` na mesma transação. A escrita de outro valor de geração, a mudança das chaves do vínculo, a exclusão da linha e a troca no limite de `BIGINT` são recusadas. Gravar o mesmo item conserva a geração.

@@ -36,6 +36,8 @@ As decisões passaram a receber `SyntheticBindings.Binding` no lugar do item iso
 
 ### 3. Interface de revisão separada
 
+Os serviços internos desta etapa estão descritos no [contrato dos recibos](INTEGRACAO_SEGURA.md#recibos-de-decisão) das GAST-15 e 17 e nas [consultas paginadas](INTEGRACAO_SEGURA.md#consultas-para-revisão) da GAST-16. O ambiente descartável, as rotas e a tela são entregas separadas. Continuam valendo os critérios abaixo.
+
 - Criar consultas paginadas e decisões com identidade da sessão, autorização em cada operação, CSRF nas alterações e `no-store`; nunca aceitar dono do navegador. Habilitar somente em ambiente sintético dedicado comprovadamente local: perfil sintético, remoto ausente, bind loopback e banco de teste isolado. Negar inicialização ou acesso quando isso não puder ser comprovado. Rota, dados de demonstração e tela ausentes no perfil normal/remoto.
 - Mostrar origem sintética, valores em centavos com moeda sem ponto flutuante, data/estado desconhecidos, divergência e estado de rejeição/vínculo. Permitir escolher manualmente lançamento do dono, rejeitar, reabrir e desfazer; não inferir correspondência nem alterar totais ao capturar. Indicar histórico/proveniência desconhecidos e bloquear ações sem evidência. Não guardar credenciais, tokens ou IDs externos no navegador ou logs.
 - Testar 360 px, teclado, nomes acessíveis, estados vazio/carregando/erro, respostas perdidas, repetição com revisão, conflito entre abas, expiração de sessão e recarga sem duplicar decisão; testar paginação limitada, dois usuários e ausência de endpoints no perfil remoto/normal. Demonstrar que transferência própria, compra e pagamento de fatura não são somados por inferência.

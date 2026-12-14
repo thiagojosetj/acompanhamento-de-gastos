@@ -9,6 +9,40 @@ import org.junit.jupiter.api.Test;
 
 class MigrationTest {
     @Test
+    void upgradesThirtyThreeWithoutInventingOperationIdsForExistingEvents() throws Exception {
+        String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
+        if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");
+        String schema = "decision_receipts_" + UUID.randomUUID().toString().replace("-", "");
+        try (var connection = DriverManager.getConnection(url, user, password); var sql = connection.createStatement()) {
+            try {
+                Flyway.configure().dataSource(url, user, password).schemas(schema).target("33").load().migrate();
+                sql.execute("SET search_path TO " + schema);
+                sql.executeUpdate("INSERT INTO reconciliation_sources (id, owner_id) VALUES (gen_random_uuid(), 'owner-a')");
+                sql.executeUpdate("INSERT INTO reconciliation_captures (id, owner_id, source_id) SELECT gen_random_uuid(), owner_id, id FROM reconciliation_sources");
+                sql.executeUpdate("INSERT INTO synthetic_capture_provenance (owner_id, capture_id, item_id, decision_revision) "
+                        + "SELECT owner_id, id, gen_random_uuid(), 1 FROM reconciliation_captures");
+                sql.executeUpdate("INSERT INTO synthetic_capture_rejections (owner_id, capture_id) SELECT owner_id, id FROM reconciliation_captures");
+                sql.executeUpdate("INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) "
+                        + "SELECT owner_id, id, 1, 'REJECT' FROM reconciliation_captures");
+                var upgrade = Flyway.configure().dataSource(url, user, password).schemas(schema).target("34").load();
+                assertEquals(1, upgrade.migrate().migrationsExecuted);
+                assertEquals(0, upgrade.migrate().migrationsExecuted);
+                try (var rows = sql.executeQuery("""
+                        SELECT count(*), (SELECT count(*) FROM synthetic_decision_receipts)
+                        FROM synthetic_decision_events JOIN synthetic_capture_rejections USING (owner_id, capture_id)
+                        WHERE revision = 1 AND action = 'REJECT'
+                        """)) {
+                    org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                    assertEquals(1, rows.getInt(1));
+                    assertEquals(0, rows.getInt(2));
+                }
+            } finally {
+                sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            }
+        }
+    }
+
+    @Test
     void upgradesThirtyTwoWithoutReassigningPriorCapturesAndEvidence() throws Exception {
         String url = System.getenv("TEST_DB_URL"), user = System.getenv("TEST_DB_USERNAME"), password = System.getenv("TEST_DB_PASSWORD");
         if (url == null || !url.endsWith("/gastos_test")) throw new IllegalStateException("Expected dedicated test database");

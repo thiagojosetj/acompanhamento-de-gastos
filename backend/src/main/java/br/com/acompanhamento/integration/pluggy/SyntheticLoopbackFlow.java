@@ -77,7 +77,7 @@ public class SyntheticLoopbackFlow {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken
-                || owner == null || !owner.equals(authentication.getName())) throw new FlowException();
+                || owner == null || owner.isBlank() || !owner.equals(authentication.getName())) throw new FlowException();
     }
 
     public static final class FlowException extends RuntimeException {

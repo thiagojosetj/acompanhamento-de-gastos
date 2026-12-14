@@ -90,6 +90,16 @@ class BackupIntegration(unittest.TestCase):
             INSERT INTO synthetic_capture_provenance (owner_id, capture_id, source_id, item_id, item_generation, reader)
             SELECT owner_id, '20000000-0000-0000-0000-000000000008', source_id, item_id, item_generation, 'PERSONAL'
             FROM synthetic_source_bindings WHERE owner_id = 'owner-a';
+            INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, revision)
+            VALUES ('00000000-0000-0000-0000-000000000008', 'owner-a', '2026-12-02', 'synthetic', 200, 'EXPENSE', 9007199254740993);
+            INSERT INTO reconciliation_links (id, owner_id, capture_id, manual_transaction_id)
+            VALUES ('30000000-0000-0000-0000-000000000008', 'owner-a', '20000000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-000000000008');
+            INSERT INTO synthetic_decision_receipts
+                (owner_id, operation_id, outcome, action, source_id, item_generation, capture_id, event_revision, manual_transaction_id, manual_revision)
+            VALUES ('owner-a', '90000000-0000-0000-0000-000000000001', 'APPLIED', 'LINK', '10000000-0000-0000-0000-000000000001',
+                    1, '20000000-0000-0000-0000-000000000008', 1, '00000000-0000-0000-0000-000000000008', 9007199254740993);
+            INSERT INTO synthetic_decision_receipts (owner_id, operation_id, outcome)
+            VALUES ('owner-a', '90000000-0000-0000-0000-000000000002', 'DECLINED');
             INSERT INTO synthetic_personal_evidence (owner_id, source_id, item_id, item_generation, layer, active, revision, expires_at)
             SELECT owner_id, source_id, item_id, item_generation, 'BANK', TRUE, 1, clock_timestamp() + interval '2 hours'
             FROM synthetic_source_bindings WHERE owner_id = 'owner-a';
@@ -142,7 +152,28 @@ class BackupIntegration(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sql("restored_db", "SELECT message FROM evidence WHERE id=1"), "only-synthetic-fixture")
         self.assertEqual(self.sql("restored_db", "SELECT count(*) FROM synthetic_capture_provenance p JOIN synthetic_capture_rejections r ON r.owner_id=p.owner_id AND r.capture_id=p.capture_id WHERE p.owner_id='owner-a' AND p.item_id='60000000-0000-0000-0000-000000000001'"), "1")
-        self.assertEqual(self.sql("restored_db", "SELECT p.decision_revision::text || ':' || e.action FROM synthetic_capture_provenance p JOIN synthetic_decision_events e ON e.owner_id=p.owner_id AND e.capture_id=p.capture_id AND e.revision=p.decision_revision WHERE p.owner_id='owner-a'"), "1:REJECT")
+        self.assertEqual(self.sql("restored_db", "SELECT p.decision_revision::text || ':' || e.action FROM synthetic_capture_provenance p JOIN synthetic_decision_events e ON e.owner_id=p.owner_id AND e.capture_id=p.capture_id AND e.revision=p.decision_revision WHERE p.owner_id='owner-a' AND p.capture_id='20000000-0000-0000-0000-000000000002'"), "1:REJECT")
+        self.assertEqual(self.sql("restored_db", """
+            SELECT outcome FROM synthetic_decision_receipts
+            WHERE owner_id='owner-a' AND operation_id='90000000-0000-0000-0000-000000000002'
+              AND action IS NULL AND capture_id IS NULL AND manual_transaction_id IS NULL
+        """), "DECLINED")
+        # Undo the generation-1 link after restoring generation 3. Both receipts must remain readable.
+        self.sql("restored_db", """
+            UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp())
+            WHERE owner_id='owner-a' AND id='30000000-0000-0000-0000-000000000008';
+            INSERT INTO synthetic_decision_receipts
+                (owner_id, operation_id, outcome, action, source_id, item_generation, capture_id, event_revision)
+            SELECT owner_id, '90000000-0000-0000-0000-000000000003', 'APPLIED', 'UNLINK', source_id, item_generation,
+                   '20000000-0000-0000-0000-000000000008', 2 FROM synthetic_reviewed_bindings WHERE owner_id='owner-a';
+        """)
+        self.assertEqual(self.sql("restored_db", """
+            SELECT string_agg(concat_ws(':', right(operation_id::text, 2), item_generation, e.revision, e.action, manual_revision),
+                              ',' ORDER BY e.revision)
+            FROM synthetic_decision_receipts r JOIN synthetic_decision_events e
+              ON (e.owner_id, e.capture_id, e.revision, e.action) = (r.owner_id, r.capture_id, r.event_revision, r.action)
+            WHERE r.owner_id='owner-a' AND r.capture_id='20000000-0000-0000-0000-000000000008' AND outcome='APPLIED'
+        """), "01:1:1:LINK:9007199254740993,03:3:2:UNLINK")
         self.sql("restored_db", """
             INSERT INTO reconciliation_captures (id, owner_id, source_id)
             VALUES ('20000000-0000-0000-0000-000000000009', 'owner-a', '10000000-0000-0000-0000-000000000001');

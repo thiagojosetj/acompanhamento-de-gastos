@@ -21,16 +21,24 @@ public class SyntheticReconciliation {
         this.links = links;
     }
 
+    public record ManualSelection(UUID id, long revision) {
+        public ManualSelection {
+            if (id == null || revision < 0) throw new SyntheticLoopbackFlow.FlowException();
+        }
+        @Override public String toString() { return "ManualSelection[redacted]"; }
+    }
+
     @Transactional
-    public boolean link(String owner, UUID source, Binding binding, UUID capture, UUID manual, long revision) {
+    public boolean link(String owner, UUID source, Binding binding, UUID capture, ManualSelection manual, long revision) {
         SyntheticLoopbackFlow.authorize(owner);
-        if (manual == null || !lockManual(owner, manual) || !lockRevision(owner, source, binding, capture, revision, true)) return false;
+        if (manual == null || lockManual(owner, manual.id()).filter(current -> current == manual.revision()).isEmpty()
+                || !lockRevision(owner, source, binding, capture, revision, true)) return false;
         Boolean blocked = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM synthetic_capture_rejections "
                 + "WHERE owner_id = ? AND capture_id = ?) OR EXISTS (SELECT 1 FROM reconciliation_conflicts "
                 + "WHERE owner_id = ? AND capture_id = ? AND review_state = 'OPEN') OR EXISTS "
                 + "(SELECT 1 FROM reconciliation_links WHERE owner_id = ? AND capture_id = ? AND unlinked_at IS NULL)",
                 Boolean.class, owner, capture, owner, capture, owner, capture);
-        return !Boolean.TRUE.equals(blocked) && links.link(owner, UUID.randomUUID(), capture, manual);
+        return !Boolean.TRUE.equals(blocked) && links.link(owner, UUID.randomUUID(), capture, manual.id());
     }
 
     @Transactional
@@ -38,7 +46,7 @@ public class SyntheticReconciliation {
         SyntheticLoopbackFlow.authorize(owner);
         if (capture == null) return false;
         var observed = links.activeLink(owner, capture);
-        if (observed.isEmpty() || !lockManual(owner, observed.get().manualId())
+        if (observed.isEmpty() || lockManual(owner, observed.get().manualId()).isEmpty()
                 || !lockRevision(owner, source, binding, capture, revision, false)) return false;
         return links.unlinkIfUnchanged(owner, capture, observed.get());
     }
@@ -88,15 +96,17 @@ public class SyntheticReconciliation {
     }
 
     private void recordDecision(String owner, UUID capture, long revision, String action) {
-        jdbc.update("UPDATE synthetic_capture_provenance SET decision_revision = ? WHERE owner_id = ? AND capture_id = ?",
-                revision + 1, owner, capture);
-        jdbc.update("INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) VALUES (?, ?, ?, ?)",
+        int advanced = jdbc.update("UPDATE synthetic_capture_provenance SET decision_revision = ? "
+                + "WHERE owner_id = ? AND capture_id = ? AND decision_revision = ?", revision + 1, owner, capture, revision);
+        if (advanced != 1) throw new SyntheticLoopbackFlow.FlowException();
+        int recorded = jdbc.update("INSERT INTO synthetic_decision_events (owner_id, capture_id, revision, action) VALUES (?, ?, ?, ?)",
                 owner, capture, revision + 1, action);
+        if (recorded != 1) throw new SyntheticLoopbackFlow.FlowException();
     }
 
-    private boolean lockManual(String owner, UUID manual) {
-        return !jdbc.query("SELECT id FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
-                (rs, row) -> rs.getObject(1, UUID.class), owner, manual).isEmpty();
+    private Optional<Long> lockManual(String owner, UUID manual) {
+        return jdbc.query("SELECT revision FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
+                (rs, row) -> rs.getLong(1), owner, manual).stream().findFirst();
     }
 
     // An old decision may be reversed against the current binding without attributing the capture to it.
