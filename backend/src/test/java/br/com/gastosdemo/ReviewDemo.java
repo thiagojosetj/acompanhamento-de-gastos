@@ -43,8 +43,8 @@ public final class ReviewDemo {
                         probe(address(server), settings.password());
                         System.out.println("Ensaio local verificado.");
                     } else {
-                        System.out.println("Ensaio fictício local, somente API. Usuário demo. Base " + address(server));
-                        System.out.println("Após login com CSRF, consulte api/revisao/status.");
+                        System.out.println("Revisão de capturas fictícias. Abra no navegador local " + address(server));
+                        System.out.println("Entre como demo com a senha temporária do ensaio.");
                         System.out.println("Pressione ENTER para encerrar e descartar o ensaio.");
                         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).readLine();
                     }
@@ -124,6 +124,10 @@ public final class ReviewDemo {
 
     private static void probe(URI base, String password) throws IOException {
         try (var client = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
+            var page = HttpRequest.newBuilder(base).timeout(Duration.ofSeconds(10)).header("Accept", "text/html").build();
+            if (!expect(client, page, 200).contains("Revisão de capturas")) {
+                throw new IllegalStateException("Unexpected demo page");
+            }
             var status = HttpRequest.newBuilder(base.resolve("api/revisao/status")).timeout(Duration.ofSeconds(10)).build();
             expect(client, status, 401);
             var csrf = HttpRequest.newBuilder(base.resolve("api/csrf")).timeout(Duration.ofSeconds(10)).build();

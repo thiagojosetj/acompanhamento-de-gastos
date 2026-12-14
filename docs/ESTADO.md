@@ -1,5 +1,33 @@
 # Estado vivo
 
+## Revisão de capturas no ensaio local em 14/12/2026
+
+O [PR #8](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/8) integrou as GAST-20, 21 e 22 pelo [merge `ca57ed4`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/ca57ed41587b4c15f1c97ec05ca078cea28027d2). A [CI de `23fbd95`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49300156662/job/151690041700) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.
+
+A [GAST-23](https://tjprojects.atlassian.net/browse/GAST-23) entrega a [tela de revisão](REVISAO_SINTETICA.md#praticar-uma-revisão) em `codex/tela-revisao-sintetica`. Somente o ensaio descartável oferece a interface. Capturas e lançamentos permanecem separados. Vincular, desfazer, rejeitar e reabrir exigem escolha e confirmação. A página distingue o recibo histórico da situação presente e não soma nem escolhe pares automaticamente.
+
+A revisão independente encontrou a perda da seleção depois de recuperar um recibo de outra página e a dificuldade para retomar a sessão em outra aba. Após as correções, a recarga reconstitui a página da captura identificada pelo recibo e não repete a gravação. O `sessionStorage` guarda apenas a chave da operação pendente em um espaço por dono e execução. A repetição explícita exige que o mesmo pedido ainda esteja na memória. Uma recusa sem referências não permite localizar a captura após recarregar. Esquecer a chave não cancela uma decisão em curso.
+
+### Inicialização e uso da tela
+
+O ensaio chegou a abrir a versão anterior, que só expunha a API e devolvia HTTP 401 na raiz. O Maven tinha reaproveitado classes com data mais recente que as fontes. O [lançador](../scripts/review/Start-SyntheticReview.ps1) agora compila e confere a tela em uma pasta própria por execução, separada de `backend/target`. A prova `pwsh -NoProfile -File scripts/review/Start-SyntheticReview.ps1 -SmokeTest` passou em cópia limpa com espaços no caminho e em paralelo com a tela interativa na mesma pasta. A primeira instância continuou respondendo HTTP 200 depois do encerramento da segunda. Os seis arquivos conferidos por hash no build anterior, incluindo o JAR e os relatórios, ficaram intactos. As execuções saíram sem deixar bancos ou pastas novas. A falha induzida de compilação também descartou a pasta. As 16 configurações incompatíveis testadas foram recusadas.
+
+No Edge local, com PostgreSQL 17 descartável, completei o percurso apenas pelo teclado em duas larguras, 360 px com cores normais e 1360 px com cores forçadas. Em cada execução conferi o foco, a paginação das duas listas, o cancelamento sem gravação, as quatro decisões e a saída. Outros percursos exercitaram os nomes acessíveis dos controles, a volta à segunda página após perda de resposta, a repetição após ausência, a recarga e a troca de sessão entre abas. Simulei carregamento, vazio e erro e verifiquei valores grandes em larguras de 320 a 1440 px. Não houve validação em aparelho físico ou com leitor de tela.
+
+### Contrato e validação da GAST-23
+
+O novo teste HTTP falhou pela falta de `receiptScope` e passou após a correção. O commit `81bb5cc` separa a referência por usuário e servidor de teste e mantém o contexto vinculado à sessão. Seus 146 arquivos de código, scripts, POM e guia conferem com a execução isolada de `mvn -o -B -f backend/pom.xml clean verify '-Dtest=br.com.gastosdemo.*Test'` com PostgreSQL 17, 31 testes, PMD e pacote. Esses testes também fazem parte do portão completo.
+
+A primeira medição isolada das duas APIs e de `ReviewSession`, com 14 testes HTTP, registrou 30 KILLED, 41 TIMED_OUT, 4 SURVIVED e 7 NO_COVERAGE. Os 12 testes diretos de contrato permitiram verificar as regras sem iniciar o servidor. Conferi os 12 arquivos Java por hash. Os testes de contrato detectaram as 82 mutações da medição dirigida à versão final, sendo 35 nas decisões, 29 nas consultas e 18 na sessão. O limite de tempo padrão foi mantido. O PIT do portão mede a aplicação e fica separado dessa prova.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 428 testes Java, 156 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O XML do PIT registrou 2.004 mutações, com 1.777 KILLED, 4 TIMED_OUT, 180 SURVIVED e 43 NO_COVERAGE. Conferi os 149 arquivos por hash. Nenhum teste Java ou JavaScript falhou ou foi pulado. Das 407 entradas do JAR, nenhuma pertence ao ensaio.
+
+Na comparação com o PR #8, uma mutação de `PluggySandboxClient` na linha 187 passou de KILLED para TIMED_OUT. As outras três expirações ocorreram nas linhas 228 e 241 da mesma classe e na linha 55 de `CategoryController`. Os quatro serviços de revisão mantiveram 160 KILLED e 4 SURVIVED, incluindo 37 de 37 detectadas em `SyntheticDecisionReceipts`. Não houve mudança em `backend/src/main`.
+
+### Pendências do titular
+
+O [registro da GAST-23](https://tjprojects.atlassian.net/browse/GAST-23) reúne a evidência de integração com SHA, CI e merge. Depois da conferência em `docs/fundacao`, restam as validações do titular. Na [GAST-3](https://tjprojects.atlassian.net/browse/GAST-3), [restaurar uma cópia em destino novo](BACKUP.md#testar-restauração) e conferir a integridade. Na [GAST-5](https://tjprojects.atlassian.net/browse/GAST-5), [validar o HTTPS privado no celular](ACESSO_REMOTO.md) com certificado, conta de teste, consulta e saída. Registrar apenas data, método, resultado e eventuais impedimentos, sem dados sensíveis. Contas reais, fila e agenda permanecem desativadas.
+
 ## Ensaio local e decisões por chave em 14/12/2026
 
 O [PR #7](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/7) integrou as GAST-15, 16 e 17 pelo [merge `29af060`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/29af06061b5e2d77602df884987b5c0f02a63751). A [CI de `b9bf187`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49292488550/job/151663254784) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.

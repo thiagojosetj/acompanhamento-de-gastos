@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Revisão de capturas · Gastos</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap">
+      <div class="wordmark">
+        <svg aria-hidden="true" width="27" height="27" viewBox="0 0 28 28" fill="none">
+          <path d="M3 10 14 4l11 6-11 6z" fill="#548e73"/>
+          <path d="m3 15 11 6 11-6M3 20l11 6 11-6" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+        </svg>
+        gastos<span>.</span>
+      </div>
+      <div class="session"><span class="environment">Ensaio local</span>
+        <button id="logout" class="link" type="button" hidden>Sair</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Ative o JavaScript para revisar as capturas fictícias.</noscript>
+    <section id="entry" class="entry" aria-labelledby="entry-title" hidden>
+      <div class="welcome">
+        <svg class="illustration" aria-hidden="true" viewBox="0 0 240 148" fill="none">
+          <path d="M19 116c-5-35 21-67 78-71s86-36 116-6 3 84-36 89-150 16-158-12" fill="#39715b"/>
+          <g transform="rotate(-12 90 75)">
+            <rect x="44" y="26" width="93" height="102" rx="8" fill="#a8cfaf"/>
+            <path d="M60 45h44m-44 13h27m-27 34h58m-58 11h45" stroke="#3b7358" stroke-width="4" stroke-linecap="round"/>
+          </g>
+          <g transform="rotate(9 152 73)">
+            <rect x="108" y="17" width="84" height="108" rx="8" fill="#f7f8ec"/>
+            <path d="M124 38h48m-48 14h28m-28 28h39m-39 14h21" stroke="#84ac92" stroke-width="5" stroke-linecap="round"/>
+          </g>
+          <circle cx="181" cy="102" r="23" fill="#f5d486"/>
+          <path d="m171 102 7 7 13-15" stroke="#244f3e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <p class="kicker">Dados fictícios</p>
+        <h1 id="entry-title">Revisão de capturas</h1>
+        <p>Compare exemplos com lançamentos manuais. Você escolhe o que vincular e pode desfazer cada decisão.</p>
+      </div>
+      <div class="access">
+        <h2>Entrar no ensaio</h2>
+        <p id="entry-error" class="warning" role="alert"></p>
+        <button id="resume" class="secondary" type="button" hidden>Recarregar sessão</button>
+        <p>Use a senha fictícia que criou no terminal para o usuário <strong>demo</strong>.</p>
+        <form id="login" method="post" autocomplete="off">
+          <label for="password">Senha do ensaio</label>
+          <input id="password" type="password" autocomplete="off" required minlength="12" aria-describedby="entry-note">
+          <p id="entry-note">Nunca use uma senha real.</p>
+          <button class="primary" type="submit">Entrar</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="review" class="review-shell" aria-labelledby="review-title" hidden>
+      <div class="overview">
+        <div>
+          <p class="kicker">Dados fictícios</p>
+          <h1 id="review-title">Revisão de capturas</h1>
+          <p>Os vínculos servem para comparação. Os valores do diário ficam iguais.</p>
+        </div>
+        <button id="refresh" class="secondary" type="button">Atualizar capturas</button>
+      </div>
+      <div id="result" class="result" tabindex="-1" role="status" hidden></div>
+      <div id="recovery" class="panel recovery" aria-labelledby="recovery-title" hidden>
+        <h2 id="recovery-title" tabindex="-1">Decisão sem confirmação</h2>
+        <p id="recovery-note"></p>
+        <div class="actions">
+          <button id="check" class="primary" type="button">Consultar recibo</button>
+          <button id="retry" class="secondary" type="button" hidden>Repetir a mesma operação</button>
+          <button id="leave" class="link" type="button" hidden>Voltar às capturas</button>
+        </div>
+      </div>
+      <div id="workspace" class="workspace" hidden>
+        <section class="panel inbox" aria-labelledby="captures-title">
+          <div class="section-heading">
+            <h2 id="captures-title" tabindex="-1">Capturas</h2>
+            <span id="page-label"></span>
+          </div>
+          <ul id="records" class="records"></ul>
+          <nav id="pages" class="pages" aria-label="Páginas de capturas"></nav>
+        </section>
+        <section id="detail" class="panel detail" aria-label="Detalhes e decisões"></section>
+      </div>
+    </section>
+    <div id="progress" class="progress" role="status">Abrindo o ensaio…</div>
+    <div id="failure" class="panel failure" hidden>
+      <p id="failure-note" role="alert"></p>
+      <button id="reload" class="secondary" type="button">Tentar de novo</button>
+    </div>
+  </main>
+  <footer class="wrap">Sem conexão bancária. Ao encerrar o ensaio no terminal, os dados serão descartados.</footer>
+</body>
+</html>

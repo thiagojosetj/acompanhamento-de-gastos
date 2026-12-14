@@ -36,7 +36,9 @@ try {
     }
     & node --check (Join-Path $repo 'backend/src/main/resources/static/app.js')
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
-    & node --test (Join-Path $repo 'backend/src/test/js/amount.test.cjs')
+    & node --check (Join-Path $repo 'backend/src/test/resources/review-demo/review.js')
+    if ($LASTEXITCODE -ne 0) { throw 'Review JavaScript syntax check failed.' }
+    & node --test (Join-Path $repo 'backend/src/test/js/amount.test.cjs') (Join-Path $repo 'backend/src/test/js/review.test.cjs')
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript tests failed.' }
     & pwsh -NoProfile -File (Join-Path $repo 'scripts/remote/readiness.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Remote readiness tests failed.' }
