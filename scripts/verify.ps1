@@ -21,6 +21,19 @@ try {
     if (-not $ready) { throw 'Test database did not become ready.' }
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') clean verify
     if ($LASTEXITCODE -ne 0) { throw 'Maven verification failed.' }
+    $jars = @(Get-ChildItem -LiteralPath (Join-Path $repo 'backend/target') -File -Filter 'gastos-*.jar')
+    if ($jars.Count -ne 1) { throw 'Expected one application JAR.' }
+    $archive = [IO.Compression.ZipFile]::OpenRead($jars[0].FullName)
+    try {
+        $entries = $archive.Entries.FullName
+        if ('BOOT-INF/classes/br/com/acompanhamento/GastosApplication.class' -notin $entries -or
+                ($entries -match '(^|/)(br/com/gastosdemo|review-demo)(/|$)')) {
+            throw 'Invalid application JAR or synthetic review demo in production.'
+        }
+        Write-Output 'Application JAR verified without the review demo.'
+    } finally {
+        $archive.Dispose()
+    }
     & node --check (Join-Path $repo 'backend/src/main/resources/static/app.js')
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
     & node --test (Join-Path $repo 'backend/src/test/js/amount.test.cjs')
