@@ -90,3 +90,11 @@ O histórico é prospectivo e não resiste a adulteração administrativa nem ao
 3. Uma repetição idêntica devolve o recibo histórico mesmo após outra decisão. Reutilizar uma chave aplicada com outro comando gera conflito. Uma chave recusada sempre retorna a mesma recusa, pois o pedido rejeitado não foi guardado. Uma nova intenção exige nova leitura e outra chave.
 
 Uma mudança de sessão ou falha de entrega após a última conferência pode coincidir com uma gravação confirmada. O dono deve consultar a chave original. Ausência também pode significar que a operação ainda está em curso. Nunca deduza o resultado de um pedido anterior pelo estado atual da captura ou tente recuperá-lo com uma chave nova.
+
+## Consultas para revisão
+
+Na [GAST-16](https://tjprojects.atlassian.net/browse/GAST-16), `SyntheticReviewQueries` usa a identidade da sessão em cada página. No mesmo perfil interno, `captures` lê capturas de fontes com vínculo sintético do dono e `manuals` lê seus lançamentos ativos. Cada página usa uma consulta, em ordem de UUID crescente, com limite de 1 a 50. Comece sem cursor e passe o último UUID devolvido como `next` somente se houver página seguinte. O cursor é exclusivo. Alterações entre páginas podem exigir recomeçar a leitura.
+
+As linhas preservam centavos inteiros, moeda, data, estado, revisões e valores desconhecidos. A captura distingue a geração atual da observada na origem, histórico anterior desconhecido, leitor, conflito aberto ou reconhecido, vínculo e rejeição. O serviço omite descrições, item e identificadores externos. Não sugere pares nem calcula totais.
+
+As ações exibem possibilidades no instante da consulta. Sem revisão válida ou no sandbox, a lista fica vazia. Uma nova decisão requer origem pessoal da geração revisada. Divergência aberta impede vínculo. O dono ainda pode reabrir uma rejeição ou desfazer um vínculo ativo de geração anterior. Cada gravação repete as verificações necessárias.

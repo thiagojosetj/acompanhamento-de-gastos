@@ -1,5 +1,23 @@
 # Estado vivo
 
+## Recibos e consultas de revisão em 14/12/2026
+
+O [PR #6](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/6) integrou as GAST-18 e 19 pelo [merge `7eedd4c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/7eedd4c141e9ecfc817b9191fc41c2f5eded9e9d). A [CI de `9564707`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49285567021/job/151639201236) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.
+
+As [GAST-15](https://tjprojects.atlassian.net/browse/GAST-15) e [GAST-17](https://tjprojects.atlassian.net/browse/GAST-17) introduzem a [V34](DATABASE.md#v34--recibos-de-decisão-sintética) e [recibos por dono](INTEGRACAO_SEGURA.md#recibos-de-decisão). Uma tentativa aplicada pode ser consultada depois de outra decisão. Uma recusa não salva dados do pedido e conserva a chave inativa. A revisão do lançamento é conferida após a espera pela trava antes de criar o vínculo. A migração preserva os eventos da V33. O [backup sintético](BACKUP.md#teste-automatizado-sintético) recupera a revisão manual `9007199254740993`, o recibo recusado e uma desvinculação posterior à restauração.
+
+Na [GAST-16](https://tjprojects.atlassian.net/browse/GAST-16), as [consultas](INTEGRACAO_SEGURA.md#consultas-para-revisão) respeitam o dono autenticado a cada página, limitam a quantidade de 1 a 50 e não calculam totais. Conservam as incertezas de data, valor, moeda, estado e histórico. As ações disponíveis na página podem mudar antes de gravar. Os serviços são internos ao perfil sintético sem remoto. Esta entrega não abre rotas.
+
+A revisão e as provas de regressão cobriram o nome de usuário vazio e a nova verificação local antes da confirmação do recibo. Se o contexto muda durante uma espera, a verificação reverte a decisão, o evento e o recibo. Uma troca após a última conferência ainda pode coincidir com o commit. Nesse caso, consulte a chave original.
+
+A primeira medição dirigida mostrou que o banco de teste já iniciava em `READ COMMITTED`. Ao omitir a escolha explícita de isolamento numa cópia de controle, a prova nova observou `REPEATABLE READ` durante a decisão. O código original passou na mesma prova, inclusive ao restaurar o isolamento inicial da conexão após o commit. Uma transação externa já aberta é recusada em prova separada. Na etapa dos recibos antes das consultas passaram 175 testes Java e o PMD.
+
+Em uma cópia isolada, a medição dirigida do PIT exercitou quatro classes com seis classes de teste e 156 provas. Os 123 arquivos de `backend/src` coincidiram com a entrega após normalizar finais de linha. Foram detectadas 160 de 164 mutações, incluindo todas as 37 dos recibos. Em três sobreviventes, mudou o valor mapeado de uma linha cuja presença é a única informação usada. Outra substituiu um conjunto vazio de ações por outro vazio. Nenhuma excedeu o tempo nessa medição.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 397 testes Java, 145 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O XML do PIT registrou 2.004 mutações, com 1.780 KILLED, 3 TIMED_OUT, 178 SURVIVED e 43 NO_COVERAGE. Os 132 arquivos de execução e testes conferiram por hash. O portão repetiu os resultados das quatro classes. Os três tempos excedidos atingiram categoria e cliente de teste.
+
+A branch `codex/revisao-sintetica-local` separa os recibos das consultas em dois commits. Conferir o PR, a CI e os dois pais do merge em `docs/fundacao` antes de iniciar a entrega das GAST-20 a 22. Somente dados fictícios. Fila, agenda e conexões reais continuam desativadas.
+
 ## Visibilidade das escritas do diário em 14/12/2026
 
 O [PR #5](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/5) integrou as GAST-12, 13 e 14 pelo [merge `1c21e51`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/1c21e51c17de78429c1e2fe95e766f7135ee3bf0). A [CI de `9958c92`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49269198667/job/151582753290) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`. O portão da etapa seguinte começou no mesmo conteúdo e os arquivos em edição foram preservados.
