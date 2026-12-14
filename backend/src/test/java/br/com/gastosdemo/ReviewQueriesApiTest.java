@@ -62,9 +62,12 @@ class ReviewQueriesApiTest {
         var response = send(client, url, ROOT + "contexto", null, null);
         assertEquals(200, response.statusCode());
         var body = JSON.readTree(response.body());
-        assertEquals(1, body.size());
+        assertEquals(2, body.size());
+        String scope = body.required("receiptScope").textValue();
+        assertEquals(scope, UUID.fromString(scope).toString());
         String context = body.required("context").textValue();
         assertEquals(context, UUID.fromString(context).toString());
+        assertNotEquals(scope, context);
         return context;
     }
 
@@ -148,6 +151,9 @@ class ReviewQueriesApiTest {
             assertNotEquals(first, newer);
             var again = send(client, base, ROOT + "contexto", null, null);
             assertEquals(first, JSON.readTree(again.body()).get("context").asText());
+            String scope = receiptScope(client);
+            assertEquals(scope, receiptScope(second));
+            assertEquals(412, get(client, "capturas", scope).statusCode());
             for (String path : List.of("manuais", "capturas")) {
                 assertEquals(412, send(client, base, ROOT + path, null, null).statusCode());
                 assertEquals(412, get(client, path, newer).statusCode());
@@ -156,6 +162,7 @@ class ReviewQueriesApiTest {
             }
             var change = login(client, base, "secondary");
             assertNotEquals(first, change);
+            assertNotEquals(scope, receiptScope(client));
             assertEquals(412, get(client, "capturas", first).statusCode());
             var token = token(send(client, base, "api/csrf", null, null));
             assertEquals(204, send(client, base, "logout", "", token).statusCode());
@@ -163,8 +170,15 @@ class ReviewQueriesApiTest {
             assertEquals(401, get(client, "capturas", first).statusCode());
             var renewed = login(client, base, "demo");
             assertNotEquals(first, renewed);
+            assertEquals(scope, receiptScope(client));
             assertEquals(412, get(client, "manuais", first).statusCode());
         }
+    }
+
+    private static String receiptScope(HttpClient client) throws Exception {
+        var response = send(client, base, ROOT + "contexto", null, null);
+        assertEquals(200, response.statusCode());
+        return JSON.readTree(response.body()).required("receiptScope").asText();
     }
 
     @Test

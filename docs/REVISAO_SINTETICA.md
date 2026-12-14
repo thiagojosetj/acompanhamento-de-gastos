@@ -51,7 +51,7 @@ Todas as rotas abaixo são relativas ao endereço do ensaio. Use um cliente loca
 | `GET api/csrf` | Devolve o nome do cabeçalho e o valor a enviar nas alterações. Consulte de novo após entrar. |
 | `POST login` | Formulário com `username` e `password` e cabeçalho de CSRF. Sucesso em 204. |
 | `GET api/revisao/status` | Confirma o ambiente fictício da sessão autenticada. |
-| `GET api/revisao/contexto` | Fornece `context` para o cabeçalho `X-Review-Context` das consultas e decisões. |
+| `GET api/revisao/contexto` | Fornece `context` para o cabeçalho `X-Review-Context` das consultas e decisões. O campo `receiptScope` separa pendências do navegador por dono nesta execução. |
 | `GET api/revisao/capturas` | Página de capturas e possibilidades de decisão naquele instante. |
 | `GET api/revisao/manuais` | Página de lançamentos ativos do dono com a revisão de cada escolha. |
 | `POST logout` | Com CSRF, encerra a sessão e retorna 204. |
