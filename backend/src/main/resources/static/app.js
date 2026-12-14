@@ -187,6 +187,7 @@ function showLogin() {
   pendingAccountMutations.clear();
   byId("account-list").replaceChildren();
   byId("account-name").value = "";
+  byId("account-kind").value = "ACCOUNT";
   byId("account-message").textContent = "";
   byId("accounts-status").textContent = "";
   categoryVersion++;
@@ -220,6 +221,7 @@ function showLogin() {
   byId("category-message").textContent = "";
   byId("categories-status").textContent = "";
   monthTransactions = null;
+  byId("month").value = localDate().slice(0, 7);
   byId("search-transactions").value = "";
   byId("filter-kind").value = "";
   byId("no-matches").hidden = true;

@@ -2163,6 +2163,10 @@ test("refund selection uses a persistent live region before the fields and wraps
   assert.match(styles, /#refund-list li span\s*\{[^}]*overflow-wrap:\s*anywhere/);
 });
 
+class February2027 extends Date {
+  constructor() { super(2027, 1, 1); }
+}
+
 function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
   const sent = [];
   const localStorage = {
@@ -2179,7 +2183,8 @@ function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
         return {ok: true, json: async () => ({commitment: "a".repeat(96)})};
       }
       if (url.startsWith("/api/transactions?")) {
-        return {ok: true, json: async () => ({month: "2026-12", currency: "BRL", ownerToken: testOwnerToken,
+        const month = new URL(url, "http://localhost").searchParams.get("month");
+        return {ok: true, json: async () => ({month, currency: "BRL", ownerToken: testOwnerToken,
           expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
       }
       return handler(url, options);
@@ -2255,6 +2260,35 @@ test("ledger context does not reuse an old payload if a lock resolves after logo
   assert.equal(await pending, false);
   assert.deepEqual(a.sent, []);
   assert.equal(a.storage.size, 0);
+});
+
+test("a new login can load the current month after logout with an empty month", async () => {
+  const months = [];
+  const {document, app} = refundSelectionApp(() => ({ok: true, json: async () => ({candidates: [], more: false})}), {
+    Date: February2027,
+    fetch: async (url) => {
+      if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+      if (url === "/login" || url === "/logout") return {ok: true, status: 204};
+      if (!url.startsWith("/api/transactions?")) return {ok: false, status: 503};
+      const month = new URL(url, "http://localhost").searchParams.get("month");
+      months.push(month);
+      if (month !== "2027-02") return {ok: false, status: 400};
+      return {ok: true, json: async () => ({month, currency: "BRL", ownerToken: testOwnerToken,
+        expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
+    }
+  });
+  const field = (id) => document.getElementById(id);
+  field("month").value = "";
+  field("account-kind").value = "WALLET";
+  await field("logout").listeners.click();
+  assert.equal(field("app-view").hidden, true);
+  await field("login-form").listeners.submit({preventDefault() {}});
+  assert.deepEqual(months, ["2027-02"]);
+  assert.equal(field("month").value, "2027-02");
+  assert.equal(field("account-kind").value, "ACCOUNT");
+  assert.equal(app.owner(), testOwnerToken);
+  assert.equal(field("app-view").hidden, false);
+  assert.equal(field("login-view").hidden, true);
 });
 
 test("ledger context keeps the panel closed if the first month fails after login", async () => {
@@ -2426,7 +2460,7 @@ test("ledger context restarts incomplete startup when another tab resolves the p
     receipts++;
     if (receipts === 1) return new Promise((resolve) => { release = resolve; });
     return {ok: true, json: async () => ({status: "APPLIED", action: "DELETE"})};
-  }, new Map([[key, pending]]), {window});
+  }, new Map([[key, pending]]), {window, Date: February2027});
   a.app.logout();
   a.document.getElementById("login-view").hidden = true;
   const boot = a.app.month();
@@ -2826,9 +2860,10 @@ test("a different conclusive receipt releases the collided key without erasing t
   const document={getElementById(key){if(!controls.has(key))controls.set(key,el());return controls.get(key);},createElement(){return el();}};
   const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
   storage.set(`gastos-ledger-operation:${owner}`,`CATEGORY_CREATE:${id}:${"a".repeat(96)}`);
-  document.getElementById("month").value="2026-12";document.getElementById("category-name").value="rascunho sintético";
+  document.getElementById("category-name").value="rascunho sintético";
   const fetch=async url=>{if(typeof url==="string"&&url.startsWith("/api/transactions?"))return {ok:true,json:async()=>({month:"2026-12",currency:"BRL",ownerToken:owner,expensesMinor:0,incomeMinor:0,transactions:[],expensesByCategory:[],budgets:[]})};if(url===`/api/ledger-operations/${id}`)return {ok:true,json:async()=>({status:"APPLIED",action:"CREATE"})};return new Promise(()=>{});};
   const ctx=testContext({document,localStorage,fetch,console,URLSearchParams});const app=vm.runInContext(source+"\n;({load:loadMonth})",ctx);
+  document.getElementById("month").value="2026-12";
   await app.load(); assert.equal(storage.size,0);assert.equal(document.getElementById("category-name").value,"rascunho sintético");
   assert.match(document.getElementById("form-message").textContent,/já usado por outra operação/);
 });

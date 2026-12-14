@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Recuperação da sessão em 14/12/2026
+
+Na retomada do [PR #5](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/5), o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/48999233514/job/150711700913) de `8f92c8f` havia passado. Os dez arquivos do PR conferiram com a diferença local para `c2ed5cb`. A revisão independente da [GAST-14](https://tjprojects.atlassian.net/browse/GAST-14) identificou uma falha ao sair com o mês vazio. Após a entrada seguinte, a primeira consulta recebia o mês vazio e a pessoa voltava ao login sem acesso ao seletor.
+
+A correção em `codex/revisao-exclusao-estorno` restaura o mês local atual e o tipo Conta na volta ao login. O teste de saída e nova entrada falhou antes da mudança e passou depois. Uma falha real na primeira consulta continua mantendo o painel fechado. Ao simular fevereiro de 2027, duas provas usaram respostas de dezembro de 2026. Depois de corrigir os dados dos testes, `node --check` passou e os 145 testes JavaScript passaram com os dois relógios.
+
+Em 14/12, `pwsh -NoProfile -File scripts/verify.ps1` passou com 336 testes Java, 145 JavaScript, 15 verificações de prontidão, três testes de backup sintético, PMD e build. Durante o PIT, só mudou o arquivo de testes JavaScript para corrigir as datas. Repeti a sintaxe e a suíte JavaScript nos dois relógios. Os 125 arquivos finais conferiram com os hashes dessa repetição.
+
+No XML do PIT houve 1.917 mutações, com 1.658 KILLED, 11 TIMED_OUT, 198 SURVIVED e 50 NO_COVERAGE. Os tempos excedidos atingiram categorias (5), metas (1) e os dois clientes sintéticos (2 e 3). As oito mutações da verificação de contexto e a da comparação da revisão na exclusão foram detectadas. Sobreviveram sete mutações no controlador de operações do diário, cinco limites de edição, a consulta do recibo legado e uma conferência de reservas. A GAST-19 tem provas específicas para esses casos.
+
+O PR reúne também a [GAST-12](https://tjprojects.atlassian.net/browse/GAST-12) e a [GAST-13](https://tjprojects.atlassian.net/browse/GAST-13). Prosseguir pela GAST-18 e pela GAST-19 após validar o novo SHA e a integração em `docs/fundacao`. Somente dados sintéticos. Fila e agenda continuam desativadas.
+
 ## Estorno e troca de usuário entre abas em 12/12/2026
 
 Na [GAST-13](https://tjprojects.atlassian.net/browse/GAST-13), o resumo junto ao seletor mantém a descrição inteira, a referência e os três valores do original escolhido. A prova com duas descrições longas distinguiu o sufixo correto pelo teclado. Com R$ 99,99 já estornados de R$ 100,00, o ensaio recusou excesso, registrou R$ 0,01 e conferiu recarga e reversão. No navegador de 360 × 800, o conteúdo do histórico passou de 521 para 345 px. Não foram usados aparelho físico nem leitor de tela.
