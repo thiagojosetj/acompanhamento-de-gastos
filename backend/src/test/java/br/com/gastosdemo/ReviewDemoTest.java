@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -114,6 +116,7 @@ class ReviewDemoTest {
                     .withUserConfiguration(ReviewWeb.class).run(context -> {
                         assertNull(context.getStartupFailure());
                         assertTrue(context.getBeansOfType(ReviewWeb.class).isEmpty());
+                        assertTrue(context.getBeansOfType(ReviewWeb.Assets.class).isEmpty());
                     });
         }
     }
@@ -166,6 +169,7 @@ class ReviewDemoTest {
             var base = ReviewDemo.address(server);
             assertEquals("127.0.0.1", base.getHost());
             assertTrue(base.getPort() > 0);
+            assertTrue(base.getPath().matches("/ensaio/[0-9a-f]{32}/"));
             var tomcat = (org.springframework.boot.web.embedded.tomcat.TomcatWebServer) server.getWebServer();
             var protocol = (org.apache.coyote.http11.Http11NioProtocol) tomcat.getTomcat().getConnector().getProtocolHandler();
             assertEquals("127.0.0.1", protocol.getAddress().getHostAddress());
@@ -180,6 +184,9 @@ class ReviewDemoTest {
             assertTrue(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
             assertTrue(cookie.contains("Path=" + base.getPath().replaceFirst("/$", "")));
             assertTrue(csrf.headers().firstValue("Content-Security-Policy").isPresent());
+            assertReviewPage(http, base);
+            assertEquals(403, send(http, base, "", null, null, "Sec-Fetch-Site", "cross-site").statusCode());
+            assertEquals(401, send(http, base, "api/transactions?month=2026-12", null, null).statusCode());
             assertEquals(401, send(http, base, "api/revisao/status", null, null).statusCode());
             String form = "username=demo&password=" + DEMO_PASSWORD;
             // An unauthenticated error dispatch is also protected by the security chain.
@@ -189,15 +196,18 @@ class ReviewDemoTest {
             var status = send(http, base, "api/revisao/status", null, null);
             assertEquals(200, status.statusCode());
             assertEquals("{\"synthetic\":true}", status.body());
-            assertEquals(404, send(http, base, "", null, null, "Accept", "text/html").statusCode());
+            assertReviewPage(http, base);
             for (String path : List.of("api/transactions?month=2026-12", "api/accounts", "api/categories",
-                    "api/ledger-operations/context", "app.js", "index.html")) {
-                assertEquals(404, send(http, base, path, null, null).statusCode());
+                    "api/ledger-operations/context", "api/recurrences?month=2026-12", "api/refunds/candidates?offset=0",
+                    "index.html", "static/app.js", "static/index.html", "static/styles.css", "review.js",
+                    "review-demo/index.html", "review-demo/review.js", "review-demo/styles.css")) {
+                assertEquals(404, send(http, base, path, null, null).statusCode(), path);
             }
             var fresh = send(http, base, "api/csrf", null, null);
             assertEquals(403, send(http, base, "logout", "", null).statusCode());
             assertEquals(204, send(http, base, "logout", "", token(fresh)).statusCode());
             assertEquals(401, send(http, base, "api/revisao/status", null, null).statusCode());
+            assertReviewPage(http, base);
             var data = server.getBean(javax.sql.DataSource.class);
             jdbc.execute("ALTER SCHEMA " + gate + " RENAME TO retired_" + env.get("REVIEW_GATE"));
             var refusal = assertThrows(CannotGetJdbcConnectionException.class,
@@ -205,6 +215,34 @@ class ReviewDemoTest {
             assertEquals("Missing proof of disposable database", refusal.getMostSpecificCause().getMessage());
             assertThrows(java.sql.SQLFeatureNotSupportedException.class, () -> data.getConnection("another", "invalid"));
         }
+    }
+
+    private static void assertReviewPage(HttpClient http, URI base) throws Exception {
+        String html = asset(http, base, "", "index.html", "text/html");
+        assertTrue(html.contains("Revisão de capturas"));
+        assertTrue(html.matches("(?is).*\\bsrc\\s*=\\s*[\"'](?:\\./)?app\\.js[\"'].*"));
+        assertTrue(html.matches("(?is).*\\bhref\\s*=\\s*[\"'](?:\\./)?styles\\.css[\"'].*"));
+        assertFalse(html.contains("transaction-form"));
+        assertFalse(html.contains(DEMO_PASSWORD));
+        String javascript = asset(http, base, "app.js", "review.js", "text/javascript");
+        assertTrue(javascript.contains("api/revisao/"));
+        assertFalse(javascript.contains("/api/transactions"));
+        assertFalse(javascript.contains(DEMO_PASSWORD));
+        assertTrue(asset(http, base, "styles.css", "styles.css", "text/css").contains(".review-shell"));
+    }
+
+    private static String asset(HttpClient http, URI base, String path, String resource, String type) throws Exception {
+        var response = send(http, base, path, null, null, "Accept", type);
+        assertEquals(200, response.statusCode(), resource);
+        MediaType actual = MediaType.parseMediaType(response.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals(type, actual.getType() + "/" + actual.getSubtype());
+        assertEquals(StandardCharsets.UTF_8, actual.getCharset());
+        String policy = response.headers().firstValue("Content-Security-Policy").orElseThrow();
+        assertTrue(policy.contains("script-src 'self'") && policy.contains("style-src 'self'"));
+        assertEquals("no-referrer", response.headers().firstValue("Referrer-Policy").orElseThrow());
+        String expected = new ClassPathResource("review-demo/" + resource).getContentAsString(StandardCharsets.UTF_8);
+        assertTrue(expected.equals(response.body()), resource);
+        return response.body();
     }
 
     static String token(HttpResponse<String> response) throws Exception {

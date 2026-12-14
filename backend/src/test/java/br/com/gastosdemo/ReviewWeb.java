@@ -11,6 +11,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.Ordered;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -32,8 +36,33 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @EnableAutoConfiguration
 @Import({SecurityConfig.class, CsrfController.class, ReconciliationRepository.class,
         SyntheticReconciliation.class, SyntheticDecisionReceipts.class, SyntheticReviewQueries.class,
-        ReviewWeb.Status.class, ReviewSession.class, ReviewQueriesApi.class, ReviewDecisionsApi.class})
+        ReviewWeb.Assets.class, ReviewWeb.Status.class, ReviewSession.class, ReviewQueriesApi.class, ReviewDecisionsApi.class})
 class ReviewWeb {
+    // Only these three test resources are public. Keep Spring's static resource mappings disabled.
+    @RestController
+    static class Assets {
+        @GetMapping("/")
+        ResponseEntity<byte[]> index() throws IOException {
+            return asset("index.html", "html");
+        }
+
+        @GetMapping("/app.js")
+        ResponseEntity<byte[]> script() throws IOException {
+            return asset("review.js", "javascript");
+        }
+
+        @GetMapping("/styles.css")
+        ResponseEntity<byte[]> stylesheet() throws IOException {
+            return asset("styles.css", "css");
+        }
+
+        private static ResponseEntity<byte[]> asset(String name, String subtype) throws IOException {
+            var resource = new ClassPathResource("review-demo/" + name);
+            return ResponseEntity.ok().contentType(new MediaType("text", subtype, StandardCharsets.UTF_8))
+                    .body(resource.getContentAsByteArray());
+        }
+    }
+
     @RestController
     static class Status {
         @GetMapping("/api/revisao/status")

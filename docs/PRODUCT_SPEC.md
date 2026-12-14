@@ -21,5 +21,11 @@ Layout responsivo, acessível, navegação simples, busca e filtros, revisão r�
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.
 
+### Revisão de capturas fictícias
+
+O [ensaio local](REVISAO_SINTETICA.md) permite comparar capturas e lançamentos, escolher um vínculo, desfazê-lo, rejeitar ou reabrir uma captura. O painel em uso permanece separado. Nenhum par é escolhido automaticamente. Uma transferência própria, uma compra no cartão e um pagamento de fatura mantêm suas classificações e os totais originais.
+
+A revisão mostra valores e datas desconhecidos, divergências e limitações da origem. A tela distingue a confirmação histórica da tentativa e a situação atual da captura. Uma recusa é definitiva para aquela chave. Uma resposta perdida permite consulta do recibo, sem repetir a gravação ao recarregar.
+
 ## Aceite inicial
 Com dados sintéticos, registrar/editar movimentações e categorias, exibir totais consistentes e transparência de fonte e data, distinguir transferências e cartão, e informar indisponibilidade. Integração real e recursos avançados só são declarados entregues após teste real documentado. Nenhum histórico prévio é necessário.

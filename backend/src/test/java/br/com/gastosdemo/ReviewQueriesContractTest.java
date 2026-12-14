@@ -38,6 +38,23 @@ class ReviewQueriesContractTest {
     }
 
     @Test
+    void theReceiptPartitionBelongsToTheOwnerAndDisposableServerOnly() {
+        var request = new MockHttpServletRequest();
+        request.getSession();
+        var session = new ReviewSession();
+        var first = session.current(request, USER);
+        String scope = first.get("receiptScope");
+        assertEquals(scope, java.util.UUID.fromString(scope).toString());
+        assertNotEquals(first.get("context"), scope);
+        request.changeSessionId();
+        var next = session.current(request, USER);
+        assertNotEquals(first.get("context"), next.get("context"));
+        assertEquals(scope, next.get("receiptScope"));
+        assertNotEquals(scope, session.current(request, () -> "other").get("receiptScope"));
+        assertNotEquals(scope, new ReviewSession().current(request, USER).get("receiptScope"));
+    }
+
+    @Test
     void aSessionCannotBeCreatedByAListRequestOrReusedByAnotherPrincipal() {
         var missing = new MockHttpServletRequest();
         rejects(412, () -> new ReviewSession().current(missing, USER));
