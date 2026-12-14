@@ -115,7 +115,9 @@ public class LedgerOperationController {
         return assignments.apply(id, action, target, revision, value, principal);
     }
 
-    static void lock(JdbcTemplate jdbc, String owner, UUID id) { jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 2)) IS NULL", Boolean.class, owner + ":" + id); }
+    static void lock(JdbcTemplate jdbc, String owner, UUID id) {
+        LedgerWriteIsolation.lock(jdbc, owner + ":" + id, 2);
+    }
     record Context(UUID ownerToken) { }
     record Receipt(String status, String action, UUID transactionId) { }
     public record Input(String action, UUID targetId,

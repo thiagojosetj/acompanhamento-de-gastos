@@ -88,7 +88,7 @@ public class CategoryController {
     }
 
     void lockOwner(String owner) {
-        jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", owner);
+        LedgerWriteIsolation.lock(jdbc, owner, 0);
     }
 
     void validateParent(String owner, UUID id, UUID parentId) {
@@ -104,6 +104,7 @@ public class CategoryController {
     @PutMapping("/transaction/{id}")
     @Transactional
     public ResponseEntity<Void> assign(@PathVariable UUID id, @RequestBody Assignment input, Principal principal) {
+        LedgerWriteIsolation.requireFreshStatements(jdbc);
         if (input.revision() == null || input.revision() < 0 || input.revision() == Long.MAX_VALUE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }

@@ -20,6 +20,16 @@ Cache offline deve evitar dados sensíveis por padrão até modelo de ameaça ap
 ## Implementação local atual
 A aplicação escuta apenas 127.0.0.1; não possui TLS nem autorização para publicação. Segurança via Spring Security, sessão, CSRF, cookie HttpOnly/SameSite, credenciais configuradas externamente e bcrypt em memória. Toda consulta de lançamentos filtra pelo principal autenticado. O PostgreSQL persiste os registros do diário e mantém as capturas sintéticas em tabelas separadas. No diário, a chave por tentativa e a restrição por proprietário permitem consultar o recibo após perda de resposta enquanto a página mantiver essa chave. Existe um cliente Pluggy isolado para sandbox, sem rota ou integração operacional; o ensaio de composição está descrito em INTEGRACAO_SEGURA.md.
 
+## Concorrência nas escritas do diário
+
+Em PostgreSQL, a transação que já obteve uma fotografia em `REPEATABLE READ` pode esperar por uma trava e continuar sem ver um vínculo, estorno ou reserva confirmado por outra conexão. Por isso, a edição e a exclusão de lançamentos, as atribuições de categoria e conta e os caminhos que usam as travas de operações do diário, faturas, parcelas e hierarquia de categorias exigem `READ COMMITTED`. O serviço confere o isolamento efetivo da transação antes de prosseguir. Em outro isolamento, inclusive `SERIALIZABLE`, devolve conflito (409). Quem iniciou a transação precisa encerrá-la e reler o estado antes de decidir novamente.
+
+As travas transacionais continuam usando as mesmas chaves e espaços de nomes. Nas operações com trava consultiva, a instrução que adquire a trava verifica o isolamento. A próxima consulta pode ver as confirmações feitas durante a espera. Na inclusão pelo repositório gerenciado pelo Spring, a transação cobre a reserva e a inserção da linha. As escritas dependem do gerenciamento transacional do Spring. Instanciar manualmente o repositório fora de uma transação não oferece a mesma garantia.
+
+O repositório de lançamentos confere a chave de operação sob a trava do proprietário, inclusive nas chamadas internas. Uma reserva de categoria ou orçamento, um cancelamento ou o recibo de outra ação impedem a inclusão. Uma criação já aplicada só devolve o lançamento ativo com os mesmos dados originais. O controlador mantém a transação até gravar o recibo. Outro proprietário pode usar a mesma chave.
+
+A consulta da chave de operação e o bloqueio da linha do lançamento continuam separados do controle de revisão. O servidor verifica proprietário, revisão e vínculos na transação autorizada. As verificações não alteram o nível de isolamento da instalação e não protegem alterações feitas por SQL externo ao serviço.
+
 ## Troca de usuário entre abas
 
 Depois da primeira consulta mensal autenticada, a interface guarda em memória o contexto opaco associado ao dono. As consultas posteriores e as operações da interface enviam `X-Ledger-Context`. O servidor compara um único valor com o contexto já cadastrado para o principal da sessão. Em caso de divergência ou cabeçalho repetido, a API devolve 412 antes de chamar o controlador. A sessão, o filtro por dono e o CSRF continuam obrigatórios nas operações que os exigem.

@@ -1,5 +1,27 @@
 # Estado vivo
 
+## Visibilidade das escritas do diário em 14/12/2026
+
+O [PR #5](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/5) integrou as GAST-12, 13 e 14 pelo [merge `1c21e51`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/1c21e51c17de78429c1e2fe95e766f7135ee3bf0). A [CI de `9958c92`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49269198667/job/151582753290) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`. O portão da etapa seguinte começou no mesmo conteúdo e os arquivos em edição foram preservados.
+
+A [GAST-18](https://tjprojects.atlassian.net/browse/GAST-18) reproduziu em duas conexões a edição de um lançamento vinculado e a exclusão que deixava o vínculo ativo. As duas provas falharam com uma transação herdada em `REPEATABLE READ`. A [verificação de isolamento](ARCHITECTURE.md#concorrência-nas-escritas-do-diário) agora recusa a operação em uma fotografia fixa. Em `READ COMMITTED`, editar o lançamento vinculado continua proibido, outro dono não consegue alterá-lo e a exclusão registra uma única vez `UNLINK_DELETED`.
+
+A [GAST-19](https://tjprojects.atlassian.net/browse/GAST-19) estendeu a verificação após 11 falhas em operações concorrentes. Um exemplo permitia estornar duas vezes R$ 0,60 sobre R$ 1,00. Os testes cobrem também reatribuição após estorno ou transferência, disputa pela chave de reserva, sobreposição de períodos de fatura, vínculo de parcela já cancelado e ciclo entre categorias. Foram 143 testes dirigidos na primeira tarefa e 138 na verificação conjunta, com PMD. As execuções compartilham testes.
+
+Após a revisão independente, uma conexão separada confirmou quatro chaves de trava indisponíveis antes do commit e disponíveis depois. Um gatilho apenas do teste exigiu a trava no instante da inclusão. O repositório gerenciado pelo Spring passou e o objeto direto sem transação falhou. As provas adicionais de reserva, recibo antigo e limites de edição passaram em uma rodada de 28 testes e PMD. Esse risco depende de uma transação herdada com isolamento diferente do padrão. Os testes não demonstram que o servidor HTTP comum iniciava operações nesse modo.
+
+Em 14/12, conferi a execução anterior de `pwsh -NoProfile -File scripts/verify.ps1` e os 127 arquivos por hash. Passaram 354 testes Java, 144 JavaScript, 15 verificações de prontidão, três testes de backup sintético, PMD e build. O XML do PIT registrou 1.680 KILLED, sete TIMED_OUT, 194 SURVIVED e 46 NO_COVERAGE. Sobreviveram remoções de travas e da conferência de reservas na inserção.
+
+Na revisão da GAST-19, o repositório gerenciado aceitou duas chaves já usadas, uma cancelada e outra de criação de categoria. A criação pela API já as recusava. A verificação do recibo foi transferida para a inserção sob trava. As duas falhas deixaram de ocorrer. Quatro provas adicionais conferiram, em outra conexão, as travas de exclusão de categoria, inclusão em fatura e aplicação de categoria e orçamento. A repetição passou em 148 testes Java e PMD. A segunda revisão independente confirmou que a transação abrange a gravação do recibo.
+
+Em `codex/isolamento-escritas-diario`, sobre o conteúdo de `1c21e51`, o primeiro portão passou com 360 testes Java e 145 JavaScript. Os 127 arquivos conferiram por hash. O XML registrou 1.687 KILLED, seis TIMED_OUT, 184 SURVIVED e 46 NO_COVERAGE. Seis remoções de conferências de reserva sobreviveram, em conta, orçamento, categoria, importação, estorno e transferência.
+
+Acrescentei seis testes. Uma prova preparou uma chave nas duas tabelas de reserva, simulando um estado anterior inconsistente. As duas aplicações foram recusadas sem alterar o orçamento ou criar categoria. Só o cancelamento explícito liberou as duas reservas e a chave cancelada continuou indisponível. Outras provas conferiram a troca de pai entre a reserva e a criação, novas tentativas com dados diferentes e a recusa de chaves reservadas por seis operações. O mesmo pedido com chave livre confirmou a operação e a duração da trava. Passaram 28 provas dirigidas e PMD. A revisão independente não encontrou bloqueios. Só mudou o arquivo de testes entre os dois portões.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 366 testes Java, 145 JavaScript, 15 verificações de prontidão, três testes de backup, PMD e build. O XML do PIT registrou 1.923 mutações, com 1.696 KILLED, 4 TIMED_OUT, 179 SURVIVED e 44 NO_COVERAGE. Os 127 hashes da repetição conferiram. Os tempos excedidos foram um em categoria, um no cofre e dois no cliente de teste. Os seis casos de reserva passaram de SURVIVED para KILLED. O PIT detectou também as 91 mutações de `LedgerOperationController` e as duas de `LedgerWriteIsolation`. No repositório, sobreviveram as mudanças dos valores retornados por dois mapeamentos de linhas de trava. Ficou sem cobertura o caso em que a exclusão trava um lançamento ativo e o comando de atualização não altera nenhuma linha.
+
+A próxima entrega reúne as GAST-15, 17 e 16 para os recibos e consultas de revisão sintética. Antes de integrar, conferir o diff, o SHA, a CI e a base `docs/fundacao`. Nenhuma conta real foi usada. Fila e agenda permanecem desativadas.
+
 ## Recuperação da sessão em 14/12/2026
 
 Na retomada do [PR #5](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/5), o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/48999233514/job/150711700913) de `8f92c8f` havia passado. Os dez arquivos do PR conferiram com a diferença local para `c2ed5cb`. A revisão independente da [GAST-14](https://tjprojects.atlassian.net/browse/GAST-14) identificou uma falha ao sair com o mês vazio. Após a entrada seguinte, a primeira consulta recebia o mês vazio e a pessoa voltava ao login sem acesso ao seletor.
@@ -20,7 +42,7 @@ Na [GAST-14](https://tjprojects.atlassian.net/browse/GAST-14), a sessão autenti
 
 No aplicativo local, com estorno e categoria fictícios preenchidos, a rotação do contexto no PostgreSQL descartável fez a próxima consulta voltar ao login sem exibir o painel anterior. Após nova entrada, data, valor, original e categoria principal estavam limpos. A sessão foi encerrada, o processo de teste foi desligado e o banco foi descartado. A revisão local independente não deixou bloqueios. Os clientes sem cabeçalho e a primeira consulta têm os limites descritos na arquitetura.
 
-As oito mutações de `LedgerContextGuard` foram detectadas. O [portão conjunto](#exclusão-após-muitas-edições-em-12122026) inclui a correção de exclusão em `6567e05`. A próxima verificação é o PR das três tarefas para `docs/fundacao`. As GAST-18 e GAST-19 tratam em separado de transações com fotografia antiga no diário. Contas reais, agenda, fila e publicação recorrente continuam desativadas.
+As oito mutações de `LedgerContextGuard` foram detectadas. O [portão conjunto](#exclusão-após-muitas-edições-em-12122026) inclui a correção de exclusão em `6567e05`. As GAST-18 e GAST-19 tratam em separado de transações com fotografia antiga no diário. Contas reais, agenda, fila e publicação recorrente continuam desativadas.
 
 ## Exclusão após muitas edições em 12/12/2026
 
