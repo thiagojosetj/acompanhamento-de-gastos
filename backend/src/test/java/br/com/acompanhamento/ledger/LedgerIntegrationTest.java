@@ -1137,6 +1137,154 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void durableDeleteChecksTheFullNumericRevisionAndReplaysOnlyTheSameReceipt() throws Exception {
+        for (long revision : new long[]{128L, 4_294_967_424L}) {
+            UUID target = UUID.randomUUID(), operation = UUID.randomUUID();
+            ledger.insert(target, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 100,
+                    Transaction.Kind.EXPENSE);
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.update(
+                    "UPDATE manual_transactions SET revision = ? WHERE owner_id = ? AND id = ?", revision, alice, target));
+            String url = "/api/ledger-operations/" + operation;
+            String request = """
+                    {"action":"DELETE","targetId":"%s","revision":%d}
+                    """;
+            String valid = request.formatted(target, revision);
+            String stale = request.formatted(target, revision == 128L ? 127L : 128L);
+            mvc.perform(put(url).with(user(bob)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(valid))
+                    .andExpect(status().isNotFound());
+            mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(stale))
+                    .andExpect(status().isConflict());
+            mvc.perform(get(url).with(user(alice))).andExpect(status().isNotFound());
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NULL AND revision = ?",
+                    Integer.class, alice, target, revision));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(valid))
+                        .andExpect(status().isNoContent());
+            }
+            mvc.perform(get(url).with(user(alice))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("APPLIED")).andExpect(jsonPath("$.action").value("DELETE"))
+                    .andExpect(jsonPath("$.transactionId").value(target.toString()));
+            mvc.perform(get(url).with(user(bob))).andExpect(status().isNotFound());
+            mvc.perform(put(url).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(stale))
+                    .andExpect(status().isConflict());
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM manual_transactions WHERE owner_id = ? AND id = ? AND deleted_at IS NOT NULL",
+                    Integer.class, alice, target));
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM ledger_operations WHERE owner_id = ? AND transaction_id = ? AND action = 'DELETE'",
+                    Integer.class, alice, target));
+        }
+    }
+
+    @Test
+    void refundCandidatesRejectADifferentLedgerContextWithoutReturningItsContents() throws Exception {
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        ledger.insert(first, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic-a", 10000,
+                Transaction.Kind.EXPENSE);
+        ledger.insert(second, UUID.randomUUID(), bob, java.time.LocalDate.of(2026, 12, 1), "synthetic-b", 20000,
+                Transaction.Kind.CARD_PURCHASE);
+        String context = ledgerContext(alice);
+        String url = "/api/refunds/candidates?offset=0";
+        mvc.perform(get(url).with(user(alice)).header("X-Ledger-Context", context))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.candidates.length()").value(1))
+                .andExpect(jsonPath("$.candidates[0].id").value(first.toString()));
+        mvc.perform(get(url).with(user(bob)).header("X-Ledger-Context", context))
+                .andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.candidates").doesNotExist());
+        mvc.perform(get(url).with(user(alice)).header("X-Ledger-Context", UUID.randomUUID()))
+                .andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.candidates").doesNotExist());
+        mvc.perform(get(url).with(user(bob))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidates.length()").value(1))
+                .andExpect(jsonPath("$.candidates[0].id").value(second.toString()));
+    }
+
+    private String ledgerContext(String owner) throws Exception {
+        var response = mvc.perform(get("/api/ledger-operations/context").with(user(owner)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsString())
+                .get("ownerToken").asText();
+    }
+
+    @Test
+    void ledgerContextPreventsCancelingAnotherOwnersLostRefundAndPreservesItsReceipt() throws Exception {
+        UUID original = UUID.randomUUID(), operation = UUID.randomUUID();
+        ledger.insert(original, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic", 10000,
+                Transaction.Kind.EXPENSE);
+        String context = ledgerContext(alice), url = "/api/ledger-operations/" + operation;
+        String body = """
+                {"action":"REFUND_CREATE","originalId":"%s","revision":0,"date":"2026-12-03","amountMinor":1}
+                """.formatted(original);
+        mvc.perform(put(url + "/refund").with(user(alice)).with(csrf()).header("X-Ledger-Context", context)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        String other = ledgerContext(bob);
+        mvc.perform(put(url + "/cancel").with(user(bob)).with(csrf()).header("X-Ledger-Context", context))
+                .andExpect(status().isPreconditionFailed());
+        mvc.perform(get(url).with(user(bob)).header("X-Ledger-Context", other)).andExpect(status().isNotFound());
+        mvc.perform(get(url).with(user(bob)).header("X-Ledger-Context", context))
+                .andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.status").doesNotExist());
+        mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf()).header("X-Ledger-Context", context))
+                .andExpect(status().isConflict());
+        mvc.perform(get(url).with(user(alice)).header("X-Ledger-Context", context))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.action").value("REFUND_CREATE"));
+        mvc.perform(put(url + "/refund").with(user(alice)).with(csrf()).header("X-Ledger-Context", context)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM manual_refunds WHERE original_id = ?", Integer.class, original));
+    }
+
+    @Test
+    void ledgerContextBlocksBeforeReadingOrCreatingOperationsForAnotherSession() throws Exception {
+        UUID original = UUID.randomUUID(), operation = UUID.randomUUID();
+        ledger.insert(original, UUID.randomUUID(), bob, java.time.LocalDate.of(2026, 12, 1), "synthetic", 10000,
+                Transaction.Kind.EXPENSE);
+        String context = ledgerContext(alice), url = "/api/ledger-operations/" + operation;
+        String body = """
+                {"action":"REFUND_CREATE","originalId":"%s","revision":0,"date":"2026-12-03","amountMinor":1}
+                """.formatted(original);
+        for (String endpoint : new String[]{"/refund-commitment?createKey=true", "/refund",
+                "/budget-reservation", "/category-reservation"}) {
+            mvc.perform(put(url + endpoint).with(user(bob)).with(csrf()).header("X-Ledger-Context", context)
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isPreconditionFailed());
+        }
+        for (String endpoint : new String[]{"/api/transactions?month=2026-12", url + "/category-reservation",
+                url + "/budget-reservation"}) {
+            mvc.perform(get(endpoint).with(user(bob)).header("X-Ledger-Context", context))
+                    .andExpect(status().isPreconditionFailed());
+        }
+        mvc.perform(post("/api/transactions").with(user(bob)).with(csrf()).header("X-Ledger-Context", context)
+                .header("Idempotency-Key", operation).contentType(MediaType.APPLICATION_JSON).content(entry("EXPENSE", 23)))
+                .andExpect(status().isPreconditionFailed());
+        mvc.perform(put("/api/manual-csv/" + operation).with(user(bob)).with(csrf())
+                .header("X-Ledger-Context", context).contentType("text/csv").content("synthetic"))
+                .andExpect(status().isPreconditionFailed());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM account_commitment_keys WHERE owner_id = ?", Integer.class, bob));
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM manual_refunds WHERE original_id = ?", Integer.class, original));
+        mvc.perform(get(url).with(user(bob))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void ledgerContextRejectsAmbiguousHeadersAndKeepsAuthenticationAndCsrfChecks() throws Exception {
+        String context = ledgerContext(alice), url = "/api/ledger-operations/" + UUID.randomUUID();
+        mvc.perform(get(url).header("X-Ledger-Context", context)).andExpect(status().isUnauthorized());
+        mvc.perform(put(url + "/cancel").with(user(alice)).header("X-Ledger-Context", context))
+                .andExpect(status().isForbidden());
+        for (String invalid : new String[]{"", "invalid", context + "," + context, UUID.randomUUID().toString()}) {
+            mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf()).header("X-Ledger-Context", invalid))
+                    .andExpect(status().isPreconditionFailed());
+        }
+        mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf()).header("X-Ledger-Context", context, context))
+                .andExpect(status().isPreconditionFailed());
+        mvc.perform(get(url).with(user(alice))).andExpect(status().isNotFound());
+        mvc.perform(put(url + "/cancel").with(user(alice)).with(csrf()).header("X-Ledger-Context", context))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(url).with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELED"));
+    }
+
+    @Test
     void durableLedgerOperationsAreIdempotentAndCancelable() throws Exception {
         UUID create = UUID.randomUUID(), edit = UUID.randomUUID(), delete = UUID.randomUUID(), canceled = UUID.randomUUID();
         String body = "{\"date\":\"2024-01-01\",\"description\":\"synthetic\",\"amountMinor\":100,\"kind\":\"EXPENSE\"}";

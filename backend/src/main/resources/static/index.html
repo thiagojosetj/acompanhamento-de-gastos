@@ -111,7 +111,22 @@
         <h2 id="refund-heading">Estornos manuais</h2>
         <p>Vincule o estorno a uma despesa ou compra existente; o valor total estornado não pode superar o original. O estorno reduz o gasto na data informada, pode deixar o mês negativo e não é receita. Estornos desfeitos permanecem no histórico e não afetam o total. Não altera saldo, parcelas, fatura ou pagamento automaticamente.</p>
         <div class="refund-controls">
-        <label for="refund-original">Despesa ou compra original</label><select id="refund-original"></select>
+        <label for="refund-original">Despesa ou compra original</label>
+        <select id="refund-original" aria-describedby="refund-selection-status"></select>
+        <div id="refund-selection-status" role="status" aria-atomic="true">
+          <div class="refund-selection" id="refund-selection" hidden>
+            <div class="refund-selection-heading">
+              <span id="refund-selection-kind"></span><span id="refund-selection-date"></span>
+            </div>
+            <strong id="refund-selection-description"></strong>
+            <div class="refund-reference">Referência <span id="refund-selection-reference"></span></div>
+            <dl>
+              <div><dt>Valor original</dt><dd id="refund-selection-original"></dd></div>
+              <div><dt>Já estornado</dt><dd id="refund-selection-refunded"></dd></div>
+              <div class="refund-available"><dt>Disponível para estorno</dt><dd id="refund-selection-available"></dd></div>
+            </dl>
+          </div>
+        </div>
         <button type="button" class="text-button" id="refund-prev" disabled>Anteriores</button><button type="button" class="text-button" id="refund-next" disabled>Mais lançamentos</button>
         <label for="refund-date">Data do estorno</label><input id="refund-date" type="date" min="0001-01-01" max="9998-12-31">
         <label for="refund-amount">Valor do estorno (R$)</label><input id="refund-amount" type="text" inputmode="decimal" aria-describedby="refund-amount-help"><small id="refund-amount-help">Edite o valor antes de cada novo registro.</small>

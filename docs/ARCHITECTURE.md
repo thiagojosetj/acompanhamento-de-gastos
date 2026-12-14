@@ -20,5 +20,13 @@ Cache offline deve evitar dados sensíveis por padrão até modelo de ameaça ap
 ## Implementação local atual
 A aplicação escuta apenas 127.0.0.1; não possui TLS nem autorização para publicação. Segurança via Spring Security, sessão, CSRF, cookie HttpOnly/SameSite, credenciais configuradas externamente e bcrypt em memória. Toda consulta de lançamentos filtra pelo principal autenticado. O PostgreSQL persiste os registros do diário e mantém as capturas sintéticas em tabelas separadas. No diário, a chave por tentativa e a restrição por proprietário permitem consultar o recibo após perda de resposta enquanto a página mantiver essa chave. Existe um cliente Pluggy isolado para sandbox, sem rota ou integração operacional; o ensaio de composição está descrito em INTEGRACAO_SEGURA.md.
 
+## Troca de usuário entre abas
+
+Depois da primeira consulta mensal autenticada, a interface guarda em memória o contexto opaco associado ao dono. As consultas posteriores e as operações da interface enviam `X-Ledger-Context`. O servidor compara um único valor com o contexto já cadastrado para o principal da sessão. Em caso de divergência ou cabeçalho repetido, a API devolve 412 antes de chamar o controlador. A sessão, o filtro por dono e o CSRF continuam obrigatórios nas operações que os exigem.
+
+A interface verifica a sessão novamente após obter uma trava do navegador e depois de aguardar recibos. Se receber 412 no contexto corrente, limpa o painel e os rascunhos em memória e pede novo login. A chave pendente do usuário anterior continua separada para recuperação quando ele voltar. Respostas antigas não devem renderizar parcelas ou faturas na sessão seguinte.
+
+O contexto identifica o dono e pode permanecer igual entre entradas do mesmo usuário. A primeira consulta mensal estabelece o contexto. Clientes anteriores que omitem o cabeçalho seguem sujeitos à sessão, sem a detecção de aba antiga. Uma requisição já autorizada pode concluir na sessão original. A tela só detecta uma mudança externa ao entrar em contato com o servidor.
+
 ## Preparação de proteção e provedor
 O perfil remote usa cookie de sessão Secure enquanto Spring segue em localhost; um proxy privado HTTPS Tailscale Serve é opcional e requer ativação e validação no ambiente real. Backup cifrado em arquivo fora do Git pode ser restaurado para banco novo; política, senha, cópia externa e testes reais são responsabilidade operacional, ver BACKUP.md. O cliente Pluggy é limitado ao sandbox e isolado da aplicação e persistência; ver PLUGGY.md antes de qualquer ativação futura.
