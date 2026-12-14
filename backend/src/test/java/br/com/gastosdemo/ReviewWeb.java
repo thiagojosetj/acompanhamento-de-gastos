@@ -32,7 +32,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @EnableAutoConfiguration
 @Import({SecurityConfig.class, CsrfController.class, ReconciliationRepository.class,
         SyntheticReconciliation.class, SyntheticDecisionReceipts.class, SyntheticReviewQueries.class,
-        ReviewWeb.Status.class})
+        ReviewWeb.Status.class, ReviewSession.class, ReviewQueriesApi.class})
 class ReviewWeb {
     @RestController
     static class Status {

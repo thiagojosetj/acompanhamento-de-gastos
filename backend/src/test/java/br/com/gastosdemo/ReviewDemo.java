@@ -19,6 +19,9 @@ import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.support.StandardServletEnvironment;
 
 /** Test-classpath entry point only. No SpringApplication, component scan or installation properties. */
@@ -78,6 +81,8 @@ public final class ReviewDemo {
 
     static AnnotationConfigServletWebServerApplicationContext open(Settings settings) {
         var data = ReviewDatabase.migrate(settings);
+        new TransactionTemplate(new DataSourceTransactionManager(data))
+                .executeWithoutResult(ignored -> ReviewFixtures.seed(new JdbcTemplate(data)));
         var environment = new StandardServletEnvironment();
         var sources = environment.getPropertySources();
         sources.stream().map(source -> source.getName()).toList().forEach(sources::remove);

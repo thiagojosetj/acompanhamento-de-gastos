@@ -24,7 +24,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class ReviewDemoTest {
-    private static final String DEMO_PASSWORD = "synthetic-review-only";
+    static final String DEMO_PASSWORD = "synthetic-review-only";
 
     private static Map<String, String> inputs() {
         String url = System.getenv("TEST_DB_URL");
@@ -46,6 +46,12 @@ class ReviewDemoTest {
 
     private static int schemaCount(JdbcTemplate jdbc) {
         return jdbc.queryForObject("SELECT count(*) FROM pg_catalog.pg_namespace", Integer.class);
+    }
+
+    static org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext disposableServer() {
+        var env = inputs();
+        catalog().execute("CREATE SCHEMA review_gate_" + env.get("REVIEW_GATE"));
+        return ReviewDemo.launch(new String[0], env, ReviewDemo::open);
     }
 
     @Test
@@ -153,7 +159,7 @@ class ReviewDemoTest {
             String schema = isolated.queryForObject("SELECT current_schema()", String.class);
             assertTrue(schema.matches("review_[0-9a-f]{32}"));
             assertNotEquals(gate, schema);
-            assertEquals(0, isolated.queryForObject("SELECT count(*) FROM reconciliation_captures", Integer.class));
+            assertEquals(8, isolated.queryForObject("SELECT count(*) FROM reconciliation_captures", Integer.class));
             assertEquals(Set.of("synthetic-review", "synthetic-integration"),
                     Set.of(server.getEnvironment().getActiveProfiles()));
             assertNull(server.getEnvironment().getProperty("DB_URL"));

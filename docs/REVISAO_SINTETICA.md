@@ -1,6 +1,6 @@
 # Ensaio local de revisão de capturas
 
-A [GAST-20](https://tjprojects.atlassian.net/browse/GAST-20) usa um servidor de teste e um banco descartável para conferir a inicialização e a autenticação com dados fictícios. O ensaio roda separado do painel de uso. Não conecte uma conta, não use credenciais reais e não publique a porta. A fila e a agenda permanecem desligadas.
+A [GAST-20](https://tjprojects.atlassian.net/browse/GAST-20) usa um servidor de teste e um banco descartável para consultar capturas e lançamentos fictícios. O ensaio roda separado do painel de uso. Não conecte uma conta, não use credenciais reais e não publique a porta. A fila e a agenda permanecem desligadas.
 
 ## Preparar e encerrar
 
@@ -26,7 +26,7 @@ pwsh -NoProfile -File scripts/review/Start-SyntheticReview.ps1
 ```
 
 1. Crie no terminal uma senha fictícia de pelo menos 12 caracteres e no máximo 72 bytes UTF-8. Use o usuário `demo`. Não copie a senha para arquivos, URLs ou histórico de comandos.
-2. Use o endereço completo que o processo imprime, inclusive o caminho aleatório e a barra final. Cada início escolhe portas e caminho novos. Esta etapa permite entrar, consultar o estado do ensaio e sair. As consultas de dados, as decisões e a tela chegam em etapas posteriores.
+2. Use o endereço completo que o processo imprime, inclusive o caminho aleatório e a barra final. Cada início escolhe portas e caminho novos. Esta etapa disponibiliza as consultas. As decisões e a tela chegam em etapas posteriores.
 3. Ao terminar, pressione **Enter** no terminal original. Isso encerra o servidor e remove o contêiner criado nessa execução. Sair da sessão HTTP mantém o ensaio em execução. Uma nova execução começa com dados fictícios novos.
 4. Se o terminal ou o Docker cair antes da limpeza, a remoção não é garantida. Confira os contêineres locais. Se o lançador informar falha de limpeza, use o identificador informado para conferir somente o contêiner desse ensaio. Não faça limpeza global.
 
@@ -40,4 +40,20 @@ Antes de criar o esquema, [ReviewDatabase](../backend/src/test/java/br/com/gasto
 
 Este ensaio pressupõe computador, ferramentas, imagem e cache locais confiáveis. Não atesta consentimento bancário, suporte ao acesso remoto ou recuperação de uma instalação real.
 
-A API de estado permite conferir a entrada com o usuário fictício e CSRF. As consultas, as decisões e a tela ganham incrementos próprios.
+## Consultar dados fictícios
+
+A [GAST-21](https://tjprojects.atlassian.net/browse/GAST-21) prepara oito capturas e cinco lançamentos. Há valores e datas desconhecidos, divergência aberta, uma geração anterior e uma origem sem histórico comprovado. O diário inclui compra no cartão, pagamento de fatura e transferência própria. A lista não soma capturas nem sugere pares.
+
+Todas as rotas abaixo são relativas ao endereço do ensaio. Use um cliente local que mantenha os cookies da sessão em memória. O contexto identifica a sessão observada. Não é uma autorização nem substitui o CSRF.
+
+| Requisição | Resultado ou condição |
+| --- | --- |
+| `GET api/csrf` | Devolve o nome do cabeçalho e o valor a enviar nas alterações. Consulte de novo após entrar. |
+| `POST login` | Formulário com `username` e `password` e cabeçalho de CSRF. Sucesso em 204. |
+| `GET api/revisao/status` | Confirma o ambiente fictício da sessão autenticada. |
+| `GET api/revisao/contexto` | Fornece `context` para o cabeçalho `X-Review-Context` das consultas. |
+| `GET api/revisao/capturas` | Página de capturas e possibilidades de decisão naquele instante. |
+| `GET api/revisao/manuais` | Página de lançamentos ativos do dono com a revisão de cada escolha. |
+| `POST logout` | Com CSRF, encerra a sessão e retorna 204. |
+
+As duas listas aceitam só `size` de 1 a 50, com padrão 5, e `after` com UUID canônico minúsculo. Use o campo `next` para a próxima página. O valor nulo indica fim. A API recusa parâmetros repetidos ou inesperados. Valores em centavos, revisões e gerações chegam como texto decimal ou nulo para preservar os inteiros de 64 bits. Datas e valores ausentes continuam desconhecidos. A resposta omite texto livre dos lançamentos, item e chaves externas. Consulte o [contrato das consultas](INTEGRACAO_SEGURA.md#consultas-para-revisão).
