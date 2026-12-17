@@ -65,6 +65,12 @@
         <p id="category-report-empty" hidden>Nenhum gasto líquido por categoria neste mês.</p>
         <ul id="category-report-list" class="category-list"></ul>
       </section>
+      <section class="panel category-report" aria-labelledby="account-report-heading">
+        <h2 id="account-report-heading">Gastos por conta e carteira</h2>
+        <p>Despesas e compras do mês, descontados os estornos pela data em que ocorreram. Cada estorno usa a conta atual da compra original. O gasto líquido pode ser negativo e não indica o saldo da conta.</p>
+        <p id="account-report-status" role="status"></p>
+        <ul id="account-report-list" class="category-list" aria-label="Gasto líquido do mês por conta e carteira"></ul>
+      </section>
       <section class="panel category-report" aria-labelledby="budget-heading">
         <h2 id="budget-heading">Orçamento do mês</h2>
         <p>Gasto líquido manual por categoria, incluindo compras e estornos datados no mês. O limite de uma categoria principal cobre apenas seus lançamentos diretos. Subcategorias têm limites próprios; diferença para o limite não é saldo disponível.</p>

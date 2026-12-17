@@ -234,6 +234,7 @@ function showLogin() {
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  clearAccountReport("");
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
@@ -466,6 +467,40 @@ function applyTransactionFilters() {
   renderTransactions(filtered);
 }
 
+function clearAccountReport(message) {
+  byId("account-report-list").replaceChildren();
+  byId("account-report-status").textContent = message;
+}
+
+function renderAccountReport(groups, expensesMinor) {
+  const unavailable = "Resumo por conta indisponível. Atualize o mês.";
+  if (!Array.isArray(groups) || !Number.isSafeInteger(expensesMinor)) return clearAccountReport(unavailable);
+  const seen = new Set();
+  const rows = [];
+  let total = 0n;
+  for (const group of groups) {
+    if (!group || !Number.isSafeInteger(group.amountMinor) || seen.has(group.accountId)) return clearAccountReport(unavailable);
+    const {accountId, accountName, accountKind, amountMinor} = group;
+    const missing = accountId === null;
+    if (missing ? accountName !== null || accountKind !== null
+      : typeof accountId !== "string" || !accountId.trim() || typeof accountName !== "string" || !accountName.trim()
+        || !["ACCOUNT", "WALLET"].includes(accountKind)) return clearAccountReport(unavailable);
+    seen.add(accountId);
+    total += BigInt(amountMinor);
+    const row = document.createElement("li");
+    row.className = "category-report-item";
+    const label = document.createElement("span");
+    label.textContent = missing ? "Sem conta informada" : (accountKind === "WALLET" ? "Carteira" : "Conta") + " · " + accountName;
+    const value = document.createElement("strong");
+    value.textContent = formatBalance(amountMinor);
+    row.append(label, value);
+    rows.push(row);
+  }
+  if (total !== BigInt(expensesMinor)) return clearAccountReport(unavailable);
+  byId("account-report-list").replaceChildren(...rows);
+  byId("account-report-status").textContent = rows.length ? "" : "Nenhum gasto ou estorno ativo registrado neste mês.";
+}
+
 function renderCategoryReport(groups, expensesMinor) {
   if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
   let total = 0n;
@@ -572,6 +607,7 @@ function showLedgerSessionChanged() {
 async function loadMonth() {
   const version = ++requestVersion;
   clearEvolution("Carregando evolução…");
+  clearAccountReport("Carregando resumo…");
   clearRefunds("Carregando estornos…");
   clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
@@ -682,6 +718,7 @@ async function loadMonth() {
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
       showApp(); markCategoryReportUncertain();
+      clearAccountReport("Operação pendente. Confira o resultado antes de consultar os gastos por conta.");
       if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       const pendingCategory = /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending);
       if (pendingCategory) loadCategoryReservation();
@@ -694,6 +731,11 @@ async function loadMonth() {
     ledgerRefreshRequired = false;
     const expenses = formatBalance(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
+    if (pendingAccountAssignments.size || pendingAccountMutations.size || pendingLedgerMutations.size) {
+      clearAccountReport("Gastos por conta não confirmados. Atualize o mês.");
+    } else {
+      renderAccountReport(data.expensesByAccount, data.expensesMinor);
+    }
     if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
       markCategoryReportUncertain();
     } else {
@@ -732,6 +774,7 @@ async function loadMonth() {
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
+      clearAccountReport("Resumo por conta indisponível. Atualize o mês.");
       byId("category-report-list").replaceChildren();
       byId("category-report-empty").hidden = true;
       byId("category-report-status").textContent = "";
@@ -2061,6 +2104,7 @@ function ledgerHasPendingOperation() {
 function hideLedgerUntilResolved() {
   requestVersion++;
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
+  clearAccountReport("Gastos por conta não confirmados. Resolva a operação pendente e atualize o mês.");
   monthTransactions = null;
   suspendAssignmentFilters();
   byId("transaction-list").replaceChildren();

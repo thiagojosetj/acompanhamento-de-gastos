@@ -852,6 +852,56 @@ test("category report renders hierarchy, uncategorized and rejects inconsistent 
   assert.throws(() => render([{...groups[0], amountMinor: Number.MAX_SAFE_INTEGER + 1}], 0));
 });
 
+function monthlyAccounts() {
+  const wallet = {accountId:"wallet", accountName:"Viagem", accountKind:"WALLET", amountMinor:0};
+  const bank = {accountId:"bank", accountName:"Dia a dia", accountKind:"ACCOUNT", amountMinor:1500};
+  const none = {accountId:null, accountName:null, accountKind:null, amountMinor:-100};
+  const data = {expensesByAccount:[wallet, bank, none], expensesMinor:1400, incomeMinor:0, currency:"BRL",
+    expensesByCategory:[{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:1400}],
+    ownerToken:testOwnerToken, transactions:[], budgets:[]};
+  const {app, document} = refundSelectionApp(() => new Promise(() => {}), {fetch:async url => {
+    if (!url.startsWith("/api/transactions?")) return {ok:false, status:503};
+    return {ok:true, json:async () => ({...data, month:get("month").value})};
+  }});
+  const get = id => document.getElementById(id);
+  get("month").value = "2026-12";
+  return {app, data, get, wallet, bank, none};
+}
+
+test("monthly report keeps a zero group and a negative unassigned refund distinct from no activity", async () => {
+  const {app, get, data} = monthlyAccounts();
+  await app.month();
+  const list = get("account-report-list");
+  assert.deepEqual(Array.from(list.children, row => Array.from(row.children, node => node.textContent)), [
+    ["Carteira · Viagem", "R$ 0,00"], ["Conta · Dia a dia", "R$ 15,00"], ["Sem conta informada", "- R$ 1,00"]
+  ]);
+  app.pending();
+  assert.equal(list.children.length, 0);
+  await app.month();
+  assert.equal(list.children.length, 3);
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  data.expensesByAccount = [];
+  await app.month();
+  assert.equal(list.children.length, 0);
+  assert.match(get("account-report-status").textContent, /Nenhum/);
+  app.logout();
+  assert.equal(get("account-report-status").textContent, "");
+});
+
+test("unreconciled, duplicate or unsafe account totals never display old figures or hide the journal", async () => {
+  const {app, get, data, bank, none, wallet} = monthlyAccounts();
+  await app.month();
+  for (const invalid of [undefined, [bank], [bank, none, wallet, wallet], [{...bank, accountKind:"CARD"}, none],
+    [bank, {...none, accountName:"Conta"}], [bank, none, {...wallet, amountMinor:2 ** 53}, {...bank, accountId:"third", amountMinor:-(2 ** 53)}]]) {
+    data.expensesByAccount = invalid;
+    await app.month();
+    assert.equal(get("account-report-list").children.length, 0);
+    assert.match(get("account-report-status").textContent, /indisponível/);
+    assert.equal(get("expenses").textContent, "R$ 14,00");
+  }
+});
+
 test("budgets show zero separately from absent and use only the exact category", () => {
   const controls = new Map();
   function element() {

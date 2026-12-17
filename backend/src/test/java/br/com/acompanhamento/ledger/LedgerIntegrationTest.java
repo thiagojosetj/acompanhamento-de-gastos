@@ -1793,6 +1793,102 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void monthlyAccountReportAttributesPriorMonthRefundsToTheOriginalAccount() throws Exception {
+        UUID wallet = UUID.randomUUID(), bank = UUID.randomUUID(), other = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (owner_id, id, name, kind) VALUES "
+                + "(?, ?, 'Carteira', 'WALLET'), (?, ?, 'Conta', 'ACCOUNT'), (?, ?, 'Outra', 'ACCOUNT')",
+                alice, wallet, alice, bank, bob, other);
+        UUID previous = UUID.randomUUID(), purchase = UUID.randomUUID(), removed = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (owner_id, id, occurred_on, description, amount_minor, kind, account_id) VALUES "
+                + "(?, ?, '2025-12-31', 'prior', 120, 'CARD_PURCHASE', ?), "
+                + "(?, ?, '2026-01-01', 'purchase', 45, 'CARD_PURCHASE', ?), "
+                + "(?, ?, '2026-01-31', 'cash', 55, 'EXPENSE', ?), "
+                + "(?, ?, '2026-01-31', 'unassigned', 10, 'EXPENSE', NULL), "
+                + "(?, ?, '2026-01-31', 'removed', 15, 'EXPENSE', ?), "
+                + "(?, ?, '2026-02-01', 'later', 16, 'EXPENSE', ?), "
+                + "(?, ?, '2026-01-01', 'private', 250, 'EXPENSE', ?)",
+                alice, previous, bank, alice, purchase, wallet, alice, UUID.randomUUID(), wallet,
+                alice, UUID.randomUUID(), alice, removed, bank, alice, UUID.randomUUID(), bank, bob, UUID.randomUUID(), other);
+        ledger.delete(removed, alice);
+        var date = java.time.LocalDate.of(2026, 1, 1);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", previous, 0L, date, 60L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", purchase, 0L, date, 45L, null), () -> alice);
+        UUID reversed = UUID.randomUUID();
+        refundService.apply(reversed, new RefundService.Input("REFUND_CREATE", previous, 0L, date, 15L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, reversed), () -> alice);
+        jdbc.update("UPDATE manual_accounts SET name = 'Conta atual' WHERE owner_id = ? AND id = ?", alice, bank);
+
+        String body = mvc.perform(get("/api/transactions?month=2026-01").with(user(alice)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.currency").value("BRL"))
+                .andExpect(jsonPath("$.expensesMinor").value(5))
+                .andExpect(jsonPath("$.expensesByAccount.length()").value(3))
+                .andExpect(jsonPath("$.refunds[*].accountId").isEmpty())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+        var groups = new java.util.HashMap<String, Long>();
+        long sum = 0;
+        for (var group : json.get("expensesByAccount")) {
+            String key = group.get("accountId").asText() + "/" + group.get("accountName").asText() + "/" + group.get("accountKind").asText();
+            groups.put(key, group.get("amountMinor").longValue());
+            sum = Math.addExact(sum, group.get("amountMinor").longValue());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(json.get("expensesMinor").longValue(), sum);
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Map.of(
+                wallet + "/Carteira/WALLET", 55L, bank + "/Conta atual/ACCOUNT", -60L, "null/null/null", 10L), groups);
+        mvc.perform(get("/api/transactions?month=2026-01").with(user(bob)))
+                .andExpect(jsonPath("$.expensesByAccount.length()").value(1))
+                .andExpect(jsonPath("$.expensesByAccount[0].accountId").value(other.toString()))
+                .andExpect(jsonPath("$.expensesByAccount[0].amountMinor").value(250));
+    }
+
+    @Test
+    void monthlyAccountReportDistinguishesOffsettingEventsFromNoExpenses() throws Exception {
+        for (var kind : java.util.List.of(Transaction.Kind.INCOME, Transaction.Kind.OWN_TRANSFER,
+                Transaction.Kind.INVOICE_PAYMENT, Transaction.Kind.INVESTMENT_MOVEMENT)) {
+            ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 1, 1), "synthetic", 42, kind);
+        }
+        mvc.perform(get("/api/transactions?month=2026-01").with(user(alice)))
+                .andExpect(jsonPath("$.expensesByAccount.length()").value(0));
+        UUID original = UUID.randomUUID();
+        var date = java.time.LocalDate.of(2026, 1, 31);
+        ledger.insert(original, UUID.randomUUID(), alice, date, "synthetic", 100, Transaction.Kind.EXPENSE);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", original, 0L, date, 100L, null), () -> alice);
+        mvc.perform(get("/api/transactions?month=2026-01").with(user(alice)))
+                .andExpect(jsonPath("$.expensesByAccount.length()").value(1))
+                .andExpect(jsonPath("$.expensesByAccount[0].accountId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.expensesByAccount[0].amountMinor").value(0));
+    }
+
+    @Test
+    void monthlyAccountReportKeepsOneSnapshotAcrossAConcurrentRenameAndRefund() {
+        UUID bank = UUID.randomUUID(), purchase = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (owner_id, id, name, kind) VALUES (?, ?, 'Inicial', 'ACCOUNT')", alice, bank);
+        jdbc.update("INSERT INTO manual_transactions (owner_id, id, occurred_on, description, amount_minor, kind, account_id) "
+                + "VALUES (?, ?, '2026-01-01', 'purchase', 100, 'CARD_PURCHASE', ?)", alice, purchase, bank);
+        var writer = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        writer.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        var reader = new LedgerRepository(jdbc) {
+            @Override public java.util.List<Entry> findMonth(String owner, java.time.YearMonth period) {
+                var rows = super.findMonth(owner, period);
+                writer.executeWithoutResult(status -> {
+                    jdbc.update("UPDATE manual_accounts SET name = 'Nova' WHERE owner_id = ? AND id = ?", alice, bank);
+                    refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", purchase, 0L,
+                            java.time.LocalDate.of(2026, 1, 2), 80L, null), () -> alice);
+                });
+                return rows;
+            }
+        };
+        var before = new LedgerController(reader, jdbc, transactionManager).month("2026-01", () -> alice);
+        var after = ledgerController.month("2026-01", () -> alice);
+        org.junit.jupiter.api.Assertions.assertEquals(100, before.expensesMinor());
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(new LedgerController.AccountExpense(bank, "Inicial", "ACCOUNT", 100)),
+                before.expensesByAccount());
+        org.junit.jupiter.api.Assertions.assertEquals(20, after.expensesMinor());
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(new LedgerController.AccountExpense(bank, "Nova", "ACCOUNT", 20)),
+                after.expensesByAccount());
+    }
+
+    @Test
     void monthlyCategoryReportMatchesTotalsAndPreservesOwnerAndMonth() throws Exception {
         UUID parent = UUID.randomUUID(), child = UUID.randomUUID(), direct = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_categories (id, owner_id, name) VALUES (?, ?, 'Casa')", parent, alice);

@@ -22,7 +22,11 @@ public record Transaction(LocalDate date, long amountMinor, Currency currency, K
     }
 
     public enum Kind {
-        EXPENSE, CARD_PURCHASE, INCOME, OWN_TRANSFER, INVOICE_PAYMENT, INVESTMENT_MOVEMENT
+        EXPENSE, CARD_PURCHASE, INCOME, OWN_TRANSFER, INVOICE_PAYMENT, INVESTMENT_MOVEMENT;
+
+        public boolean isExpense() {
+            return this == EXPENSE || this == CARD_PURCHASE;
+        }
     }
 
     public enum Status {

@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Filtros do diário e gastos por conta em 17/12/2026
+
+O [PR #10](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/10) entrou na `main` em [`c50821c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/c50821c1bccf67d1871ed3e36a514264399f0d90). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50176001322) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `a3be053`. A base padrão no GitHub continua `docs/fundacao`. Os PRs desta rodada têm `main` como destino. A fila e a agenda permanecem desligadas.
+
+Na [GAST-25](https://tjprojects.atlassian.net/browse/GAST-25), a busca do mês passou a combinar a descrição, o tipo, a conta e a categoria. A pesquisa ignora acentos e diferenças de maiúsculas. A lista permite procurar itens sem vínculo e limpar os filtros. O total se refere ao mês inteiro. A escolha é descartada na troca de mês e de sessão.
+
+Na [GAST-26](https://tjprojects.atlassian.net/browse/GAST-26), a mesma consulta passou a informar o gasto líquido por conta ou carteira, inclusive o grupo sem conta. O cálculo considera a conta da compra ou despesa original ao lançar um estorno, inclusive em outro mês. A tela confere a soma em centavos e preserva a distinção entre compensação exata e ausência de eventos. Consulte as [regras de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) e a [especificação](PRODUCT_SPEC.md#filtros-mensais-do-diário).
+
+Conferi os filtros isolados em 160 testes JavaScript. O ensaio da combinação com o JAR de produção, PostgreSQL 17 descartável e Edge em 360 px verificou as quatro opções de filtragem, os totais, a separação entre dois usuários fictícios, a virada do ano, o estorno na conta de origem e a limpeza ao sair. O banco foi removido.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 433 testes Java e 162 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.018 mutações do PIT, 1.790 foram detectadas, 177 sobreviveram, 45 ficaram sem cobertura e 6 excederam o tempo. Nas linhas Java alteradas, o PIT detectou 16 das 19 mutações. As três sem cobertura estão nas representações textuais de `AccountExpense`, `AccountLabel` e `Refund`. Nenhuma das seis que excederam o tempo está nessas linhas.
+
 ## Integração na main em 17/12/2026
 
 Na [GAST-24](https://tjprojects.atlassian.net/browse/GAST-24), a `main` começou em [`b563bea`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/b563bea0f322980e33f6f1222c4f36f487dbc8cb), merge do [PR #9](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/9) em `docs/fundacao`. A árvore é idêntica à de `4f358ce`. A cópia local divergente foi preservada. A branch `codex/ci-main` inclui a nova base no filtro de PRs da [CI](../.github/workflows/ci.yml). Conferir o check hospedado e os pais e a árvore do merge antes de iniciar os próximos PRs sobre a nova base.

@@ -63,7 +63,7 @@ public class LedgerController {
         List<LedgerRepository.Entry> entries = repository.findMonth(principal.getName(), period);
         List<LedgerRepository.Refund> refunds = repository.findRefunds(principal.getName(), period);
         List<Transaction> transactions = entries.stream()
-                .map(entry -> new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), Transaction.Status.CONFIRMED))
+                .map(entry -> new Transaction(entry.date(), entry.amountMinor(), BRL, entry.kind(), entry.status()))
                 .toList();
         MonthlyTotals totals = MonthlyTotals.calculateWithRefunds(period, BRL, transactions, refunds.stream().filter(refund -> !refund.voided()).map(LedgerRepository.Refund::amountMinor).toList());
         Map<CategoryKey, List<Transaction>> grouped = new LinkedHashMap<>();
@@ -88,7 +88,35 @@ public class LedgerController {
             }
         }
         List<LedgerRepository.Budget> budgets = repository.findBudgets(principal.getName(), period);
-        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, refunds, expensesByCategory, budgets, ownerToken);
+        List<AccountExpense> expensesByAccount = accountExpenses(entries, refunds, repository.findAccountLabels(principal.getName()));
+        return new Summary(month, "BRL", totals.expensesMinor(), totals.incomeMinor(), entries, refunds,
+                expensesByCategory, expensesByAccount, budgets, ownerToken);
+    }
+
+    static List<AccountExpense> accountExpenses(List<LedgerRepository.Entry> entries, List<LedgerRepository.Refund> refunds,
+            Map<UUID, LedgerRepository.AccountLabel> labels) {
+        Map<UUID, Long> amounts = new LinkedHashMap<>();
+        for (var entry : entries) {
+            if (entry.status() == Transaction.Status.CONFIRMED && entry.kind().isExpense()) {
+                amounts.merge(entry.accountId(), entry.amountMinor(), Math::addExact);
+            }
+        }
+        for (var refund : refunds) {
+            if (!refund.voided()) {
+                amounts.merge(refund.accountId(), Math.negateExact(refund.amountMinor()), Math::addExact);
+            }
+        }
+        List<AccountExpense> groups = new ArrayList<>();
+        for (var group : amounts.entrySet()) {
+            UUID id = group.getKey();
+            if (id == null) {
+                groups.add(new AccountExpense(null, null, null, group.getValue()));
+            } else {
+                var label = java.util.Objects.requireNonNull(labels.get(id), "Missing account in monthly snapshot");
+                groups.add(new AccountExpense(id, label.name(), label.kind(), group.getValue()));
+            }
+        }
+        return groups;
     }
 
     @PostMapping
@@ -139,6 +167,10 @@ public class LedgerController {
     public record Created(UUID id) { }
     private record CategoryKey(UUID id, String name, UUID parentId, String parentName) { }
     public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) { }
+    public record AccountExpense(UUID accountId, String accountName, String accountKind, long amountMinor) {
+        @Override public String toString() { return "AccountExpense[redacted]"; }
+    }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
-            List<LedgerRepository.Entry> transactions, List<LedgerRepository.Refund> refunds, List<CategoryExpense> expensesByCategory, List<LedgerRepository.Budget> budgets, UUID ownerToken) { }
+            List<LedgerRepository.Entry> transactions, List<LedgerRepository.Refund> refunds, List<CategoryExpense> expensesByCategory,
+            List<AccountExpense> expensesByAccount, List<LedgerRepository.Budget> budgets, UUID ownerToken) { }
 }
