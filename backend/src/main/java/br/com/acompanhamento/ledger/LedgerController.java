@@ -166,11 +166,15 @@ public class LedgerController {
             @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = AccountController.StrictLongDeserializer.class) Long revision) { }
     public record Created(UUID id) { }
     private record CategoryKey(UUID id, String name, UUID parentId, String parentName) { }
-    public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) { }
+    public record CategoryExpense(UUID categoryId, String categoryName, UUID parentId, String parentName, long amountMinor) {
+        @Override public String toString() { return "CategoryExpense[redacted]"; }
+    }
     public record AccountExpense(UUID accountId, String accountName, String accountKind, long amountMinor) {
         @Override public String toString() { return "AccountExpense[redacted]"; }
     }
     public record Summary(String month, String currency, long expensesMinor, long incomeMinor,
             List<LedgerRepository.Entry> transactions, List<LedgerRepository.Refund> refunds, List<CategoryExpense> expensesByCategory,
-            List<AccountExpense> expensesByAccount, List<LedgerRepository.Budget> budgets, UUID ownerToken) { }
+            List<AccountExpense> expensesByAccount, List<LedgerRepository.Budget> budgets, UUID ownerToken) {
+        @Override public String toString() { return "Summary[redacted]"; }
+    }
 }

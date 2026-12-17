@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Revisão dos filtros e do resumo mensal em 17/12/2026
+
+A revisão do [PR #11](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/11) mostrou que dois caminhos de subcategoria com barras podiam ter o mesmo texto. Na [GAST-25](https://tjprojects.atlassian.net/browse/GAST-25), a tela passou a delimitar os nomes nesses casos. Os seletores de cada lançamento também aguardam a lista atual de contas ou categorias. A prova no Edge com 360 px e o JAR de produção em loopback confirmou os rótulos distintos e o bloqueio das atribuições durante uma resposta atrasada. O PostgreSQL de teste foi removido.
+
+Na [GAST-36](https://tjprojects.atlassian.net/browse/GAST-36), a representação textual do resumo e de seus itens omite os dados do diário. O teste cobre sete tipos e verifica que o JSON usado pelo painel preserva os campos funcionais.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 434 testes Java e 164 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.022 mutações do PIT, 1.797 foram detectadas, 180 sobreviveram, 42 ficaram sem cobertura e 3 excederam o tempo. O PIT detectou as 23 mutações nas linhas Java alteradas pelo PR, inclusive as três representações que antes estavam sem cobertura.
+
 ## Filtros do diário e gastos por conta em 17/12/2026
 
 O [PR #10](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/10) entrou na `main` em [`c50821c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/c50821c1bccf67d1871ed3e36a514264399f0d90). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50176001322) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `a3be053`. A base padrão no GitHub continua `docs/fundacao`. Os PRs desta rodada têm `main` como destino. A fila e a agenda permanecem desligadas.

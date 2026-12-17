@@ -134,8 +134,12 @@ public class LedgerRepository {
     }
 
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
-            String categoryName, UUID parentCategoryId, String parentCategoryName) { }
-    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) { }
+            String categoryName, UUID parentCategoryId, String parentCategoryName) {
+        @Override public String toString() { return "Entry[redacted]"; }
+    }
+    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) {
+        @Override public String toString() { return "Budget[redacted]"; }
+    }
     public record AccountLabel(String name, String kind) {
         @Override public String toString() { return "AccountLabel[redacted]"; }
     }

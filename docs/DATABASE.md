@@ -122,6 +122,8 @@ A criação e o desfazimento usam recibos e cancelamento transacionais do ledger
 
 ## Gastos líquidos por conta e carteira
 
+As representações de diagnóstico (`toString`) do resumo mensal, dos lançamentos, estornos, grupos de conta e categoria, rótulos de conta e orçamentos omitem os dados dos registros. A resposta JSON autenticada continua expondo os campos funcionais ao titular. O identificador da conta usado para calcular o estorno permanece interno ao relatório.
+
 O resumo mensal de `GET /api/transactions` inclui `expensesByAccount`. Cada grupo informa `accountId`, `accountName`, `accountKind` (`ACCOUNT` ou `WALLET`) e `amountMinor` em centavos inteiros na moeda do resumo (BRL). Os três campos de identificação são nulos juntos para o grupo sem conta atribuída. Uma conta referenciada que não possa ser lida impede concluir o resumo.
 
 Entram despesas e compras confirmadas na data do lançamento, menos estornos ativos na data do estorno. Mesmo em meses diferentes, o estorno usa a conta do lançamento original do mesmo dono. A conta do original fica bloqueada enquanto o estorno estiver ativo. O nome e o tipo vêm do cadastro atual na mesma leitura `REPEATABLE READ` que gera os totais. Nenhum saldo é calculado ou alterado.
