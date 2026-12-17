@@ -306,6 +306,9 @@ async function send(url, method, body, contentType, extraHeaders = {}) {
 function renderTransactions(items) {
   if (!Array.isArray(items)) throw new Error("Resposta de lançamentos inválida.");
   const list = byId("transaction-list");
+  const categoryChoices = byId("filter-category").disabled ? null : categories;
+  const accountChoices = byId("filter-account").disabled ? null : accounts;
+  const renderedVersion = requestVersion;
   const nodes = items.map((item) => {
     if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
     if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED" || !Number.isSafeInteger(item.revision) || item.revision < 0) throw new Error("Dados de lançamento inválidos.");
@@ -319,14 +322,15 @@ function renderTransactions(items) {
     const category = document.createElement("select");
     category.className = "transaction-category";
     category.setAttribute("aria-label", `Categoria de ${item.description}`);
-    const missingCategory = item.categoryId && categories && !categories.some((entry) => entry.id === item.categoryId);
-    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categories === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
-    for (const entry of categories || []) {
+    const missingCategory = item.categoryId && categoryChoices && !categoryChoices.some((entry) => entry.id === item.categoryId);
+    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categoryChoices === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
+    for (const entry of categoryChoices || []) {
       const option = document.createElement("option"); option.value = entry.id; option.textContent = categoryLabel(entry); category.append(option);
     }
     category.value = uncertainCategories.has(String(item.id)) || missingCategory ? "" : item.categoryId || "";
-    category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+    category.disabled = categoryChoices === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
     category.addEventListener("change", async () => {
+      if (category.disabled || renderedVersion !== requestVersion || categoryChoices !== categories) return;
       category.disabled = true;
       const session = sessionVersion;
       try {
@@ -336,7 +340,7 @@ function renderTransactions(items) {
       } catch (error) {
         if (session !== sessionVersion) return;
         category.value = item.categoryId || "";
-        category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+        category.disabled = categoryChoices === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
         showError(error.message || "Não foi possível confirmar a categoria.");
       }
     });
@@ -344,16 +348,17 @@ function renderTransactions(items) {
     const account = document.createElement("select");
     account.className = "transaction-category";
     account.setAttribute("aria-label", `Conta ou carteira de ${item.description}`);
-    const missingAccount = item.accountId && accounts && !accounts.some((entry) => entry.id === item.accountId);
+    const missingAccount = item.accountId && accountChoices && !accountChoices.some((entry) => entry.id === item.accountId);
     const noAccount = document.createElement("option"); noAccount.value = "";
-    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accounts === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
+    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accountChoices === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
     account.append(noAccount);
-    for (const entry of accounts || []) {
+    for (const entry of accountChoices || []) {
       const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; account.append(option);
     }
     account.value = uncertainAccounts.has(String(item.id)) || missingAccount ? "" : item.accountId || "";
-    account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+    account.disabled = accountChoices === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
     account.addEventListener("change", async () => {
+      if (account.disabled || renderedVersion !== requestVersion || accountChoices !== accounts) return;
       account.disabled = true;
       const session = sessionVersion;
       try {
@@ -363,7 +368,7 @@ function renderTransactions(items) {
       } catch (error) {
         if (session !== sessionVersion) return;
         account.value = item.accountId || "";
-        account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+        account.disabled = accountChoices === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
         showError(error.message || "Não foi possível confirmar a conta.");
       }
     });
@@ -515,8 +520,7 @@ function renderCategoryReport(groups, expensesMinor) {
     total += BigInt(group.amountMinor);
     const row = document.createElement("li"); row.className = "category-report-item";
     const label = document.createElement("span");
-    label.textContent = group.categoryId === null ? "Não categorizado" : group.parentId === null
-      ? group.categoryName : `${group.parentName} / ${group.categoryName}`;
+    label.textContent = group.categoryId === null ? "Não categorizado" : categoryPath(group.categoryName, group.parentName);
     const value = document.createElement("strong"); value.textContent = formatBalance(group.amountMinor);
     row.append(label, value);
     return row;
@@ -551,7 +555,7 @@ function renderBudgets(budgets, groups, month) {
         || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
         || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
     const spent = amounts.get(budget.categoryId) || 0;
-    const label = budget.parentId === null ? budget.categoryName : `${budget.parentName} / ${budget.categoryName}`;
+    const label = categoryPath(budget.categoryName, budget.parentName);
     const row = document.createElement("li"); row.className = "category-item";
     const text = document.createElement("span");
     const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
@@ -2014,11 +2018,18 @@ function renderCategories() {
   byId("category-list").replaceChildren(...rows);
 }
 
+function categoryPath(name, parent = null) {
+  const special = value => /[/\\"]/.test(value) || value === "Não categorizado";
+  if (parent === null) return special(name) ? JSON.stringify(name) : name;
+  if (special(name) || special(parent)) return JSON.stringify(name) + " em " + JSON.stringify(parent);
+  return parent + " / " + name;
+}
+
 function categoryLabel(category) {
   if (uncertainParents.has(category.id)) return `Categoria principal não confirmada / ${category.name}`;
-  if (!category.parentId) return category.name;
+  if (!category.parentId) return categoryPath(category.name);
   const parent = categories.find((entry) => entry.id === category.parentId);
-  return parent && !uncertainParents.has(parent.id) ? `${parent.name} / ${category.name}` : `Categoria principal indisponível / ${category.name}`;
+  return parent && !uncertainParents.has(parent.id) ? categoryPath(category.name, parent.name) : `Categoria principal indisponível / ${category.name}`;
 }
 
 async function changeCategory(url, method, payload) {

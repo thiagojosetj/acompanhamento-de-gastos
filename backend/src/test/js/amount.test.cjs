@@ -1208,6 +1208,50 @@ function monthlyFilters() {
   return {app, get, choose, refresh, catalog};
 }
 
+test("category and child names containing slashes or quotes cannot collapse into one option", async () => {
+  const {get, choose, refresh, catalog} = monthlyFilters();
+  catalog.categories = [
+    {id:"p",name:"Casa",parentId:null}, {id:"c",name:"Obras / Materiais",parentId:"p"},
+    {id:"other",name:"Casa / Obras",parentId:null}, {id:"child",name:"Materiais",parentId:"other"},
+    {id:"q",name:'"Obras / Materiais" em "Casa"',parentId:null},
+    {id:"root",name:"Casa / Obras / Materiais",parentId:null}
+  ];
+  await refresh();
+  const filter = get("filter-category");
+  const selector = get("transaction-list").children[0].children[1].children[2];
+  for (const select of [filter, selector]) {
+    const labels = select.children.map(option => option.textContent);
+    assert.equal(new Set(labels).size, labels.length);
+    assert.match(select.children.find(o => o.value === "c").textContent, /"Obras \/ Materiais" em "Casa"/);
+    assert.match(select.children.find(o => o.value === "child").textContent, /"Materiais" em "Casa \/ Obras"/);
+  }
+  choose("filter-category", "c");
+  assert.equal(get("count").textContent, "4 de 6 itens");
+  choose("filter-category", "child");
+  assert.equal(get("transaction-list").children.length, 0);
+});
+
+test("assignment controls never reuse the previous catalog while a monthly refresh is pending", async () => {
+  const {get, refresh, catalog} = monthlyFilters();
+  const categories = catalog.categories, accounts = catalog.accounts;
+  const choices = () => get("transaction-list").children[0].children[1].children.slice(2,4);
+  await refresh();
+  assert.ok(choices().every(field => !field.disabled));
+  let finishCategories, finishAccounts;
+  catalog.categories = new Promise(resolve => { finishCategories = resolve; });
+  catalog.accounts = new Promise(resolve => { finishAccounts = resolve; });
+  await refresh();
+  assert.ok(choices().every(field => field.disabled && field.children.length === 1));
+  finishCategories(categories);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(choices()[0].disabled, false);
+  assert.equal(choices()[1].disabled, true);
+  finishAccounts([{...accounts[0],name:"Nome atualizado"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(choices()[1].disabled, false);
+  assert.ok(choices()[1].children.some(o => o.textContent.includes("Nome atualizado")));
+});
+
 test("Portuguese search treats accents and composed text alike without changing the input", async () => {
   const {get, refresh} = monthlyFilters();
   await refresh();
