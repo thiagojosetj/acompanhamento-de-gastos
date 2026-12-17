@@ -2,7 +2,7 @@ name: CI Gastos
 
 on:
   pull_request:
-    branches: [docs/fundacao]
+    branches: [main, docs/fundacao]
 
 permissions:
   contents: read

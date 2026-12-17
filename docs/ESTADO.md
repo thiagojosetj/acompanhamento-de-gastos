@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Integração na main em 17/12/2026
+
+Na [GAST-24](https://tjprojects.atlassian.net/browse/GAST-24), a `main` começou em [`b563bea`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/b563bea0f322980e33f6f1222c4f36f487dbc8cb), merge do [PR #9](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/9) em `docs/fundacao`. A árvore é idêntica à de `4f358ce`. A cópia local divergente foi preservada. A branch `codex/ci-main` inclui a nova base no filtro de PRs da [CI](../.github/workflows/ci.yml). Conferir o check hospedado e os pais e a árvore do merge antes de iniciar os próximos PRs sobre a nova base.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 428 testes Java e 156 JavaScript, sem falhas nem testes pulados, mais 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui o ensaio de revisão. Das 2.004 mutações do PIT, 1.778 foram detectadas, 180 sobreviveram, 43 ficaram sem cobertura e três excederam o tempo. A única alteração no workflow é a lista de bases de PR.
+
+As únicas validações anteriores ainda em Testes são a restauração em destino novo (GAST-3) e o HTTPS privado no celular (GAST-5). Ambas dependem do titular. O [fluxo manual](COORDENACAO.md#desenvolvimento-manual-autorizado-nesta-sessão) permite continuar os demais incrementos com dados fictícios.
+
 ## Revisão de capturas no ensaio local em 14/12/2026
 
 O [PR #8](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/8) integrou as GAST-20, 21 e 22 pelo [merge `ca57ed4`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/ca57ed41587b4c15f1c97ec05ca078cea28027d2). A [CI de `23fbd95`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/49300156662/job/151690041700) passou. Os dois pais e a árvore do merge conferiram em `origin/docs/fundacao`.
