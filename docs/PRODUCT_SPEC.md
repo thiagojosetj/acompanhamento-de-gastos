@@ -17,6 +17,10 @@ Prioridade de pesquisa: Open Finance para uso pessoal, importação de arquivo e
 ## Experiência e limites
 Layout responsivo, acessível, navegação simples, busca e filtros, revisão rápida. Offline parcial: consultar dados previamente disponibilizados e, se viável de forma segura, guardar alterações em fila com estados explícitos; nunca prometer sincronização ou privacidade offline antes de testes. Senha e opções de biometria onde suportadas; 2FA opcional, não obrigatório. Não armazenar credenciais bancárias no produto. Português e reais primeiro; acessibilidade, moedas e outras plataformas evoluem por fases.
 
+### Filtros mensais do diário
+
+Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
+
 ### Conferência do estorno manual
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.

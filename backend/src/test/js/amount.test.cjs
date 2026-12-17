@@ -1126,6 +1126,125 @@ test("filters only the displayed monthly transactions without changing totals", 
   assert.equal(fakeDocument.getElementById("transaction-list").children.length, 2);
 });
 
+function monthlyFilters() {
+  const catalog = {
+    accounts: [{id: "a", name: "Carteira", kind: "WALLET", currency: "BRL", balanceStatus: "UNKNOWN",
+      balanceMinor: null, balanceDate: null, balanceRevision: 0, metadataRevision: 0}],
+    categories: [{id:"c", name:"Almoço", parentId:"p"}, {id:"p", name:"Alimentação", parentId:null}]
+  };
+  const rows = [
+    ["Café", "EXPENSE", "a", "c"], ["Café", "EXPENSE", null, "c"],
+    ["Café", "INCOME", "a", "c"], ["Café", "EXPENSE", "a", "p"],
+    ["Suco", "EXPENSE", "a", "c"], ["Suco", "EXPENSE", null, null]
+  ].map(([description, kind, accountId, categoryId], i) => ({
+    description, kind, accountId, categoryId, id: String(i), amountMinor: 100, status: "CONFIRMED", revision: 0, date: "2026-12-02"
+  }));
+  const {app, document} = refundSelectionApp(() => new Promise(() => {}), {fetch: async url => {
+    if (url.startsWith("/api/transactions?")) return {ok:true, json:async () => ({
+      month: get("month").value, currency:"BRL", ownerToken:testOwnerToken, transactions:rows, expensesMinor:500,
+      incomeMinor:100, budgets:[], expensesByCategory:[
+        {categoryId:"c", categoryName:"Almoço", parentId:"p", parentName:"Alimentação", amountMinor:300},
+        {categoryId:"p", categoryName:"Alimentação", parentId:null, parentName:null, amountMinor:100},
+        {categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:100}
+      ]
+    })};
+    const list = catalog[url.slice(5)];
+    return list ? {ok:true, json:async () => list} : {ok:false, status:503};
+  }});
+  const get = id => document.getElementById(id);
+  get("month").value = "2026-12";
+  const refresh = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
+  const choose = (id, value) => { get(id).value = value; get(id).listeners.change(); };
+  return {app, get, choose, refresh, catalog};
+}
+
+test("Portuguese search treats accents and composed text alike without changing the input", async () => {
+  const {get, refresh} = monthlyFilters();
+  await refresh();
+  for (const query of ["cafe", "  CAFe\u0301 ", "súço"]) {
+    get("search-transactions").value = query;
+    get("search-transactions").listeners.input();
+    assert.equal(get("count").textContent, query === "súço" ? "2 de 6 itens" : "4 de 6 itens");
+    assert.equal(get("search-transactions").value, query);
+  }
+});
+
+test("combines exact account and category filters with type and description, and clears all four", async () => {
+  const {get, choose, refresh} = monthlyFilters();
+  await refresh();
+  assert.equal(get("filter-category").children.find(o => o.value === "c").textContent, "Subcategoria · Alimentação / Almoço");
+  choose("filter-account", "a");
+  choose("filter-category", "c");
+  choose("filter-kind", "EXPENSE");
+  get("search-transactions").value = "CAFÉ";
+  get("search-transactions").listeners.input();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  choose("filter-account", "none");
+  choose("filter-category", "none");
+  assert.equal(get("no-matches").hidden, false);
+  get("search-transactions").value = "";
+  get("search-transactions").listeners.input();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  assert.equal(get("expenses").textContent, "R$ 5,00");
+  get("clear-filters").listeners.click();
+  assert.equal(get("count").textContent, "6 itens");
+  assert.equal(get("no-matches").hidden, true);
+});
+
+test("lost catalogs, pending writes, new months and logout invalidate the corresponding filters", async () => {
+  const {app, get, choose, refresh, catalog} = monthlyFilters();
+  await refresh();
+  choose("filter-account", "a");
+  choose("filter-category", "c");
+  catalog.accounts = null;
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  assert.equal(get("filter-account").value, "");
+  assert.equal(get("filter-category").value, "c");
+  assert.equal(get("count").textContent, "4 de 6 itens");
+  get("month").value = "2027-01";
+  await refresh();
+  assert.equal(get("filter-category").value, "");
+  choose("filter-category", "p");
+  app.pending();
+  assert.equal(get("filter-category").disabled, true);
+  assert.equal(get("transaction-list").children.length, 0);
+  await refresh();
+  app.logout();
+  assert.equal(get("filter-category").children.some(o => o.textContent.includes("Almoço")), false);
+});
+
+test("filters wait for fresh names and restore valid choices after a write without ambiguous labels", async () => {
+  const {app, get, choose, refresh, catalog} = monthlyFilters();
+  const [wallet] = catalog.accounts;
+  catalog.categories[1].name = "Não categorizado";
+  await refresh();
+  choose("filter-account", "a");
+  choose("filter-category", "p");
+  app.pending();
+  let finish;
+  catalog.accounts = new Promise(resolve => { finish = resolve; });
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  assert.equal(get("filter-account").children.some(o => o.textContent.includes("Carteira")), false);
+  assert.equal(get("filter-category").value, "p");
+  finish([{...wallet, name:"Sem conta informada"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("filter-account").value, "a");
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  for (const id of ["filter-account", "filter-category"]) {
+    const labels = get(id).children.map(option => option.textContent);
+    assert.equal(new Set(labels).size, labels.length);
+  }
+  catalog.accounts = new Promise(resolve => { finish = resolve; });
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  get("clear-filters").listeners.click();
+  finish([wallet]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("count").textContent, "6 itens");
+});
+
 test("category selection sends the displayed revision and reloads the list", async () => {
   const controls = new Map();
   const requests = [];

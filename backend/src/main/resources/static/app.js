@@ -54,6 +54,8 @@ let invoiceWriting = false;
 let invoiceDueVersion = 0;
 const invoiceFields = ["card-name", "invoice-card", "invoice-start", "invoice-end", "invoice-due", "invoice-total"];
 let monthTransactions = null;
+let filterMonth = null;
+const suspendedFilters = new Map();
 
 function localDate() {
   const now = new Date();
@@ -222,8 +224,9 @@ function showLogin() {
   byId("categories-status").textContent = "";
   monthTransactions = null;
   byId("month").value = localDate().slice(0, 7);
-  byId("search-transactions").value = "";
-  byId("filter-kind").value = "";
+  filterMonth = null;
+  clearTransactionFilters();
+  suspendAssignmentFilters();
   byId("no-matches").hidden = true;
   appView.hidden = true;
   loginView.hidden = false;
@@ -397,12 +400,68 @@ function renderTransactions(items) {
     : `${items.length} ${suffix}`;
 }
 
+function clearTransactionFilters() {
+  suspendedFilters.clear();
+  for (const id of ["search-transactions", "filter-kind", "filter-account", "filter-category"]) {
+    byId(id).value = "";
+  }
+  applyTransactionFilters();
+}
+
+function suspendAssignmentFilters() {
+  for (const id of ["filter-account", "filter-category"]) {
+    const filter = byId(id);
+    if (filter.value) suspendedFilters.set(id, filter.value);
+    filter.disabled = true;
+    filter.value = "";
+    filter.replaceChildren();
+  }
+}
+
+function assignmentFilter(id, entries, label, all, none, unavailable) {
+  if (monthTransactions === null) return;
+  const select = byId(id);
+  const selected = suspendedFilters.get(id) || select.value;
+  suspendedFilters.delete(id);
+  const option = (value, text) => {
+    const node = document.createElement("option");
+    node.value = value;
+    node.textContent = text;
+    return node;
+  };
+  select.disabled = entries === null;
+  const options = entries === null ? [option("", unavailable)] :
+    [option("", all), option("none", none), ...entries.map(entry => option(entry.id, label(entry)))];
+  select.replaceChildren(...options);
+  select.value = options.some(entry => entry.value === selected) ? selected : "";
+  applyTransactionFilters();
+}
+
+function refreshAccountFilter() {
+  assignmentFilter("filter-account", accounts, entry => (entry.kind === "WALLET" ? "Carteira" : "Conta") + " · " + entry.name,
+    "Todas as contas", "Sem conta informada", "Contas indisponíveis");
+}
+
+function refreshCategoryFilter() {
+  assignmentFilter("filter-category", categories, entry => (entry.parentId ? "Subcategoria" : "Categoria") + " · " + categoryLabel(entry),
+    "Todas as categorias", "Não categorizado", "Categorias indisponíveis");
+}
+
+function searchableDescription(text) {
+  return text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function applyTransactionFilters() {
   if (monthTransactions === null) return;
-  const query = byId("search-transactions").value.trim().toLocaleLowerCase("pt-BR");
+  const query = searchableDescription(byId("search-transactions").value.trim());
   const kind = byId("filter-kind").value;
+  const account = byId("filter-account").value;
+  const category = byId("filter-category").value;
+  const matches = (filter, value) => filter === "none" ? value === null : value === filter;
   const filtered = monthTransactions.filter((item) =>
-    item.description.toLocaleLowerCase("pt-BR").includes(query) && (!kind || item.kind === kind)
+    searchableDescription(item.description).includes(query) && (!kind || item.kind === kind)
+    && (!account || (!uncertainAccounts.has(String(item.id)) && matches(account, item.accountId)))
+    && (!category || (!uncertainCategories.has(String(item.id)) && matches(category, item.categoryId)))
   );
   renderTransactions(filtered);
 }
@@ -525,6 +584,13 @@ async function loadMonth() {
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = "Carregando previsões…";
   monthTransactions = null;
+  if (filterMonth !== month) {
+    filterMonth = month;
+    clearTransactionFilters();
+  }
+  accountVersion++;
+  categoryVersion++;
+  suspendAssignmentFilters();
   globalMessage.hidden = true;
   byId("loading").hidden = false;
   byId("empty").hidden = true;
@@ -1709,13 +1775,13 @@ async function loadAccounts() {
     accounts = loaded;
     byId("accounts-status").textContent = "";
     renderAccounts();
-    applyTransactionFilters();
+    refreshAccountFilter();
   } catch (error) {
     if (version !== accountVersion || session !== sessionVersion) return;
     accounts = null;
     byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
     byId("account-list").replaceChildren();
-    applyTransactionFilters();
+    refreshAccountFilter();
   }
 }
 
@@ -1803,7 +1869,7 @@ async function changeAccount(action, payload) {
       accountVersion++;
       accounts = null;
       byId("account-list").replaceChildren();
-      applyTransactionFilters();
+      refreshAccountFilter();
       message.textContent = error.message || "Não foi possível confirmar a alteração da conta. Atualize o mês.";
     }
   }
@@ -1832,7 +1898,7 @@ async function loadCategories() {
     }
     byId("categories-status").textContent = "";
     renderCategories();
-    applyTransactionFilters();
+    refreshCategoryFilter();
   } catch (error) {
     if (version !== categoryVersion || session !== sessionVersion) return;
     categories = null;
@@ -1840,7 +1906,7 @@ async function loadCategories() {
     clearCategoryParents();
     byId("categories-status").textContent = "Categorias indisponíveis. Atualize a página para tentar novamente.";
     byId("category-list").replaceChildren();
-    applyTransactionFilters();
+    refreshCategoryFilter();
   }
 }
 
@@ -1996,6 +2062,7 @@ function hideLedgerUntilResolved() {
   requestVersion++;
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
   monthTransactions = null;
+  suspendAssignmentFilters();
   byId("transaction-list").replaceChildren();
   clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
   clearGoals("Metas não confirmadas; resolva a operação pendente.");
@@ -2247,6 +2314,9 @@ byId("previous-month").addEventListener("click", () => moveMonth(-1));
 byId("next-month").addEventListener("click", () => moveMonth(1));
 byId("search-transactions").addEventListener("input", applyTransactionFilters);
 byId("filter-kind").addEventListener("change", applyTransactionFilters);
+byId("filter-account").addEventListener("change", applyTransactionFilters);
+byId("filter-category").addEventListener("change", applyTransactionFilters);
+byId("clear-filters").addEventListener("click", clearTransactionFilters);
 loadMonth();
 
 function clearGoals(message) {
