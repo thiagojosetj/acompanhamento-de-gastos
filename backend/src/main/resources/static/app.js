@@ -41,6 +41,8 @@ const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
 let categoryOutcomeUnknown = false;
 const pendingBudgetMutations = new Set();
+const budgetFilters = ["all", "above", "at", "below", "unset"];
+let budgetRows = null;
 let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
@@ -247,9 +249,7 @@ function showLogin() {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
-  byId("budget-list").replaceChildren();
-  byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = "";
+  clearBudgets("");
   byId("empty").hidden = true;
   byId("loading").hidden = true;
   globalMessage.hidden = true;
@@ -515,17 +515,25 @@ function renderAccountReport(groups, expensesMinor) {
   byId("account-report-status").textContent = rows.length ? "" : "Nenhum gasto ou estorno ativo registrado neste mês.";
 }
 
+function validCategoryReference(entry) {
+  return typeof entry.categoryId === "string" && entry.categoryId.trim()
+    && typeof entry.categoryName === "string" && entry.categoryName.trim()
+    && (entry.parentId === null ? entry.parentName === null
+      : typeof entry.parentId === "string" && entry.parentId.trim() && entry.categoryId !== entry.parentId
+        && typeof entry.parentName === "string" && entry.parentName.trim());
+}
+
 function renderCategoryReport(groups, expensesMinor) {
   if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
+  const seen = new Set();
   let total = 0n;
   const nodes = groups.map((group) => {
-    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
+    if (!group || seen.has(group.categoryId) || !Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
         || (group.categoryId === null && (group.categoryName !== null || group.parentId !== null || group.parentName !== null))
-        || (group.categoryId !== null && (typeof group.categoryId !== "string" || typeof group.categoryName !== "string"))
-        || (group.parentId === null && group.parentName !== null)
-        || (group.parentId !== null && (typeof group.parentId !== "string" || typeof group.parentName !== "string"))) {
+        || (group.categoryId !== null && !validCategoryReference(group))) {
       throw new Error("Relatório de categorias inválido.");
     }
+    seen.add(group.categoryId);
     total += BigInt(group.amountMinor);
     const row = document.createElement("li"); row.className = "category-report-item";
     const label = document.createElement("span");
@@ -548,29 +556,75 @@ function markCategoryReportUncertain() {
 }
 
 function markBudgetUncertain() {
+  clearBudgets("Orçamento ou gastos não confirmados. Atualize o mês.");
+}
+
+function clearBudgets(message) {
+  budgetRows = null;
+  byId("budget-filters").hidden = true;
+  for (const state of budgetFilters) {
+    byId("budget-filter-" + state).ariaPressed = String(state === "all");
+    byId("budget-count-" + state).textContent = "";
+  }
+  byId("budget-results").textContent = "";
   byId("budget-list").replaceChildren();
   byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = "Orçamento ou gastos não confirmados. Atualize o mês.";
+  byId("budget-status").textContent = message;
+}
+
+function filterBudgets(selected) {
+  if (!budgetRows) return;
+  for (const state of budgetFilters) byId("budget-filter-" + state).ariaPressed = String(state === selected);
+  const visible = budgetRows.filter(item => selected === "all" || item.state === selected);
+  byId("budget-list").replaceChildren(...visible.map(item => item.row));
+  byId("budget-results").textContent = selected === "all" ? "" : !visible.length
+    ? "Nenhuma categoria nesta situação. Selecione Todas para ver a lista completa."
+    : visible.length + " de " + budgetRows.length + (budgetRows.length === 1 ? " categoria" : " categorias");
+}
+
+for (const state of budgetFilters) {
+  byId("budget-filter-" + state).addEventListener("click", () => filterBudgets(state));
 }
 
 function renderBudgets(budgets, groups, month) {
   if (!Array.isArray(budgets)) throw new Error("Orçamentos indisponíveis.");
-  const amounts = new Map(groups.filter((group) => group.categoryId !== null).map((group) => [group.categoryId, group.amountMinor]));
-  const nodes = budgets.map((budget) => {
-    if (typeof budget.categoryId !== "string" || typeof budget.categoryName !== "string"
-        || (budget.parentId === null && budget.parentName !== null)
-        || (budget.parentId !== null && (typeof budget.parentId !== "string" || typeof budget.parentName !== "string"))
+  const byCategory = new Map();
+  for (const budget of budgets) {
+    if (!budget || !validCategoryReference(budget) || byCategory.has(budget.categoryId)
         || (budget.amountMinor !== null && (!Number.isSafeInteger(budget.amountMinor) || budget.amountMinor < 0 || budget.amountMinor > 99999999999))
         || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
         || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
-    const spent = amounts.get(budget.categoryId) || 0;
+    byCategory.set(budget.categoryId, budget);
+  }
+  const amounts = new Map();
+  for (const group of groups) {
+    if (group.categoryId === null) continue;
+    const budget = byCategory.get(group.categoryId);
+    if (!budget || amounts.has(group.categoryId) || !Number.isSafeInteger(group.amountMinor)
+        || budget.categoryName !== group.categoryName || budget.parentId !== group.parentId
+        || budget.parentName !== group.parentName) throw new Error("Gastos incompatíveis com o orçamento.");
+    amounts.set(group.categoryId, group.amountMinor);
+  }
+  if (!budgets.length) {
+    clearBudgets("");
+    byId("budget-empty").hidden = false;
+    return;
+  }
+  const counts = {all:budgets.length, above:0, at:0, below:0, unset:0};
+  const nodes = budgets.map((budget) => {
+    if (budget.parentId !== null) {
+      const parent = byCategory.get(budget.parentId);
+      if (!parent || parent.parentId !== null || parent.categoryName !== budget.parentName) throw new Error("Categoria principal inválida.");
+    }
+    const spent = amounts.get(budget.categoryId) ?? 0;
     const label = categoryPath(budget.categoryName, budget.parentName);
     const row = document.createElement("li"); row.className = "category-item";
     const text = document.createElement("span");
     const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
-    let comparison = "";
+    let comparison = "", state = "unset";
     if (budget.amountMinor !== null) {
       const remaining = BigInt(budget.amountMinor) - BigInt(spent);
+      state = remaining < 0n ? "above" : remaining === 0n ? "at" : "below";
       comparison = remaining < 0n ? ` · Acima do limite em ${formatBigCents(-remaining)}`
         : remaining === 0n ? " · Limite atingido" : spent < 0 ? ` · Diferença matemática para o limite ${formatBigCents(remaining)}` : ` · Restam ${formatBigCents(remaining)}`;
     }
@@ -578,6 +632,7 @@ function renderBudgets(budgets, groups, month) {
     const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
     set.setAttribute("aria-label", `Definir orçamento de ${label}`);
     set.addEventListener("click", async () => {
+      if (budgetRows !== nodes) return;
       const raw = window.prompt("Limite mensal em reais (zero é permitido)", budget.amountMinor === null ? "" : balanceInput(budget.amountMinor));
       if (raw === null) return;
       let amountMinor;
@@ -591,25 +646,54 @@ function renderBudgets(budgets, groups, month) {
     clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
     clear.hidden = budget.amountMinor === null;
     clear.addEventListener("click", async () => {
+      if (budgetRows !== nodes) return;
       if (window.confirm("Remover este limite mensal?")) await saveBudget(month, budget.categoryId, null, budget.revision);
     });
     row.append(text, set, clear);
-    return row;
+    counts[state]++;
+    return {row, state};
   });
-  byId("budget-list").replaceChildren(...nodes);
-  byId("budget-empty").hidden = budgets.length !== 0;
+  budgetRows = nodes;
+  for (const state of budgetFilters) byId("budget-count-" + state).textContent = String(counts[state]);
+  byId("budget-filters").hidden = false;
+  byId("budget-empty").hidden = true;
   byId("budget-status").textContent = "";
+  filterBudgets("all");
 }
 
 async function saveBudget(month, categoryId, amountMinor, revision) {
-  const session = sessionVersion;
-  byId("budget-status").textContent = "Confirmando orçamento…";
+  const session = sessionVersion, operation = Symbol("budget");
+  pendingBudgetMutations.add(operation);
+  clearBudgets("Confirmando orçamento…");
+  let ok;
   try {
-    const ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
-    if (session !== sessionVersion) return;
-    if (ok) await loadMonth();
-    else { markBudgetUncertain(); byId("budget-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; }
-  } catch (error) { if (session === sessionVersion) { markBudgetUncertain(); byId("budget-status").textContent = error.message || "Orçamento não confirmado."; } }
+    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
+  } catch (error) {
+    if (session === sessionVersion) clearBudgets(error.message || "Orçamento não confirmado.");
+    return;
+  } finally {
+    pendingBudgetMutations.delete(operation);
+  }
+  if (session !== sessionVersion) return;
+  if (ok) await loadMonth();
+  else clearBudgets("Resultado não confirmado. Atualize o mês ou cancele a operação pendente.");
+}
+
+function renderMonthlyCategories(data, month) {
+  if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
+    return markCategoryReportUncertain();
+  }
+  try {
+    renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+  } catch (error) {
+    return markCategoryReportUncertain();
+  }
+  if (pendingBudgetMutations.size) return markBudgetUncertain();
+  try {
+    renderBudgets(data.budgets, data.expensesByCategory, month);
+  } catch (error) {
+    clearBudgets("Orçamento indisponível. Atualize o mês para tentar novamente.");
+  }
 }
 
 function showLedgerSessionChanged() {
@@ -656,9 +740,7 @@ function clearMonth(message, dueCount = "A confirmar") {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = message ?? "Carregando resumo…";
-  byId("budget-list").replaceChildren();
-  byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = message ?? "Carregando orçamento…";
+  clearBudgets(message ?? "Carregando orçamento…");
 }
 
 async function loadMonth() {
@@ -771,16 +853,7 @@ async function loadMonth() {
     } else {
       renderAccountReport(data.expensesByAccount, data.expensesMinor);
     }
-    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
-      markCategoryReportUncertain();
-    } else {
-      renderCategoryReport(data.expensesByCategory, data.expensesMinor);
-    }
-    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingBudgetMutations.size || pendingLedgerMutations.size) {
-      markBudgetUncertain();
-    } else {
-      renderBudgets(data.budgets, data.expensesByCategory, month);
-    }
+    renderMonthlyCategories(data, month);
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
     renderTransactions(monthTransactions);

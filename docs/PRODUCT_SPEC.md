@@ -25,6 +25,14 @@ Na lista de lançamentos, a busca por descrição ignora diferenças de maiúscu
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.
 
+### Situação dos orçamentos
+
+Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima, no limite, abaixo ou sem limite. “Todas” volta à lista completa. As contagens sempre consideram o mês inteiro e cada categoria aparece uma vez. Filtrar só muda as linhas visíveis. Os botões de definir e remover continuam associados à categoria e ao mês da linha.
+
+Cada limite vale para os gastos diretos da categoria. Subcategorias são comparadas separadamente. Um limite de zero é atingido quando o gasto líquido é zero. Se os estornos superarem os gastos, a categoria fica abaixo de qualquer limite definido. A diferença é matemática e não representa saldo disponível. Um limite removido deixa a categoria sem limite.
+
+Quando nenhuma categoria corresponde ao filtro, a tela oferece a volta à lista completa. Se não houver categorias cadastradas, a tela orienta a criar uma. Mudar o mês, sair, iniciar uma operação de orçamento ou receber dados incompatíveis retira as comparações e ações anteriores. Uma inconsistência restrita ao orçamento preserva o diário e os outros resumos válidos.
+
 ### Navegação e saldos
 
 O menu do painel leva diretamente aos lançamentos, à evolução, ao orçamento e às faturas. As demais seções ficam em “Mais seções”. Escape fecha essa lista e devolve o foco ao controle. O rodapé permite voltar aos atalhos.

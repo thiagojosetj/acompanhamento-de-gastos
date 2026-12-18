@@ -109,9 +109,9 @@
         <p id="account-report-status" role="status"></p>
         <ul id="account-report-list" class="category-list" aria-label="Gasto líquido do mês por conta e carteira"></ul>
       </section>
-      <section class="panel category-report" aria-labelledby="budget-heading">
+      <section class="panel category-report monthly-budget" aria-labelledby="budget-heading">
         <h2 id="budget-heading" tabindex="-1">Orçamento do mês</h2>
-        <p>Gasto líquido manual por categoria, incluindo compras e estornos datados no mês. O limite de uma categoria principal cobre apenas seus lançamentos diretos. Subcategorias têm limites próprios; diferença para o limite não é saldo disponível.</p>
+        <p>O gasto líquido inclui compras e desconta estornos do mês. Cada limite considera apenas os lançamentos diretos da categoria. Subcategorias têm limites próprios. A diferença para o limite não indica saldo disponível.</p>
         <p id="budget-status" role="status"></p>
         <section id="budget-recovery" aria-labelledby="budget-recovery-heading" hidden>
           <h3 id="budget-recovery-heading">Retomar orçamento não confirmado</h3>
@@ -124,8 +124,16 @@
             <button type="submit" class="button primary">Reenviar operação</button>
           </form><p id="budget-recovery-message" role="status"></p>
         </section>
+        <div id="budget-filters" role="group" aria-label="Filtrar categorias por situação do orçamento" hidden>
+          <button type="button" id="budget-filter-all" aria-pressed="true" aria-controls="budget-list">Todas <span id="budget-count-all"></span></button>
+          <button type="button" id="budget-filter-above" aria-pressed="false" aria-controls="budget-list">Acima do limite <span id="budget-count-above"></span></button>
+          <button type="button" id="budget-filter-at" aria-pressed="false" aria-controls="budget-list">No limite <span id="budget-count-at"></span></button>
+          <button type="button" id="budget-filter-below" aria-pressed="false" aria-controls="budget-list">Abaixo do limite <span id="budget-count-below"></span></button>
+          <button type="button" id="budget-filter-unset" aria-pressed="false" aria-controls="budget-list">Sem limite <span id="budget-count-unset"></span></button>
+        </div>
+        <p id="budget-results" role="status" aria-atomic="true"></p>
         <p id="budget-empty" hidden>Cadastre uma categoria para definir um orçamento.</p>
-        <ul id="budget-list" class="category-list"></ul>
+        <ul id="budget-list" class="category-list" aria-label="Limites e gastos por categoria"></ul>
       </section>
       <section class="panel category-report" aria-labelledby="goal-heading">
         <h2 id="goal-heading" tabindex="-1">Metas financeiras manuais</h2>

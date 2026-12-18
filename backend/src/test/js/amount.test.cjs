@@ -988,13 +988,177 @@ test("budgets show zero separately from absent and use only the exact category",
   render([
     {categoryId: "root", categoryName: "Casa", parentId: null, parentName: null, amountMinor: null, revision: null},
     {categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 0, revision: 0}
-  ], [{categoryId: "child", amountMinor: 1200}], "2026-12");
+  ], [{categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 1200}], "2026-12");
   const rows = fakeDocument.getElementById("budget-list").children;
   assert.match(rows[0].children[0].textContent, /Gasto líquido R\$ 0,00 · Limite não definido/);
   assert.match(rows[1].children[0].textContent, /Casa \/ Água · Gasto líquido R\$ 12,00 · Limite R\$ 0,00/);
   assert.match(rows[1].children[0].textContent, /Acima do limite em R\$ 12,00/);
   assert.equal(rows[0].children[2].hidden, true);
   assert.equal(rows[1].children[2].hidden, false);
+});
+
+function budgetPanel() {
+  const budgets = [
+    ["home", "Casa", 125, 0], ["water", "Água", 0, 2], ["bus", "Ônibus", 0, 3],
+    ["refund", "Livros", 0, 1], ["free", "Lazer", null, null], ["removed", "Viagem", null, 4]
+  ].map(([categoryId, categoryName, amountMinor, revision]) => ({
+    categoryId, categoryName, amountMinor, revision, parentId:categoryId === "water" ? "home" : null,
+    parentName:categoryId === "water" ? "Casa" : null
+  }));
+  const expensesByCategory = [0, 1, 3].map((index, i) => {
+    const {categoryId, categoryName, parentId, parentName} = budgets[index];
+    return {categoryId, categoryName, parentId, parentName, amountMinor:[125, 80, -50][i]};
+  });
+  const data = {month:"2026-12", ownerToken:testOwnerToken, currency:"BRL", expensesMinor:155, incomeMinor:0,
+    expensesByAccount:[{accountId:null, accountName:null, accountKind:null, amountMinor:155}],
+    budgets, expensesByCategory, transactions:[], refunds:[]};
+  const writes = [], requests = [];
+  const {app, document} = refundSelectionApp(() => ({ok:false}), {
+    window:{prompt:() => "1,23", confirm:() => true},
+    fetch:async (url, options) => {
+      requests.push(url);
+      if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
+      if (options.method === "PUT") { writes.push({url, payload:JSON.parse(options.body)}); return {ok:true}; }
+      if (url === "/api/transactions?month=2026-12") return {ok:true, json:async () => data};
+      return {ok:false, status:503};
+    }
+  });
+  const get = id => document.getElementById(id);
+  get("month").value = data.month;
+  const choose = state => get("budget-filter-" + state).listeners.click();
+  const counts = () => ["all","above","at","below","unset"].map(state => get("budget-count-" + state).textContent);
+  return {app, data, get, choose, counts, writes, requests};
+}
+
+test("budget filters count direct spending, zero limits, negative refunds and removed limits without requests", async () => {
+  const {app, get, choose, counts, requests} = budgetPanel();
+  await app.month();
+  await new Promise(resolve => setImmediate(resolve));
+  const before = requests.length;
+  assert.deepEqual(counts(), ["6", "1", "2", "1", "2"]);
+  assert.equal(get("budget-filters").hidden, false);
+  assert.equal(get("budget-filter-all").ariaPressed, "true");
+  const labels = () => Array.from(get("budget-list").children, row => row.children[0].textContent.split(" · ")[0]);
+  choose("above");
+  assert.deepEqual(labels(), ["Casa / Água"]);
+  assert.equal(get("budget-filter-above").ariaPressed, "true");
+  assert.equal(get("budget-filter-all").ariaPressed, "false");
+  choose("at");
+  assert.deepEqual(labels(), ["Casa", "Ônibus"]);
+  choose("below");
+  assert.deepEqual(labels(), ["Livros"]);
+  assert.match(get("budget-list").children[0].children[0].textContent, /Gasto líquido - R\$ 0,50.*Diferença matemática/);
+  choose("unset");
+  assert.deepEqual(labels(), ["Lazer", "Viagem"]);
+  assert.equal(get("budget-list").children[1].children[2].hidden, true);
+  assert.match(get("budget-results").textContent, /2 de 6/);
+  assert.equal(get("expenses").textContent, "R$ 1,55");
+  assert.equal(get("category-report-list").children.length, 3);
+  assert.deepEqual(counts(), ["6", "1", "2", "1", "2"]);
+  choose("all");
+  assert.equal(labels().length, 6);
+  assert.equal(requests.length, before);
+});
+
+test("budget filters distinguish an empty selection from the absence of categories", async () => {
+  const {app, get, data, counts, choose} = budgetPanel();
+  data.budgets[1].amountMinor = 200;
+  await app.month();
+  assert.deepEqual(counts(), ["6", "0", "2", "2", "2"]);
+  choose("above");
+  assert.equal(get("budget-empty").hidden, true);
+  assert.match(get("budget-results").textContent, /Nenhuma categoria/);
+  assert.equal(get("budget-list").children.length, 0);
+  choose("all");
+  assert.equal(get("budget-list").children.length, 6);
+  data.budgets = [];
+  data.expensesByCategory = [{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:155}];
+  await app.month();
+  assert.equal(get("budget-empty").hidden, false);
+  assert.equal(get("budget-filters").hidden, true);
+  assert.equal(get("budget-results").textContent, "");
+  assert.deepEqual(counts(), ["", "", "", "", ""]);
+});
+
+test("budget filters retain the original set and remove actions with their category, month and revision", async () => {
+  const {app, get, choose, writes} = budgetPanel();
+  await app.month();
+  assert.equal(get("budget-filter-all").ariaPressed, "true");
+  choose("unset");
+  const setting = get("budget-list").children[1].children[1].listeners.click();
+  assert.equal(get("budget-list").children.length, 0);
+  assert.equal(get("budget-filters").hidden, true);
+  await setting;
+  choose("above");
+  await get("budget-list").children[0].children[2].listeners.click();
+  assert.deepEqual(writes.filter(write => write.url.endsWith("/budget")).map(write => write.payload), [
+    {month:"2026-12", categoryId:"removed", amountMinor:123, revision:4},
+    {month:"2026-12", categoryId:"water", amountMinor:null, revision:2}
+  ]);
+});
+
+test("budget filters reject inconsistent or duplicate rows without hiding a valid journal and other reports", async () => {
+  const {app, get, data, counts} = budgetPanel();
+  const valid = data.budgets;
+  const [home, water, ...rest] = valid;
+  for (const invalid of [null, [home, water, ...rest, home], [home, null, ...rest], [home, {...water, amountMinor:-1}, ...rest],
+    [home, {...water, revision:2 ** 53}, ...rest], [home, {...water, categoryName:" "}, ...rest],
+    [home, {...water, parentName:"Outra categoria"}, ...rest], [home, ...rest]]) {
+    data.budgets = valid;
+    await app.month();
+    assert.equal(get("budget-list").children.length, 6);
+    data.budgets = invalid;
+    await app.month();
+    assert.equal(get("expenses").textContent, "R$ 1,55");
+    assert.equal(get("account-report-list").children.length, 1);
+    assert.equal(get("category-report-list").children.length, 3);
+    assert.equal(get("budget-list").children.length, 0);
+    assert.equal(get("budget-filters").hidden, true);
+    assert.equal(get("budget-empty").hidden, true);
+    assert.deepEqual(counts(), ["", "", "", "", ""]);
+    assert.match(get("budget-status").textContent, /indisponível/);
+  }
+});
+
+test("budget filters cannot silently collapse duplicate spending groups or trust an inconsistent monthly sum", async () => {
+  const {app, get, data} = budgetPanel();
+  const [home, ...rest] = data.expensesByCategory;
+  await app.month();
+  for (const broken of [[{...home, amountMinor:100}, {...home, amountMinor:25}, ...rest], [home], null]) {
+    data.expensesByCategory = broken;
+    await app.month();
+    assert.equal(get("budget-list").children.length, 0);
+    assert.equal(get("budget-filters").hidden, true);
+    assert.equal(get("category-report-list").children.length, 0);
+    assert.equal(get("account-report-list").children.length, 1);
+    assert.equal(get("expenses").textContent, "R$ 1,55");
+  }
+});
+
+test("budget filters discard stale amounts and actions on input, failed reads, pending operations and logout", async () => {
+  const {app, get, choose, counts, writes} = budgetPanel();
+  const month = get("month");
+  for (const action of ["input", "failure", "pending", "logout"]) {
+    month.value = "2026-12";
+    await app.month();
+    assert.equal(get("budget-filter-all").ariaPressed, "true");
+    choose("at");
+    const oldSet = get("budget-list").children[0].children[1];
+    if (action === "pending") app.pending();
+    else if (action === "logout") app.logout();
+    else {
+      month.value = "2027-01";
+      if (action === "input") month.listeners.input();
+      else await app.month();
+    }
+    assert.equal(get("budget-filters").hidden, true, action);
+    assert.deepEqual(counts(), ["", "", "", "", ""], action);
+    assert.equal(get("budget-results").textContent, "", action);
+    choose("all");
+    await oldSet.listeners.click();
+    assert.equal(writes.length, 0, action);
+    assert.equal(get("budget-list").children.length, 0, action);
+  }
 });
 
 test("a lost budget write hides the comparison even after a delayed month response", async () => {

@@ -51,9 +51,9 @@
 .category-report{margin:0 0 18px}.category-report h2{font-size:20px}.category-report p{color:#718a7c;font-size:12px;line-height:1.5;margin-top:8px}.category-report-item{display:flex;gap:12px;justify-content:space-between;padding:10px 0;border-top:1px solid #f0f2ee;font-size:13px}.category-report-item span{overflow-wrap:anywhere}.category-report-item strong{white-space:nowrap}
 #account-report-list .category-report-item { flex-wrap: wrap; gap: 5px 16px; }
 #account-report-list strong { margin-left: auto; font-variant-numeric: tabular-nums; }
-.evolution p { color: #50675b; }
-.evolution-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.evolution-shortcuts button, #evolution-load {
+.evolution p, .monthly-budget p { color: #50675b; }
+.evolution-shortcuts, #budget-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.evolution-shortcuts button, #evolution-load, #budget-filters button {
   border: 1px solid #c8d9cf;
   border-radius: 8px;
   background: #fff;
@@ -63,9 +63,26 @@
   font-weight: 700;
   padding: 8px 14px;
 }
-.evolution-shortcuts button:hover, #evolution-load:hover { background: #eef5ef; }
-.evolution-shortcuts [aria-pressed="true"], .evolution-shortcuts [aria-pressed="true"]:hover {
+.evolution-shortcuts button:hover, #evolution-load:hover, #budget-filters button:hover { background: #eef5ef; }
+.evolution-shortcuts [aria-pressed="true"], .evolution-shortcuts [aria-pressed="true"]:hover,
+#budget-filters [aria-pressed="true"], #budget-filters [aria-pressed="true"]:hover {
   color: white; background: #335f4d; border-color: #335f4d;
+}
+#budget-filters button {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; text-align: left; overflow-wrap: anywhere; padding: 8px 10px;
+}
+#budget-filters span {
+  padding: 2px 6px; border-radius: 6px; background: #eef5ef; color: #285c44;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+#budget-filters [aria-pressed="true"] span { background: #fff; }
+#budget-list .category-item span { flex: 1 1 320px; line-height: 1.5; }
+#budget-list button { min-height: 40px; }
+@media (max-width: 700px) {
+  #budget-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #budget-filter-all { grid-column: 1 / -1; }
+  #budget-list .category-item span { flex-basis: 100%; }
 }
 #evolution-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 #evolution-form label { display: grid; gap: 6px; min-width: 0; flex: 1 1 156px; max-width: 240px; }
