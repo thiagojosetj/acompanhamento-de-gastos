@@ -2,6 +2,12 @@
 
 PostgreSQL; IDs UUID, `user_id` obrigatório e validado em todas as entidades privadas; horários UTC e datas financeiras locais explícitas, moeda ISO 4217 e valores monetários BIGINT em centavos com validação de limites. Nunca float. Campos pessoais só quando necessários. A autorização no servidor é obrigatória; RLS é defesa adicional a avaliar, não substituto.
 
+## Datas civis do diário
+
+Os dias de lançamentos, importações CSV, transferências e estornos são datas civis, sem hora nem fuso. O código utiliza `LocalDate` na leitura e na escrita das colunas `DATE` do PostgreSQL. Essa regra também se aplica aos limites do mês e à comparação com a data original de uma importação. Converter por um instante no fuso da JVM pode deslocar uma data válida, alterar o período da despesa ou gerar um conflito indevido no reenvio.
+
+A correção não altera dados gravados. Sem evidência da data informada, não é possível identificar com segurança um eventual deslocamento anterior. O teste `LedgerIntegrationTest#civilDate*` inclui outubro de 1582 e a passagem para 1995. Para reproduzir o caso de 31/12/1994, execute também esses testes em uma JVM isolada com `-Duser.timezone=Pacific/Kiritimati`.
+
 ## Tabelas e relacionamentos
 - users(id, email_normalizado único, auth_ref, created_at); credenciais delegadas a serviço de identidade selecionado.
 - accounts(id, user_id, instituição, tipo, moeda, estado, created_at, updated_at, deleted_at); cards(id, user_id, account_id opcional, nome, fechamento, vencimento, estado); não guardar número completo.

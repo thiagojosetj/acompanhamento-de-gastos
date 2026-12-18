@@ -881,6 +881,113 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void civilDateCreateKeepsTheOriginalDayOnReplay() {
+        UUID operation = UUID.randomUUID();
+        LocalDate day = LocalDate.of(1582, 10, 10);
+        var input = new LedgerController.NewEntry(day, "Synthetic", 123L, Transaction.Kind.EXPENSE);
+        UUID id = ledgerController.create(input, operation, () -> alice).getBody().id();
+        assertEquals(id, ledgerController.create(input, operation, () -> alice).getBody().id());
+        assertEquals(true, jdbc.queryForObject("SELECT occurred_on = DATE '1582-10-10' AND original_occurred_on = occurred_on "
+                + "FROM manual_transactions WHERE owner_id = ? AND request_id = ?", Boolean.class, alice, operation));
+        var result = ledgerController.month("1582-10", () -> alice);
+        assertEquals(1, result.transactions().size());
+        assertEquals(day, result.transactions().getFirst().date());
+        assertEquals(123L, result.expensesMinor());
+    }
+
+    @Test
+    void civilDateEditMatchesTheReceiptWithoutChangingTheOriginal() {
+        UUID id = UUID.randomUUID(), edit = UUID.randomUUID();
+        ledger.insert(id, UUID.randomUUID(), alice, LocalDate.of(1582, 10, 4), "Synthetic", 100, Transaction.Kind.EXPENSE);
+        LocalDate changed = LocalDate.of(1582, 10, 12);
+        var input = new LedgerOperationController.Input("EDIT", id, 0L, changed, "Another", 105L, Transaction.Kind.EXPENSE);
+        ledgerOperations.apply(edit, input, () -> alice);
+        ledgerOperations.apply(edit, input, () -> alice);
+        assertEquals(true, jdbc.queryForObject("SELECT t.occurred_on = DATE '1582-10-12' AND t.revision = 1 "
+                + "AND t.original_occurred_on = DATE '1582-10-04' AND o.status = 'APPLIED' "
+                + "AND t.occurred_on = (o.payload->>'date')::date FROM manual_transactions t "
+                + "JOIN ledger_operations o ON o.owner_id = t.owner_id AND o.transaction_id = t.id "
+                + "WHERE t.owner_id = ? AND o.id = ?", Boolean.class, alice, edit));
+        assertEquals(changed, ledgerController.month("1582-10", () -> alice).transactions().getFirst().date());
+    }
+
+    @Test
+    void civilDateCsvAcceptsReimportAndRejectsAOneDayConflictAtomically() throws Exception {
+        String header = "id,date,description,amount_minor,kind\n";
+        String row = "one,1582-10-10,Synthetic,123,EXPENSE\n";
+        String preview = "/api/manual-csv/preview";
+        mvc.perform(post(preview).with(user(alice)).with(csrf()).contentType("text/csv").content(header + row))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("NEW"));
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                    .contentType("text/csv").content(header + row)).andExpect(status().isNoContent());
+            mvc.perform(post(preview).with(user(alice)).with(csrf()).contentType("text/csv").content(header + row))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("REPEATED"));
+        }
+        String batch = header + "two,1582-10-02,Synthetic,123,EXPENSE\n" + row.replace("10-10", "10-11");
+        mvc.perform(post(preview).with(user(alice)).with(csrf()).contentType("text/csv").content(batch))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[1].state").value("CONFLICT"));
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(batch)).andExpect(status().isConflict());
+        assertEquals(true, jdbc.queryForObject("SELECT occurred_on = DATE '1582-10-10' AND original_occurred_on = occurred_on "
+                + "FROM manual_transactions WHERE owner_id = ?", Boolean.class, alice));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Integer.class, alice));
+    }
+
+    @Test
+    void civilDateRefundAcceptsThePurchaseDayAndRejectsItsEve() {
+        UUID purchase = UUID.randomUUID(), refund = UUID.randomUUID();
+        LocalDate day = LocalDate.of(1582, 10, 9);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) "
+                + "VALUES (?, ?, DATE '1582-10-09', 'Synthetic', 150, 'CARD_PURCHASE')", purchase, alice);
+        var early = new RefundService.Input("REFUND_CREATE", purchase, 0L, day.minusDays(1), 70L, null);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> refundService.apply(UUID.randomUUID(), early, () -> alice));
+        assertEquals(409, error.getStatusCode().value());
+        var input = new RefundService.Input("REFUND_CREATE", purchase, 0L, day, 70L, null);
+        refundService.apply(refund, input, () -> alice);
+        refundService.apply(refund, input, () -> alice);
+        assertEquals(day.toString(), refundService.candidates(alice, 0).candidates().getFirst().date());
+        assertEquals(true, jdbc.queryForObject("SELECT occurred_on = DATE '1582-10-09' AND original_date = occurred_on "
+                + "FROM manual_refunds WHERE owner_id = ?", Boolean.class, alice));
+        var summary = ledgerController.month("1582-10", () -> alice);
+        assertEquals(day, summary.refunds().getFirst().date());
+        assertEquals(day, summary.refunds().getFirst().originalDate());
+        assertEquals(80L, summary.expensesMinor());
+    }
+
+    @Test
+    void civilDateTransferCandidatesAndLinkedDatesMatchTheEntries() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), from = UUID.randomUUID(), to = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES "
+                + "(?, ?, 'Synthetic A', 'ACCOUNT'), (?, ?, 'Synthetic B', 'ACCOUNT')", from, alice, to, alice);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, account_id) "
+                + "VALUES (?, ?, DATE '1582-10-06', 'Synthetic A', 123, 'OWN_TRANSFER', ?), "
+                + "(?, ?, DATE '1582-10-07', 'Synthetic B', 123, 'OWN_TRANSFER', ?)", a, alice, from, b, alice, to);
+        var candidates = transferService.list(alice, 0, 0).candidates();
+        assertEquals("1582-10-07", candidates.getFirst().date());
+        assertEquals("1582-10-06", candidates.getLast().date());
+        var pair = new TransferService.Input("TRANSFER_LINK", a, 0L, b, 0L, null);
+        transferService.apply(UUID.randomUUID(), pair, () -> alice);
+        var link = transferService.list(alice, 0, 0).links().getFirst();
+        assertEquals("1582-10-06", link.firstDate());
+        assertEquals("1582-10-07", link.secondDate());
+    }
+
+    @Test
+    void civilDateSkippedInAPacificTimeZoneStillBelongsToDecember() {
+        // Also run this case in a fork with -Duser.timezone=Pacific/Kiritimati, which skipped 1994-12-31.
+        LocalDate day = LocalDate.of(1994, 12, 31);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, day, "Synthetic", 99, Transaction.Kind.EXPENSE);
+        assertEquals(true, jdbc.queryForObject("SELECT occurred_on = DATE '1994-12-31' FROM manual_transactions "
+                + "WHERE owner_id = ?", Boolean.class, alice));
+        var period = java.time.YearMonth.from(day);
+        var months = evolutionService.report(alice, period, period.plusMonths(1)).months();
+        assertEquals("99", months.getFirst().expensesMinor());
+        assertEquals(false, months.getLast().hasRecords());
+    }
+
+    @Test
     void concurrentCsvBatchesDeduplicateByOwnerAndStableRowId() throws Exception {
         var rows = ManualCsv.parse("id,date,description,amount_minor,kind\nsame,2026-01-01,Synthetic,123,EXPENSE");
         var start = new java.util.concurrent.CountDownLatch(1);

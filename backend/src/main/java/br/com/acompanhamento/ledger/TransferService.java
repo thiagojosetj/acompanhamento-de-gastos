@@ -1,6 +1,7 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -22,8 +23,8 @@ public class TransferService {
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Snapshot list(String owner, int candidateOffset, int linkOffset) {
-        List<Candidate> candidates = jdbc.query("SELECT t.id, t.occurred_on, t.description, t.amount_minor, a.name, t.revision FROM manual_transactions t JOIN manual_accounts a ON a.owner_id = t.owner_id AND a.id = t.account_id WHERE t.owner_id = ? AND t.kind = 'OWN_TRANSFER' AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM transfer_members m WHERE m.owner_id = t.owner_id AND m.transaction_id = t.id AND m.unlinked_at IS NULL) ORDER BY t.occurred_on DESC, t.id LIMIT 201 OFFSET ?", (rs, n) -> new Candidate(rs.getObject(1, UUID.class), rs.getDate(2).toString(), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getLong(6)), owner, candidateOffset);
-        List<DisplayLink> links = jdbc.query("SELECT l.id, x.id, x.description, ax.name, x.occurred_on, y.id, y.description, ay.name, y.occurred_on, x.amount_minor FROM transfer_links l JOIN manual_transactions x ON x.owner_id = l.owner_id AND x.id = l.first_id JOIN manual_accounts ax ON ax.owner_id = x.owner_id AND ax.id = x.account_id JOIN manual_transactions y ON y.owner_id = l.owner_id AND y.id = l.second_id JOIN manual_accounts ay ON ay.owner_id = y.owner_id AND ay.id = y.account_id WHERE l.owner_id = ? AND l.unlinked_at IS NULL ORDER BY l.linked_at DESC, l.id LIMIT 201 OFFSET ?", (rs, n) -> new DisplayLink(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getDate(5).toString(), rs.getObject(6, UUID.class), rs.getString(7), rs.getString(8), rs.getDate(9).toString(), rs.getLong(10)), owner, linkOffset);
+        List<Candidate> candidates = jdbc.query("SELECT t.id, t.occurred_on, t.description, t.amount_minor, a.name, t.revision FROM manual_transactions t JOIN manual_accounts a ON a.owner_id = t.owner_id AND a.id = t.account_id WHERE t.owner_id = ? AND t.kind = 'OWN_TRANSFER' AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM transfer_members m WHERE m.owner_id = t.owner_id AND m.transaction_id = t.id AND m.unlinked_at IS NULL) ORDER BY t.occurred_on DESC, t.id LIMIT 201 OFFSET ?", (rs, n) -> new Candidate(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class).toString(), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getLong(6)), owner, candidateOffset);
+        List<DisplayLink> links = jdbc.query("SELECT l.id, x.id, x.description, ax.name, x.occurred_on, y.id, y.description, ay.name, y.occurred_on, x.amount_minor FROM transfer_links l JOIN manual_transactions x ON x.owner_id = l.owner_id AND x.id = l.first_id JOIN manual_accounts ax ON ax.owner_id = x.owner_id AND ax.id = x.account_id JOIN manual_transactions y ON y.owner_id = l.owner_id AND y.id = l.second_id JOIN manual_accounts ay ON ay.owner_id = y.owner_id AND ay.id = y.account_id WHERE l.owner_id = ? AND l.unlinked_at IS NULL ORDER BY l.linked_at DESC, l.id LIMIT 201 OFFSET ?", (rs, n) -> new DisplayLink(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getObject(5, LocalDate.class).toString(), rs.getObject(6, UUID.class), rs.getString(7), rs.getString(8), rs.getObject(9, LocalDate.class).toString(), rs.getLong(10)), owner, linkOffset);
         return new Snapshot(candidates.subList(0, Math.min(200, candidates.size())), links.subList(0, Math.min(200, links.size())), candidates.size() > 200, links.size() > 200);
     }
 
