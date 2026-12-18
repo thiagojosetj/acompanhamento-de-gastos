@@ -255,6 +255,54 @@ async function checkCsv(page) {
   await checkWidth(page);
 }
 
+async function checkGoalDraft(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const edit = name => page.getByRole("button", { name: "Editar meta " + name, exact: true });
+  await page.fill("#goal-name", "Reserva fictícia");
+  await page.fill("#goal-target", "45,00");
+  await page.click("#goal-submit");
+  await edit("Reserva fictícia").waitFor();
+  await page.click("#goal-cancel-edit");
+  await edit("Reserva fictícia").click();
+  const endpoint = host + "/api/ledger-operations/*/goal";
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route(endpoint, async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    await hold;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await page.fill("#goal-name", "Reserva alterada");
+    await Promise.all([
+      page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/goal")),
+      page.click("#goal-submit"),
+    ]);
+    await page.fill("#goal-name", "Nova reserva");
+    await page.fill("#goal-target", "");
+  } finally {
+    release();
+  }
+  await edit("Reserva alterada").waitFor();
+  assert.equal(await page.inputValue("#goal-name"), "Nova reserva");
+  assert.equal(await page.inputValue("#goal-target"), "");
+  await page.fill("#goal-target", "65,00");
+  await page.click("#goal-submit");
+  await edit("Nova reserva").waitFor();
+  await expectText(page, "#goal-list", "65,00");
+  assert.equal(await page.inputValue("#goal-name"), "");
+  await edit("Nova reserva").click();
+  await page.fill("#goal-name", "Rascunho em conflito");
+  await page.route(endpoint, route => route.fulfill({ status: 409 }), { times: 1 });
+  await page.click("#goal-submit");
+  await expectText(page, "#goal-status", "Alteração rejeitada");
+  await edit("Nova reserva").waitFor();
+  assert.equal(await page.inputValue("#goal-name"), "Rascunho em conflito");
+  assert.ok(await page.isHidden("#ledger-cancel-pending"));
+  await checkWidth(page);
+  await page.click("#goal-cancel-edit");
+}
+
 async function checkGuide(page) {
   await selectMonth(page, "2026-06");
   await expectValue(page, "#expenses", "R$ 0,00");
@@ -346,13 +394,13 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkCsv, checkGuide, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }
     await page.click("#logout");
     await page.waitForSelector("#username");
-    for (const id of ["transaction-list", "account-report-list", "evolution-list", "csv-list"]) {
+    for (const id of ["transaction-list", "account-report-list", "evolution-list", "goal-list", "csv-list"]) {
       assert.equal(await page.locator("#" + id + " > li").count(), 0);
     }
     assert.equal(await page.inputValue("#csv-input"), "");

@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Confirmação de metas em 18/12/2026
+
+O [PR #18](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/18) entrou na `main` em [`1623ce9`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/1623ce9e1bdec3183dafddac9a7ba6e59877d10c). Dois agentes revisaram `f2d856b` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50331002534) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-45 foi concluída no Jira.
+
+A [GAST-46](https://tjprojects.atlassian.net/browse/GAST-46) preserva os campos digitados entre o envio e a confirmação de uma meta. A edição usa a revisão confirmada mesmo acima do limite inteiro exato do JavaScript. A lista pode conter alterações mais recentes de outra aba e não autoriza sobrescrevê-las. O rascunho e a tentativa ficam apenas em memória. O armazenamento do navegador continua com a chave de recuperação existente.
+
+Cinco casos falharam na primeira execução. Dois outros casos reproduziram a perda de uma data ainda incompleta. Mais quatro verificaram a perda de texto que ainda representava o mesmo nome ou valor. Os 17 novos testes verificam edição continuada, campo incompleto, criação seguinte, recibo aplicado ou cancelado, conflito entre abas, cancelamento incerto e saída. O navegador atrasa uma confirmação, envia outra edição ao servidor e simula uma recusa seguida de cancelamento confirmado. A condição de limite em `MeuPluggySyntheticClient.forLoopbackTest` que excedeu o tempo sobreviveu na repetição isolada das 127 mutações da classe, como na base de comparação. Os totais do portão completo foram mantidos. O comando `python scripts/panel/verify.py` passou com Edge e PostgreSQL descartável. O ensaio confirmou a saída e a remoção do banco local.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 262 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 130 sobreviveram, 34 ficaram sem cobertura. Uma mutação excedeu o tempo.
+
+Para continuar neste chat, confira a GAST-46 e a branch `codex/rascunhos-de-metas`. Verifique a revisão por agentes e a CI da ponta do PR antes de integrar na `main`. Depois, confira as compras disponíveis para parcelas na GAST-47. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Rascunhos de recorrências em 18/12/2026
 
 O [PR #17](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/17) entrou na `main` em [`a4ca7c5`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/a4ca7c52c1f857c57cc8bcf05b2fe120d9ed3e50). Dois agentes revisaram `7af2c08` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50314273238) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-44 foi concluída no Jira.
