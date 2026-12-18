@@ -301,7 +301,8 @@ test("due report distinguishes unknown and zero without summing invoices", async
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null};
-  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: [invoice, {...invoice, id: "two", totalMinor: 0}]})} : new Promise(() => {});
+  let invoices = [invoice, {...invoice, id: "two", totalMinor: 0, dueDate: "2024-02-04"}];
+  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices})} : new Promise(() => {});
   const isolated = testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
   const load = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
   await load("2024-02");
@@ -309,6 +310,70 @@ test("due report distinguishes unknown and zero without summing invoices", async
   assert.equal(rows.length, 2);
   assert.match(rows[0].children[0].textContent, /valor desconhecido/);
   assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00/);
+  const count = document.getElementById("due-count");
+  const detail = document.getElementById("due-detail");
+  assert.equal(count.textContent, "2 faturas");
+  assert.match(detail.textContent, /04\/02\/2024.*1 sem valor informado/);
+  invoices = [invoice, invoice];
+  await load("2024-02");
+  assert.equal(count.textContent, "Indisponível");
+  assert.doesNotMatch(detail.textContent, /04\/02/);
+  invoices = [{...invoice, dueDate:"2024-02-30"}];
+  await load("2024-02");
+  assert.equal(count.textContent, "Indisponível");
+  invoices = [{...invoice, totalMinor:0}];
+  await load("2024-02");
+  assert.equal(count.textContent, "1 fatura");
+  assert.match(detail.textContent, /10\/02\/2024/);
+  assert.doesNotMatch(detail.textContent, /sem valor/);
+});
+
+for (const action of ["month", "refresh"]) test("due report discards obsolete parsed response after " + action, async () => {
+  let finish, started;
+  const parsing = new Promise(resolve => { started = resolve; });
+  const {app, document} = ledgerSessionApp(async url => {
+    if (url === "/api/manual-invoices") return {ok:true, json:async () => ({
+      ownerToken:testOwnerToken, currency:"BRL", cards:[], invoices:[]
+    })};
+    if (url.startsWith("/api/manual-invoice-due?")) return {ok:true, json:() => new Promise(resolve => {
+      finish = resolve;
+      started();
+    })};
+    return new Promise(() => {});
+  });
+  const get = id => document.getElementById(id);
+  await app.invoices();
+  await parsing;
+  const resolveFirst = finish;
+  if (action === "month") {
+    get("month").value = "2027-01";
+    get("month").listeners.input();
+  } else {
+    get("invoice-refresh").listeners.click();
+  }
+  resolveFirst({month:"2026-12", currency:"BRL", invoices:[{id:"old", cardName:"Teste", periodStart:"2026-11-01",
+    periodEnd:"2026-11-30", dueDate:"2026-12-20", totalMinor:300}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("invoice-due-list").children.length, 0);
+  assert.doesNotMatch(get("due-detail").textContent, /20\/12\/2026/);
+});
+
+test("a failed card write during a month change never leaves the due card loading", async () => {
+  let reply, signal;
+  const writing = new Promise(resolve => { signal = resolve; });
+  const {app, document} = ledgerSessionApp(async (url, options) => {
+    if (options.method === "PUT") return new Promise(resolve => { reply = resolve; signal(); });
+    return new Promise(() => {});
+  });
+  app.session(testOwnerToken);
+  const attempt = app.finance("CARD", null, {name:"Teste"});
+  await writing;
+  document.getElementById("month").value = "2027-01";
+  await app.month();
+  reply({ok:false, status:409});
+  await attempt;
+  assert.equal(document.getElementById("due-count").textContent, "A confirmar");
+  assert.match(document.getElementById("invoice-due-status").textContent, /atualize a lista/);
 });
 
 test("lost invoice creation invalidates an earlier due report response", async () => {
@@ -332,6 +397,7 @@ test("lost invoice creation invalidates an earlier due report response", async (
   finishDue({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
   assert.equal(document.getElementById("invoice-due-list").children.length, 0);
   assert.match(document.getElementById("invoice-due-status").textContent, /não confirmadas/);
+  assert.equal(document.getElementById("due-count").textContent, "A confirmar");
 });
 
 test("due report response after logout cannot alter the new session", async () => {
@@ -345,6 +411,7 @@ test("due report response after logout cannot alter the new session", async () =
   app.logout(); document.getElementById("invoice-due-status").textContent = "new session";
   finish({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
   assert.equal(document.getElementById("invoice-due-status").textContent, "new session");
+  assert.equal(document.getElementById("due-count").textContent, "—");
 });
 
 test("late due report cannot replace a newer month", async () => {
@@ -360,6 +427,8 @@ test("late due report cannot replace a newer month", async () => {
   document.getElementById("invoice-due-status").textContent = "March ready";
   resolvers.get("/api/manual-invoice-due?month=2024-02")({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await old;
   assert.equal(document.getElementById("invoice-due-status").textContent, "March ready");
+  assert.equal(document.getElementById("due-count").textContent, "Nenhuma");
+  assert.match(document.getElementById("due-detail").textContent, /registrada/);
 });
 
 test("late payment response after logout preserves the pending receipt", async () => {
@@ -1052,6 +1121,80 @@ test("a lost category rename keeps the report unavailable until a fresh month re
   assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
 });
 
+test("dashboard shortcuts point to focusable sections and all static control references have a unique destination", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
+  const ids = new Map();
+  for (const [tag, id] of html.matchAll(/<[^>]*\sid="([^"]+)"[^>]*>/g)) {
+    assert.ok(!ids.has(id), "Duplicate id: " + id);
+    ids.set(id, tag);
+  }
+  for (const [, target] of html.matchAll(/\s(?:href="#|(?:for|aria-labelledby|aria-controls|aria-describedby)=")([^"]+)"/g)) {
+    for (const id of target.split(/\s+/)) assert.ok(ids.has(id), "Missing control: " + id);
+  }
+  for (const [, id] of source.matchAll(/\bbyId\("([^"]+)"\)/g)) {
+    assert.ok(ids.has(id), "Missing JavaScript target: " + id);
+  }
+  const menu = html.match(/<nav\b[^>]*id="panel-nav"[^>]*>([\s\S]+?)<\/nav>/);
+  assert.ok(menu);
+  const shortcuts = Array.from(menu[1].matchAll(/href="#([^"]+)"/g), match => match[1]);
+  assert.ok(shortcuts.includes("account-report-heading") && shortcuts.includes("transactions-heading"));
+  for (const target of shortcuts) assert.match(ids.get(target), /\stabindex="-1"/, target);
+});
+
+test("Escape returns focus to the extra sections button and an ordinary click only closes the menu on a link", () => {
+  const {document} = refundSelectionApp(() => new Promise(() => {}));
+  const menu = document.getElementById("more-sections");
+  let focused = false;
+  document.getElementById("section-toggle").focus = () => { focused = true; };
+  menu.open = true;
+  menu.listeners.click({target:{closest:() => null}});
+  menu.listeners.keydown({key:"Tab"});
+  assert.equal(menu.open, true);
+  menu.listeners.keydown({key:"Escape"});
+  assert.equal(menu.open, false);
+  assert.equal(focused, true);
+  menu.open = true;
+  focused = false;
+  menu.listeners.click({target:{closest:selector => selector === "a" ? {} : null}});
+  assert.equal(menu.open, false);
+  assert.equal(focused, false);
+});
+
+test("balance coverage distinguishes manual zero, unknown, unavailable, empty and pending accounts", async () => {
+  const wallet = {id:"wallet", kind:"WALLET", name:"Carteira", balanceStatus:"UNKNOWN", balanceMinor:null,
+    balanceDate:null, currency:"BRL", balanceRevision:0, metadataRevision:0};
+  const bank = {...wallet, id:"bank", kind:"ACCOUNT", name:"Conta", balanceStatus:"MANUAL",
+    balanceMinor:0, balanceDate:"2024-02-29"};
+  let records = [wallet, bank];
+  const {app, document} = ledgerSessionApp(async url => url === "/api/accounts"
+    ? {ok:true, json:async () => records} : {ok:false, status:503});
+  const get = id => document.getElementById(id);
+  const load = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
+  await load();
+  assert.equal(get("balance-coverage").textContent, "1 de 2");
+  assert.match(get("account-list").children[0].children[0].textContent, /desconhecido/);
+  assert.match(get("account-list").children[1].children[0].textContent, /manualmente em 29\/02\/2024.*R\$ 0,00/);
+  records = [wallet];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "0 de 1");
+  records = [bank, bank];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  records = [{...bank, balanceDate:"2025-02-29"}];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  assert.equal(get("account-list").children.length, 0);
+  records = [];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Sem contas");
+  records = [bank];
+  await load();
+  app.pending();
+  assert.equal(get("balance-coverage").textContent, "A confirmar");
+  app.logout();
+  assert.equal(get("balance-coverage").textContent, "—");
+});
+
 test("informing a manual balance sends signed cents, date and revision", async () => {
   const controls = new Map();
   const requests = [];
@@ -1114,6 +1257,324 @@ test("month navigation crosses years and refuses unsupported boundaries", () => 
   month.value = "";
   next();
   assert.equal(month.value, "");
+});
+
+function monthPanel(reply = () => null) {
+  const urls = [];
+  const {app, document} = refundSelectionApp(() => ({ok:true, json:async () => ({candidates:[], more:false})}), {
+    fetch: async url => {
+      urls.push(url);
+      const month = new URL(url, "http://localhost").searchParams.get("month");
+      const response = reply(url, month);
+      if (response) return response;
+      if (url.startsWith("/api/transactions?")) return {ok:true, json:async () => ({
+        month, ownerToken:testOwnerToken, currency:"BRL", expensesMinor:125, incomeMinor:535, refunds:[],
+        transactions:[
+          {id:"A", kind:"EXPENSE", description:"Almoço", date:month + "-02", amountMinor:125, accountId:"a", categoryId:"c", status:"CONFIRMED", revision:0},
+          {id:"B", kind:"INCOME", description:"Venda", date:month + "-03", amountMinor:535, accountId:null, categoryId:null, status:"CONFIRMED", revision:0}
+        ],
+        expensesByCategory:[{categoryId:"c", categoryName:"Comida", parentId:null, parentName:null, amountMinor:125}],
+        expensesByAccount:[{accountId:"a", accountName:"Banco", accountKind:"ACCOUNT", amountMinor:125}],
+        budgets:[{categoryId:"c", categoryName:"Comida", parentId:null, parentName:null, amountMinor:300, revision:0}]
+      })};
+      if (url === "/api/accounts") return {ok:true, json:async () => [{id:"a", kind:"ACCOUNT", name:"Banco",
+        balanceStatus:"MANUAL", balanceDate:"2026-05-01", balanceMinor:0, currency:"BRL", balanceRevision:0, metadataRevision:0}]};
+      if (url.startsWith("/api/recurrences?")) return {ok:true, json:async () => ({month, currency:"BRL", rules:[{
+        id:"r", requestId:"req", name:"Aluguel", kind:"EXPENSE", amountMinor:900, day:8, startMonth:"2026-01",
+        endMonth:null, active:true, revision:0, forecastDate:month + "-08"
+      }]})};
+      if (url === "/api/manual-invoices") return {ok:true, json:async () => ({ownerToken:testOwnerToken, currency:"BRL", cards:[], invoices:[]})};
+      return {ok:false, status:503};
+    }
+  });
+  const get = id => document.getElementById(id);
+  const month = get("month");
+  month.value = "2026-12";
+  const change = async () => { await month.listeners.change(); await new Promise(resolve => setImmediate(resolve)); };
+  return {app, get, month, urls, change};
+}
+
+function assertMonthStopped(get) {
+  assert.equal(get("loading").hidden, true);
+  for (const id of ["expenses", "income", "count"]) assert.equal(get(id).textContent, "—", id);
+  for (const id of ["transaction", "budget", "category-report", "account-report", "recurrence", "refund",
+    "transfer", "installment", "invoice", "invoice-due", "evolution"]) {
+    assert.equal(get(id + "-list").children.length, 0, id);
+    if (id !== "transaction") assert.doesNotMatch(get(id + "-status").textContent, /Carregando/, id);
+  }
+  assert.doesNotMatch(get("due-count").textContent, /Carregando/);
+}
+
+test("editing the month immediately removes previous figures and actions, keeping drafts and dated account balances", async () => {
+  const {get, month, urls, change} = monthPanel();
+  await change();
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+  assert.equal(get("income").textContent, "R$ 5,35");
+  for (const id of ["transaction", "budget", "category-report", "account-report", "recurrence"]) {
+    assert.ok(get(id + "-list").children.length, id);
+  }
+  get("description").value = "Rascunho";
+  get("recurrence-name").value = "Outra previsão";
+  get("search-transactions").value = "Almoço";
+  get("search-transactions").listeners.input();
+  const count = urls.length;
+  month.value = "2027-01";
+  month.listeners.input();
+  assertMonthStopped(get);
+  assert.equal(urls.length, count);
+  assert.equal(get("balance-coverage").textContent, "1 de 1");
+  assert.equal(get("description").value, "Rascunho");
+  assert.equal(get("recurrence-name").value, "Outra previsão");
+  assert.equal(get("search-transactions").value, "");
+  get("clear-filters").listeners.click();
+  assert.equal(get("transaction-list").children.length, 0);
+  await change();
+  assert.equal(get("count").textContent, "2 itens");
+  assert.match(get("recurrence-list").children[0].children[0].textContent, /08\/01\/2027/);
+});
+
+test("an unfinished month response cannot repopulate the panel after input, even when returning to the same month", async () => {
+  let finish;
+  const {get, month, urls, change} = monthPanel((url, reference) => {
+    if (url.startsWith("/api/transactions?")) return {ok:true, json:() => new Promise(resolve => {
+      finish = () => resolve({month:reference, ownerToken:testOwnerToken, currency:"BRL", expensesMinor:0, incomeMinor:300,
+        transactions:[], refunds:[], expensesByCategory:[], expensesByAccount:[], budgets:[]});
+    })};
+  });
+  const old = change();
+  await waitForTestCallback(() => finish);
+  for (const value of ["2027-01", "2026-12"]) { month.value = value; month.listeners.input(); }
+  finish();
+  await old;
+  assertMonthStopped(get);
+  assert.deepEqual(urls, ["/api/transactions?month=2026-12"]);
+});
+
+test("current month returns to the local calendar even from an incomplete reference", async () => {
+  const {get, month, urls} = monthPanel();
+  month.value = "";
+  month.listeners.input();
+  const now = new Date();
+  await get("current-month").listeners.click();
+  const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  assert.equal(month.value, local);
+  assert.deepEqual(urls.filter(url => url.startsWith("/api/transactions?")), ["/api/transactions?month=" + local]);
+});
+
+test("explicit refresh retries a failed month in place and respects the current month field", async () => {
+  let unavailable = true;
+  const {get, month, urls, change} = monthPanel(url =>
+    unavailable && url.startsWith("/api/transactions?") ? {ok:false, status:503} : null);
+  get("description").value = "Aguardando registro";
+  await change();
+  assertMonthStopped(get);
+  unavailable = false;
+  await get("refresh-month").listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+  assert.equal(get("description").value, "Aguardando registro");
+  assert.deepEqual(urls.filter(url => url.startsWith("/api/transactions?")), Array(2).fill("/api/transactions?month=2026-12"));
+  month.value = "";
+  month.listeners.input();
+  const before = urls.length;
+  await get("refresh-month").listeners.click();
+  assert.equal(urls.length, before);
+  assertMonthStopped(get);
+  assert.match(get("global-message").textContent, /mês válido/);
+});
+
+test("an invalid month never reaches the journal, forecast or due report and a corrected month recovers", async () => {
+  const {get, month, urls, change} = monthPanel();
+  for (const value of ["", "0000-12", "9999-01", "2026-13", "2026-1"]) {
+    month.value = value;
+    await change();
+    assertMonthStopped(get);
+    assert.equal(get("global-message").hidden, false);
+    assert.match(get("global-message").textContent, /mês válido/);
+    await get("recurrence-refresh").listeners.click();
+    await get("invoice-refresh").listeners.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!urls.some(url => url.includes("?month=")));
+  }
+  month.value = "2027-01";
+  await change();
+  assert.equal(get("global-message").hidden, true);
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+});
+
+test("a failed month closes dependent loading states and cannot revive an interrupted account read", async () => {
+  let finish;
+  const {get, month, change} = monthPanel((url, reference) => {
+    if (url === "/api/accounts") return {ok:true, json:() => new Promise(resolve => { finish = resolve; })};
+    if (reference === "2027-01") return {ok:false, status:503};
+  });
+  await change();
+  assert.match(get("balance-coverage").textContent, /Carregando/);
+  month.value = "2027-01";
+  await change();
+  finish([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  assertMonthStopped(get);
+  assert.equal(get("global-message").hidden, false);
+});
+
+test("an unresolved operation interrupts a month read without leaving spinners or erasing recovery fields", async () => {
+  const pending = "BUDGET_SET:" + testOwnerToken + ":" + "a".repeat(96) + ":2026-12:" + testOwnerToken + ":n";
+  const storage = new Map([["gastos-ledger-operation:" + testOwnerToken, pending]]);
+  const {app, document} = ledgerSessionApp(async () => ({ok:false, status:404}), storage);
+  const get = id => document.getElementById(id);
+  get("budget-recovery-amount").value = "15,70";
+  get("month").value = "2027-01";
+  await app.month();
+  assertMonthStopped(get);
+  assert.equal(get("balance-coverage").textContent, "A confirmar");
+  assert.equal(get("budget-recovery").hidden, false);
+  assert.match(get("budget-recovery-context").textContent, /2026-12/);
+  assert.equal(get("budget-recovery-amount").value, "15,70");
+  assert.equal(storage.get("gastos-ledger-operation:" + testOwnerToken), pending);
+});
+
+test("editing cancels earlier forecasts and preserves the last confirmed coverage during an account refresh", async () => {
+  let delay = false, finishAccounts, finishForecast;
+  const {get, month, change} = monthPanel((url, reference) => {
+    if (!delay) return;
+    if (url === "/api/accounts") return {ok:true, json:() => new Promise(resolve => { finishAccounts = resolve; })};
+    if (url.startsWith("/api/recurrences?")) return {ok:true, json:() => new Promise(resolve => {
+      finishForecast = () => resolve({month:reference, currency:"BRL", rules:[]});
+    })};
+  });
+  await change();
+  delay = true;
+  await change();
+  assert.match(get("balance-coverage").textContent, /Carregando/);
+  month.value = "2027-01";
+  month.listeners.input();
+  const message = get("recurrence-status").textContent;
+  assert.match(message, /Mês alterado/);
+  finishAccounts([]);
+  finishForecast();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("balance-coverage").textContent, "1 de 1");
+  assert.equal(get("account-list").children.length, 1);
+  assert.equal(get("recurrence-status").textContent, message);
+});
+
+function submitNovemberEntry(get) {
+  get("date").value = "2026-11-05";
+  get("description").value = "Almoço";
+  get("kind").value = "EXPENSE";
+  get("amount").value = "1,23";
+  return get("transaction-form").listeners.submit({preventDefault() {}});
+}
+
+async function delayedEntry() {
+  let finish;
+  const {document, sent, storage} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/transactions" && options.method === "POST") return new Promise(resolve => { finish = resolve; });
+    return {ok:false, status:404};
+  });
+  const get = id => document.getElementById(id);
+  const saving = submitNovemberEntry(get);
+  await waitForTestCallback(() => finish);
+  const confirm = () => { finish({ok:true, status:201}); return saving; };
+  const choose = async value => {
+    get("month").value = value;
+    get("month").listeners.input();
+    await get("month").listeners.change();
+  };
+  return {get, sent, storage, choose, confirm};
+}
+
+test("a saved entry cannot replace a different month explicitly chosen during submission", async () => {
+  const {get, sent, storage, choose, confirm} = await delayedEntry();
+  await choose("2027-01");
+  assert.match(get("form-message").textContent, /não confirmada/);
+  await confirm();
+  assert.doesNotMatch(get("form-message").textContent, /não confirmada|repita|cancele/i);
+  assert.equal(get("month").value, "2027-01");
+  assert.equal(sent.filter(r => r.url.startsWith("/api/transactions?")).at(-1).url, "/api/transactions?month=2027-01");
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+  assert.equal(storage.size, 0);
+  assert.equal(get("ledger-cancel-pending").hidden, true);
+});
+
+test("a final save clears an earlier pending receipt warning and respects a round trip to the same month", async () => {
+  const {get, sent, storage, choose, confirm} = await delayedEntry();
+  await choose("2027-01");
+  await choose("2026-12");
+  await confirm();
+  assert.doesNotMatch(get("form-message").textContent, /não confirmada|repita|cancele/i);
+  assert.equal(get("month").value, "2026-12");
+  assert.equal(storage.size, 0);
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+});
+
+test("navigating away and back with arrows during a save keeps the selected reference", async () => {
+  const {get, confirm} = await delayedEntry();
+  get("next-month").listeners.click();
+  get("previous-month").listeners.click();
+  await confirm();
+  assert.equal(get("month").value, "2026-12");
+});
+
+test("a save follows the entry date only if no reference was chosen during submission", async () => {
+  const {get, confirm} = await delayedEntry();
+  await confirm();
+  assert.equal(get("month").value, "2026-11");
+});
+
+test("a superseded 404 rechecks the pending key before showing recovery actions", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "DELETE:" + testOwnerToken + ":" + "a".repeat(64);
+  const replacement = "00000000-0000-4000-8000-000000000045";
+  const newer = "BUDGET_SET:" + replacement + ":" + "b".repeat(96) + ":2026-12:" + testOwnerToken + ":n";
+  const storage = new Map([[key, pending]]);
+  const {app, document, sent} = ledgerSessionApp(async url => {
+    if (url.endsWith("/" + testOwnerToken)) storage.set(key, newer);
+    return {ok:false, status:404};
+  }, storage);
+  await app.month();
+  assert.equal(storage.get(key), newer);
+  assert.equal(document.getElementById("budget-recovery").hidden, false);
+  assert.ok(sent.some(request => request.url.endsWith("/" + replacement)));
+  assertMonthStopped(id => document.getElementById(id));
+});
+
+test("confirmed rejection reloads the journal without losing the draft or inviting cancellation", async () => {
+  const {document, storage, sent} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/transactions" && options.method === "POST") return {ok:false, status:409};
+    if (url.endsWith("/cancel")) return {ok:true, status:204};
+    return {ok:false, status:404};
+  });
+  const get = id => document.getElementById(id);
+  await submitNovemberEntry(get);
+  assert.equal(storage.size, 0);
+  assert.equal(get("description").value, "Almoço");
+  assert.equal(get("month").value, "2026-12");
+  assert.equal(get("expenses").textContent, "R$ 0,00");
+  assert.equal(get("ledger-cancel-pending").hidden, true);
+  assert.match(get("form-message").textContent, /rejeitada/);
+  assert.doesNotMatch(get("budget-status").textContent, /pendente/);
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+});
+
+test("a receipt superseded by a new pending key closes the month without clearing that key", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "DELETE:" + testOwnerToken + ":" + "a".repeat(64);
+  const newer = "DELETE:00000000-0000-4000-8000-000000000045:" + "b".repeat(64);
+  const storage = new Map([[key, pending]]);
+  const {app, document} = ledgerSessionApp(async url => {
+    if (url.endsWith("/" + testOwnerToken)) return {ok:true, json:async () => {
+      storage.set(key, newer);
+      return {status:"APPLIED", action:"DELETE"};
+    }};
+    return {ok:false, status:404};
+  }, storage);
+  await app.month();
+  assert.equal(storage.get(key), newer);
+  assertMonthStopped(id => document.getElementById(id));
+  assert.equal(document.getElementById("ledger-cancel-pending").hidden, false);
 });
 
 test("rejects zero, ambiguous formatting and amounts above server limit", () => {
@@ -2701,11 +3162,141 @@ test("refund history distinguishes a voided record from a current refund", () =>
   assert.equal(rows[0].children[1].hidden, true); assert.equal(rows[1].children[1].hidden, false);
 });
 
+function evolutionPanel(reply) {
+  const requests = [];
+  const {app, document} = ledgerSessionApp(async (url) => {
+    if (!url.startsWith("/api/evolution?")) return new Promise(() => {});
+    requests.push(url);
+    const params = new URL(url, "http://localhost").searchParams;
+    return reply(params.get("start"), params.get("end"));
+  });
+  const field = (id) => document.getElementById("evolution-" + id);
+  return {app, requests, field, month: document.getElementById("month")};
+}
+
+function evolutionText(node) {
+  return [node.textContent, ...node.children.map(evolutionText)].join(" ").trim();
+}
+
+test("evolution shortcuts use the reference month, keep the year bounds and leave a manual range alone", async () => {
+  const {app, field, month, requests} = evolutionPanel(() => ({ok: false}));
+  month.value = "2027-01";
+  for (const [size, start] of [[3, "2026-11"], [6, "2026-08"], [12, "2026-02"]]) {
+    await field(size).listeners.click();
+    assert.equal(requests.at(-1), "/api/evolution?start=" + start + "&end=2027-01");
+    assert.equal(field("start").value, start);
+    assert.equal(field("end").value, "2027-01");
+  }
+  month.value = "9998-12";
+  await app.month();
+  assert.equal(requests.at(-1), "/api/evolution?start=9998-01&end=9998-12");
+  month.value = "0001-02";
+  await field(3).listeners.click();
+  assert.equal(requests.length, 4);
+  assert.match(field("status").textContent, /0001/);
+  assert.equal(field("start").value, "");
+  assert.equal(field("end").value, "0001-02");
+  month.value = "0001-03";
+  await field(3).listeners.click();
+  assert.equal(requests.at(-1), "/api/evolution?start=0001-01&end=0001-03");
+  field("start").value = "2025-05";
+  field("end").value = "2025-06";
+  field("end").listeners.input();
+  await field("form").listeners.submit({preventDefault() {}});
+  month.value = "2026-05";
+  await app.month();
+  assert.equal(requests.length, 7);
+  assert.equal(requests.at(-1), "/api/evolution?start=2025-05&end=2025-06");
+});
+
+test("evolution resets a pending period when the reference changes during response parsing", async () => {
+  let finish;
+  const {month, field} = evolutionPanel((start, end) => ({ok: true, json: () => new Promise((resolve) => {
+    finish = () => resolve({start, end, currency: "BRL", months: ["2026-10", "2026-11", "2026-12"].map((m) =>
+      ({month: m, hasRecords: true, expensesMinor: "85", incomeMinor: "20"}))});
+  })}));
+  const previous = field(3).listeners.click();
+  await waitForTestCallback(() => finish);
+  month.value = "2027-01";
+  month.listeners.input();
+  finish();
+  await previous;
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("status").textContent, /Mês alterado/);
+});
+
+test("evolution totals stay exact beyond long, count missing months and clear with the session", async () => {
+  const {app, field} = evolutionPanel((start, end) => ({ok: true, json: async () => ({start, end, currency: "BRL", months: [
+    {month: "2026-10", hasRecords: true, expensesMinor: "-9223372036854775808", incomeMinor: "9223372036854775807"},
+    {month: "2026-11", hasRecords: false, expensesMinor: null, incomeMinor: null},
+    {month: "2026-12", hasRecords: true, expensesMinor: "-1", incomeMinor: "2"}
+  ]})}));
+  await field(3).listeners.click();
+  assert.equal(field("totals").hidden, false);
+  assert.equal(field("expenses").textContent, "- R$ 92.233.720.368.547.758,09");
+  assert.equal(field("income").textContent, "R$ 92.233.720.368.547.758,09");
+  assert.match(field("status").textContent, /2 meses com registros.*1 mês sem registros/);
+  assert.match(evolutionText(field("list").children[0]), /Estornos acima dos gastos/);
+  assert.match(evolutionText(field("list").children[0]), /- R\$ 92\.233\.720\.368\.547\.758,08/);
+  assert.doesNotMatch(evolutionText(field("list").children[1]), /R\$/);
+  app.logout();
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("expenses").textContent, "");
+  assert.equal(field("income").textContent, "");
+});
+
+test("evolution refuses malformed or incomplete months and never shows an empty period as zero", async () => {
+  const row = {month: "2026-12", hasRecords: false, expensesMinor: null, incomeMinor: null};
+  let months = [row];
+  const {field} = evolutionPanel((start, end) => ({ok: true, json: async () => ({start, end, currency: "BRL", months})}));
+  const submit = () => field("form").listeners.submit({preventDefault() {}});
+  field("start").value = field("end").value = row.month;
+  await submit();
+  assert.match(field("status").textContent, /1 mês sem registros/);
+  assert.equal(field("totals").hidden, true);
+  const valid = {...row, hasRecords: true, expensesMinor: "10", incomeMinor: "100"};
+  for (const invalid of [[], [{...row, expensesMinor: "0"}], [{...valid, month: "2026-11"}],
+    [{...valid, incomeMinor: "-1"}], [{...valid, expensesMinor: "9223372036854775808"}], [{...valid, expensesMinor: 10}]]) {
+    months = [valid];
+    await submit();
+    assert.equal(field("totals").hidden, false);
+    months = invalid;
+    await submit();
+    assert.equal(field("totals").hidden, true);
+    assert.equal(field("income").textContent, "");
+    assert.equal(field("list").children.length, 0);
+    assert.match(field("status").textContent, /inválid|fora do intervalo/);
+  }
+});
+
+test("evolution ignores an older shortcut response after a manual query", async () => {
+  let finish;
+  const {field} = evolutionPanel((start, end) => {
+    const response = {ok: true, json: async () => ({start, end, currency: "BRL",
+      months: (start === end ? [end] : ["2026-10", "2026-11", "2026-12"]).map((month) =>
+        ({month, hasRecords: true, expensesMinor: "37", incomeMinor: "10"}))})};
+    return start === end ? response : new Promise((resolve) => { finish = () => resolve(response); });
+  });
+  const old = field(3).listeners.click();
+  await waitForTestCallback(() => finish);
+  field("start").value = "2026-12";
+  field("start").listeners.change();
+  await field("form").listeners.submit({preventDefault() {}});
+  finish();
+  await old;
+  assert.equal(field("list").children.length, 1);
+  assert.equal(field("expenses").textContent, "R$ 0,37");
+  field("end").listeners.input();
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("expenses").textContent, "");
+});
+
 test("evolution validates ranges and formats large signed cent strings exactly", () => {
   const controls = new Map();
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-  const app = vm.runInContext(source + "\n;({months: evolutionMonths, amount: evolutionAmount})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
+  const app = vm.runInContext(source + "\n;({months: evolutionMonths, amount: (...args) => evolutionAmount(evolutionCents(...args))})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
   assert.deepEqual(Array.from(app.months("2026-12", "2027-01")), ["2026-12", "2027-01"]);
   assert.deepEqual(Array.from(app.months("0001-01", "0001-01")), ["0001-01"]);
   assert.deepEqual(Array.from(app.months("9998-12", "9998-12")), ["9998-12"]);
@@ -2746,7 +3337,10 @@ test("evolution displays absent records separately from a recorded zero", async 
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-02";
   await app.load(); const rows = document.getElementById("evolution-list").children;
-  assert.match(rows[0].textContent, /Sem movimentos ativos registrados/); assert.match(rows[1].textContent, /Gasto líquido R\$ 0,00 · Receita R\$ 0,00/);
+  assert.match(evolutionText(rows[0]), /Sem movimentos ativos registrados/);
+  assert.match(evolutionText(rows[1]), /Gasto líquido R\$ 0,00 Receita R\$ 0,00/);
+  assert.equal(document.getElementById("evolution-expenses").textContent, "R$ 0,00");
+  assert.equal(document.getElementById("evolution-income").textContent, "R$ 0,00");
 });
 
 test("other tab pending operation hides evolution immediately", async () => {
@@ -2763,6 +3357,8 @@ test("other tab pending operation hides evolution immediately", async () => {
   const key = `gastos-ledger-operation:${owner}`, pending = `REFUND_CREATE:${id}:${"a".repeat(96)}`; storage.set(key, pending);
   for (const cb of callbacks.storage || []) cb({key, oldValue: null, newValue: pending});
   assert.equal(document.getElementById("evolution-list").children.length, 0); await app.load();
+  assert.equal(document.getElementById("evolution-totals").hidden, true);
+  assert.equal(document.getElementById("evolution-expenses").textContent, "");
   assert.match(document.getElementById("evolution-status").textContent, /indisponível/);
 });
 

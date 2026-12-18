@@ -152,7 +152,11 @@ O relatório aceita início e fim inclusivos, no formato `AAAA-MM`, entre os ano
 
 Mês sem lançamentos ativos e sem estornos ativos é apresentado como ausência de movimentos registrados, com valores ausentes; mês com registros que não afetam os totais ou que se compensam mostra zero. Nenhum desses estados prova cobertura de instituições externas. Os valores do endpoint são strings decimais em centavos BRL e a interface usa BigInt para evitar perda de precisão acima de `Number.MAX_SAFE_INTEGER`; overflow além do intervalo `long` resulta em erro explícito. A API mensal preexistente mantém seu contrato anterior.
 
-A interface oculta e invalida a evolução quando há operação financeira pendente no namespace compartilhado do ledger; respostas atrasadas, alteração do intervalo ou logout são descartados. A coordenação entre abas funciona na mesma origem e navegador; não há sincronização instantânea entre dispositivos ou para rotas legadas sem recibo. Mudanças externas podem exigir nova consulta.
+A primeira consulta usa o mês do painel. Os atalhos para 3, 6 e 12 meses incluem o mês selecionado e acompanham a navegação. Se o início cair antes de janeiro de 0001, o painel pede um intervalo menor. Editar as datas fixa o intervalo até escolher outro atalho ou sair da sessão.
+
+A interface soma os registros disponíveis em `BigInt`, mesmo quando o total do período supera o limite de um `long`. Informa quantos meses têm ou não registros e omite os totais se todos estiverem vazios. As barras comparam a magnitude dos valores na mesma escala. O texto mantém os centavos exatos e o sinal do gasto líquido quando os estornos superam os gastos.
+
+A interface descarta a evolução e os totais ao alterar o período, trocar o mês do painel, sair da sessão ou detectar uma operação pendente do diário. Respostas antigas, incompletas ou inválidas não repõem resultados. A coordenação entre abas funciona na mesma origem e navegador. Mudanças externas, em outros dispositivos ou por rotas antigas sem recibo podem exigir nova consulta.
 
 ## Metas manuais (V27, em validação)
 
