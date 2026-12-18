@@ -213,15 +213,12 @@ function showLogin() {
   pendingBudgetMutations.clear();
   pendingLedgerMutations.clear();
   recurrenceVersion++;
-  editingRecurrence = null;
   recurrencePendingCreate = null;
   recurrenceWriting = false;
-  byId("recurrence-form").reset();
+  resetRecurrenceForm();
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = "";
   byId("recurrence-message").textContent = "";
-  byId("recurrence-cancel").hidden = true;
-  byId("recurrence-submit").textContent = "Adicionar recorrência";
   ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"]
     .forEach((field) => { byId(field).disabled = false; });
   byId("category-list").replaceChildren();
@@ -1335,6 +1332,30 @@ for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true
   });
 }
 
+function hasRecurrenceDraft() {
+  if (byId("recurrence-kind").value === "INCOME") return true;
+  return ["name", "amount", "day", "start", "end"].some((name) => {
+    const field = byId("recurrence-" + name);
+    return field.value !== "" || field.validity?.badInput;
+  });
+}
+
+function updateRecurrenceCancel() {
+  const cancel = byId("recurrence-cancel");
+  cancel.textContent = editingRecurrence ? "Cancelar edição" : "Descartar rascunho";
+  cancel.hidden = !editingRecurrence && (Boolean(recurrencePendingCreate) || !hasRecurrenceDraft());
+}
+
+function resetRecurrenceForm() {
+  editingRecurrence = null;
+  byId("recurrence-form").reset();
+  byId("recurrence-submit").textContent = "Adicionar recorrência";
+  updateRecurrenceCancel();
+}
+
+byId("recurrence-form").addEventListener("input", updateRecurrenceCancel);
+byId("recurrence-form").addEventListener("change", updateRecurrenceCancel);
+
 async function loadRecurrences(month) {
   const version = ++recurrenceVersion;
   const session = sessionVersion;
@@ -1375,7 +1396,14 @@ async function loadRecurrences(month) {
           byId("recurrence-message").textContent = "Salve ou cancele a edição antes de editar outra regra.";
           return;
         }
+        if (hasRecurrenceDraft()) {
+          updateRecurrenceCancel();
+          byId("recurrence-message").textContent = "Adicione ou descarte o rascunho antes de editar outra recorrência.";
+          byId("recurrence-name").focus();
+          return;
+        }
         editingRecurrence = rule;
+        byId("recurrence-message").textContent = "";
         byId("recurrence-name").value = rule.name;
         byId("recurrence-kind").value = rule.kind;
         byId("recurrence-amount").value = balanceInput(rule.amountMinor);
@@ -1383,7 +1411,7 @@ async function loadRecurrences(month) {
         byId("recurrence-start").value = rule.startMonth;
         byId("recurrence-end").value = rule.endMonth || "";
         byId("recurrence-submit").textContent = "Salvar recorrência";
-        byId("recurrence-cancel").hidden = false;
+        updateRecurrenceCancel();
         byId("recurrence-name").focus();
       });
       const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "text-button";
@@ -1396,7 +1424,7 @@ async function loadRecurrences(month) {
           return;
         }
         await writeRecurrence(rule.id, {name: rule.name, kind: rule.kind, amountMinor: rule.amountMinor, day: rule.day,
-          startMonth: rule.startMonth, endMonth: rule.endMonth, active: !rule.active, revision: rule.revision});
+          startMonth: rule.startMonth, endMonth: rule.endMonth, active: !rule.active, revision: rule.revision}, {preserveForm: true});
       });
       row.append(text, edit, toggle);
       return row;
@@ -1405,11 +1433,12 @@ async function loadRecurrences(month) {
     byId("recurrence-status").textContent = rows.length ? "" : "Nenhuma recorrência cadastrada.";
     if (recurrencePendingCreate && data.rules.some((rule) => rule.requestId === recurrencePendingCreate.key)) {
       try {
-        if (JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) byId("recurrence-form").reset();
+        if (JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) resetRecurrenceForm();
       } catch (error) {
         // Preserve incomplete or changed input while confirming the earlier submission.
       }
       recurrencePendingCreate = null;
+      updateRecurrenceCancel();
       byId("recurrence-message").textContent = "Recorrência anterior confirmada na lista.";
     }
   } catch (error) {
@@ -1419,7 +1448,7 @@ async function loadRecurrences(month) {
   }
 }
 
-async function writeRecurrence(id, payload) {
+async function writeRecurrence(id, payload, {preserveForm = false} = {}) {
   const session = sessionVersion;
   const body = JSON.stringify(payload);
   const message = byId("recurrence-message");
@@ -1445,10 +1474,7 @@ async function writeRecurrence(id, payload) {
     if (!response.ok) throw new Error("Não foi possível confirmar a recorrência.");
     recurrenceVersion++;
     recurrencePendingCreate = null;
-    editingRecurrence = null;
-    byId("recurrence-form").reset();
-    byId("recurrence-submit").textContent = "Adicionar recorrência";
-    byId("recurrence-cancel").hidden = true;
+    if (!preserveForm) resetRecurrenceForm();
     message.textContent = "";
     refresh = true;
   } catch (error) {
@@ -1460,6 +1486,7 @@ async function writeRecurrence(id, payload) {
     if (session === sessionVersion) {
       recurrenceWriting = false;
       fields.forEach((field) => { byId(field).disabled = false; });
+      updateRecurrenceCancel();
     }
   }
   if (refresh && session === sessionVersion) await loadRecurrences(byId("month").value);
@@ -1486,11 +1513,10 @@ byId("recurrence-form").addEventListener("submit", async (event) => {
 });
 
 byId("recurrence-cancel").addEventListener("click", () => {
-  if (recurrenceWriting) return;
-  editingRecurrence = null;
-  byId("recurrence-form").reset();
-  byId("recurrence-submit").textContent = "Adicionar recorrência";
-  byId("recurrence-cancel").hidden = true;
+  if (recurrenceWriting || recurrencePendingCreate) return;
+  resetRecurrenceForm();
+  byId("recurrence-message").textContent = "";
+  byId("recurrence-name").focus();
 });
 
 byId("recurrence-refresh").addEventListener("click", () => loadRecurrences(byId("month").value));
