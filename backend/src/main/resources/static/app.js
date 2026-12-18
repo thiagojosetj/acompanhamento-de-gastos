@@ -54,6 +54,8 @@ let invoiceWriting = false;
 let invoiceDueVersion = 0;
 const invoiceFields = ["card-name", "invoice-card", "invoice-start", "invoice-end", "invoice-due", "invoice-total"];
 let monthTransactions = null;
+let filterMonth = null;
+const suspendedFilters = new Map();
 
 function localDate() {
   const now = new Date();
@@ -222,8 +224,9 @@ function showLogin() {
   byId("categories-status").textContent = "";
   monthTransactions = null;
   byId("month").value = localDate().slice(0, 7);
-  byId("search-transactions").value = "";
-  byId("filter-kind").value = "";
+  filterMonth = null;
+  clearTransactionFilters();
+  suspendAssignmentFilters();
   byId("no-matches").hidden = true;
   appView.hidden = true;
   loginView.hidden = false;
@@ -231,6 +234,7 @@ function showLogin() {
   byId("expenses").textContent = "—";
   byId("income").textContent = "—";
   byId("count").textContent = "—";
+  clearAccountReport("");
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
@@ -302,6 +306,9 @@ async function send(url, method, body, contentType, extraHeaders = {}) {
 function renderTransactions(items) {
   if (!Array.isArray(items)) throw new Error("Resposta de lançamentos inválida.");
   const list = byId("transaction-list");
+  const categoryChoices = byId("filter-category").disabled ? null : categories;
+  const accountChoices = byId("filter-account").disabled ? null : accounts;
+  const renderedVersion = requestVersion;
   const nodes = items.map((item) => {
     if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
     if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED" || !Number.isSafeInteger(item.revision) || item.revision < 0) throw new Error("Dados de lançamento inválidos.");
@@ -315,14 +322,15 @@ function renderTransactions(items) {
     const category = document.createElement("select");
     category.className = "transaction-category";
     category.setAttribute("aria-label", `Categoria de ${item.description}`);
-    const missingCategory = item.categoryId && categories && !categories.some((entry) => entry.id === item.categoryId);
-    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categories === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
-    for (const entry of categories || []) {
+    const missingCategory = item.categoryId && categoryChoices && !categoryChoices.some((entry) => entry.id === item.categoryId);
+    const unassigned = document.createElement("option"); unassigned.value = ""; unassigned.textContent = uncertainCategories.has(String(item.id)) ? "Categoria não confirmada" : categoryChoices === null || missingCategory ? "Categoria indisponível" : "Não categorizado"; category.append(unassigned);
+    for (const entry of categoryChoices || []) {
       const option = document.createElement("option"); option.value = entry.id; option.textContent = categoryLabel(entry); category.append(option);
     }
     category.value = uncertainCategories.has(String(item.id)) || missingCategory ? "" : item.categoryId || "";
-    category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+    category.disabled = categoryChoices === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
     category.addEventListener("change", async () => {
+      if (category.disabled || renderedVersion !== requestVersion || categoryChoices !== categories) return;
       category.disabled = true;
       const session = sessionVersion;
       try {
@@ -332,7 +340,7 @@ function renderTransactions(items) {
       } catch (error) {
         if (session !== sessionVersion) return;
         category.value = item.categoryId || "";
-        category.disabled = categories === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
+        category.disabled = categoryChoices === null || Boolean(missingCategory) || uncertainCategories.has(String(item.id));
         showError(error.message || "Não foi possível confirmar a categoria.");
       }
     });
@@ -340,16 +348,17 @@ function renderTransactions(items) {
     const account = document.createElement("select");
     account.className = "transaction-category";
     account.setAttribute("aria-label", `Conta ou carteira de ${item.description}`);
-    const missingAccount = item.accountId && accounts && !accounts.some((entry) => entry.id === item.accountId);
+    const missingAccount = item.accountId && accountChoices && !accountChoices.some((entry) => entry.id === item.accountId);
     const noAccount = document.createElement("option"); noAccount.value = "";
-    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accounts === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
+    noAccount.textContent = uncertainAccounts.has(String(item.id)) ? "Conta não confirmada" : accountChoices === null || missingAccount ? "Conta indisponível" : "Sem conta informada";
     account.append(noAccount);
-    for (const entry of accounts || []) {
+    for (const entry of accountChoices || []) {
       const option = document.createElement("option"); option.value = entry.id; option.textContent = entry.name; account.append(option);
     }
     account.value = uncertainAccounts.has(String(item.id)) || missingAccount ? "" : item.accountId || "";
-    account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+    account.disabled = accountChoices === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
     account.addEventListener("change", async () => {
+      if (account.disabled || renderedVersion !== requestVersion || accountChoices !== accounts) return;
       account.disabled = true;
       const session = sessionVersion;
       try {
@@ -359,7 +368,7 @@ function renderTransactions(items) {
       } catch (error) {
         if (session !== sessionVersion) return;
         account.value = item.accountId || "";
-        account.disabled = accounts === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
+        account.disabled = accountChoices === null || Boolean(missingAccount) || uncertainAccounts.has(String(item.id));
         showError(error.message || "Não foi possível confirmar a conta.");
       }
     });
@@ -397,14 +406,104 @@ function renderTransactions(items) {
     : `${items.length} ${suffix}`;
 }
 
+function clearTransactionFilters() {
+  suspendedFilters.clear();
+  for (const id of ["search-transactions", "filter-kind", "filter-account", "filter-category"]) {
+    byId(id).value = "";
+  }
+  applyTransactionFilters();
+}
+
+function suspendAssignmentFilters() {
+  for (const id of ["filter-account", "filter-category"]) {
+    const filter = byId(id);
+    if (filter.value) suspendedFilters.set(id, filter.value);
+    filter.disabled = true;
+    filter.value = "";
+    filter.replaceChildren();
+  }
+}
+
+function assignmentFilter(id, entries, label, all, none, unavailable) {
+  if (monthTransactions === null) return;
+  const select = byId(id);
+  const selected = suspendedFilters.get(id) || select.value;
+  suspendedFilters.delete(id);
+  const option = (value, text) => {
+    const node = document.createElement("option");
+    node.value = value;
+    node.textContent = text;
+    return node;
+  };
+  select.disabled = entries === null;
+  const options = entries === null ? [option("", unavailable)] :
+    [option("", all), option("none", none), ...entries.map(entry => option(entry.id, label(entry)))];
+  select.replaceChildren(...options);
+  select.value = options.some(entry => entry.value === selected) ? selected : "";
+  applyTransactionFilters();
+}
+
+function refreshAccountFilter() {
+  assignmentFilter("filter-account", accounts, entry => (entry.kind === "WALLET" ? "Carteira" : "Conta") + " · " + entry.name,
+    "Todas as contas", "Sem conta informada", "Contas indisponíveis");
+}
+
+function refreshCategoryFilter() {
+  assignmentFilter("filter-category", categories, entry => (entry.parentId ? "Subcategoria" : "Categoria") + " · " + categoryLabel(entry),
+    "Todas as categorias", "Não categorizado", "Categorias indisponíveis");
+}
+
+function searchableDescription(text) {
+  return text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function applyTransactionFilters() {
   if (monthTransactions === null) return;
-  const query = byId("search-transactions").value.trim().toLocaleLowerCase("pt-BR");
+  const query = searchableDescription(byId("search-transactions").value.trim());
   const kind = byId("filter-kind").value;
+  const account = byId("filter-account").value;
+  const category = byId("filter-category").value;
+  const matches = (filter, value) => filter === "none" ? value === null : value === filter;
   const filtered = monthTransactions.filter((item) =>
-    item.description.toLocaleLowerCase("pt-BR").includes(query) && (!kind || item.kind === kind)
+    searchableDescription(item.description).includes(query) && (!kind || item.kind === kind)
+    && (!account || (!uncertainAccounts.has(String(item.id)) && matches(account, item.accountId)))
+    && (!category || (!uncertainCategories.has(String(item.id)) && matches(category, item.categoryId)))
   );
   renderTransactions(filtered);
+}
+
+function clearAccountReport(message) {
+  byId("account-report-list").replaceChildren();
+  byId("account-report-status").textContent = message;
+}
+
+function renderAccountReport(groups, expensesMinor) {
+  const unavailable = "Resumo por conta indisponível. Atualize o mês.";
+  if (!Array.isArray(groups) || !Number.isSafeInteger(expensesMinor)) return clearAccountReport(unavailable);
+  const seen = new Set();
+  const rows = [];
+  let total = 0n;
+  for (const group of groups) {
+    if (!group || !Number.isSafeInteger(group.amountMinor) || seen.has(group.accountId)) return clearAccountReport(unavailable);
+    const {accountId, accountName, accountKind, amountMinor} = group;
+    const missing = accountId === null;
+    if (missing ? accountName !== null || accountKind !== null
+      : typeof accountId !== "string" || !accountId.trim() || typeof accountName !== "string" || !accountName.trim()
+        || !["ACCOUNT", "WALLET"].includes(accountKind)) return clearAccountReport(unavailable);
+    seen.add(accountId);
+    total += BigInt(amountMinor);
+    const row = document.createElement("li");
+    row.className = "category-report-item";
+    const label = document.createElement("span");
+    label.textContent = missing ? "Sem conta informada" : (accountKind === "WALLET" ? "Carteira" : "Conta") + " · " + accountName;
+    const value = document.createElement("strong");
+    value.textContent = formatBalance(amountMinor);
+    row.append(label, value);
+    rows.push(row);
+  }
+  if (total !== BigInt(expensesMinor)) return clearAccountReport(unavailable);
+  byId("account-report-list").replaceChildren(...rows);
+  byId("account-report-status").textContent = rows.length ? "" : "Nenhum gasto ou estorno ativo registrado neste mês.";
 }
 
 function renderCategoryReport(groups, expensesMinor) {
@@ -421,8 +520,7 @@ function renderCategoryReport(groups, expensesMinor) {
     total += BigInt(group.amountMinor);
     const row = document.createElement("li"); row.className = "category-report-item";
     const label = document.createElement("span");
-    label.textContent = group.categoryId === null ? "Não categorizado" : group.parentId === null
-      ? group.categoryName : `${group.parentName} / ${group.categoryName}`;
+    label.textContent = group.categoryId === null ? "Não categorizado" : categoryPath(group.categoryName, group.parentName);
     const value = document.createElement("strong"); value.textContent = formatBalance(group.amountMinor);
     row.append(label, value);
     return row;
@@ -457,7 +555,7 @@ function renderBudgets(budgets, groups, month) {
         || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
         || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
     const spent = amounts.get(budget.categoryId) || 0;
-    const label = budget.parentId === null ? budget.categoryName : `${budget.parentName} / ${budget.categoryName}`;
+    const label = categoryPath(budget.categoryName, budget.parentName);
     const row = document.createElement("li"); row.className = "category-item";
     const text = document.createElement("span");
     const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
@@ -513,6 +611,7 @@ function showLedgerSessionChanged() {
 async function loadMonth() {
   const version = ++requestVersion;
   clearEvolution("Carregando evolução…");
+  clearAccountReport("Carregando resumo…");
   clearRefunds("Carregando estornos…");
   clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
@@ -525,6 +624,13 @@ async function loadMonth() {
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = "Carregando previsões…";
   monthTransactions = null;
+  if (filterMonth !== month) {
+    filterMonth = month;
+    clearTransactionFilters();
+  }
+  accountVersion++;
+  categoryVersion++;
+  suspendAssignmentFilters();
   globalMessage.hidden = true;
   byId("loading").hidden = false;
   byId("empty").hidden = true;
@@ -616,6 +722,7 @@ async function loadMonth() {
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
       showApp(); markCategoryReportUncertain();
+      clearAccountReport("Operação pendente. Confira o resultado antes de consultar os gastos por conta.");
       if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       const pendingCategory = /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending);
       if (pendingCategory) loadCategoryReservation();
@@ -628,6 +735,11 @@ async function loadMonth() {
     ledgerRefreshRequired = false;
     const expenses = formatBalance(data.expensesMinor);
     const income = formatCents(data.incomeMinor);
+    if (pendingAccountAssignments.size || pendingAccountMutations.size || pendingLedgerMutations.size) {
+      clearAccountReport("Gastos por conta não confirmados. Atualize o mês.");
+    } else {
+      renderAccountReport(data.expensesByAccount, data.expensesMinor);
+    }
     if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
       markCategoryReportUncertain();
     } else {
@@ -666,6 +778,7 @@ async function loadMonth() {
   } catch (error) {
     if (version === requestVersion) {
       monthTransactions = null;
+      clearAccountReport("Resumo por conta indisponível. Atualize o mês.");
       byId("category-report-list").replaceChildren();
       byId("category-report-empty").hidden = true;
       byId("category-report-status").textContent = "";
@@ -1709,13 +1822,13 @@ async function loadAccounts() {
     accounts = loaded;
     byId("accounts-status").textContent = "";
     renderAccounts();
-    applyTransactionFilters();
+    refreshAccountFilter();
   } catch (error) {
     if (version !== accountVersion || session !== sessionVersion) return;
     accounts = null;
     byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
     byId("account-list").replaceChildren();
-    applyTransactionFilters();
+    refreshAccountFilter();
   }
 }
 
@@ -1803,7 +1916,7 @@ async function changeAccount(action, payload) {
       accountVersion++;
       accounts = null;
       byId("account-list").replaceChildren();
-      applyTransactionFilters();
+      refreshAccountFilter();
       message.textContent = error.message || "Não foi possível confirmar a alteração da conta. Atualize o mês.";
     }
   }
@@ -1832,7 +1945,7 @@ async function loadCategories() {
     }
     byId("categories-status").textContent = "";
     renderCategories();
-    applyTransactionFilters();
+    refreshCategoryFilter();
   } catch (error) {
     if (version !== categoryVersion || session !== sessionVersion) return;
     categories = null;
@@ -1840,7 +1953,7 @@ async function loadCategories() {
     clearCategoryParents();
     byId("categories-status").textContent = "Categorias indisponíveis. Atualize a página para tentar novamente.";
     byId("category-list").replaceChildren();
-    applyTransactionFilters();
+    refreshCategoryFilter();
   }
 }
 
@@ -1905,11 +2018,18 @@ function renderCategories() {
   byId("category-list").replaceChildren(...rows);
 }
 
+function categoryPath(name, parent = null) {
+  const special = value => /[/\\"]/.test(value) || value === "Não categorizado";
+  if (parent === null) return special(name) ? JSON.stringify(name) : name;
+  if (special(name) || special(parent)) return JSON.stringify(name) + " em " + JSON.stringify(parent);
+  return parent + " / " + name;
+}
+
 function categoryLabel(category) {
   if (uncertainParents.has(category.id)) return `Categoria principal não confirmada / ${category.name}`;
-  if (!category.parentId) return category.name;
+  if (!category.parentId) return categoryPath(category.name);
   const parent = categories.find((entry) => entry.id === category.parentId);
-  return parent && !uncertainParents.has(parent.id) ? `${parent.name} / ${category.name}` : `Categoria principal indisponível / ${category.name}`;
+  return parent && !uncertainParents.has(parent.id) ? categoryPath(category.name, parent.name) : `Categoria principal indisponível / ${category.name}`;
 }
 
 async function changeCategory(url, method, payload) {
@@ -1995,7 +2115,9 @@ function ledgerHasPendingOperation() {
 function hideLedgerUntilResolved() {
   requestVersion++;
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
+  clearAccountReport("Gastos por conta não confirmados. Resolva a operação pendente e atualize o mês.");
   monthTransactions = null;
+  suspendAssignmentFilters();
   byId("transaction-list").replaceChildren();
   clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
   clearGoals("Metas não confirmadas; resolva a operação pendente.");
@@ -2247,6 +2369,9 @@ byId("previous-month").addEventListener("click", () => moveMonth(-1));
 byId("next-month").addEventListener("click", () => moveMonth(1));
 byId("search-transactions").addEventListener("input", applyTransactionFilters);
 byId("filter-kind").addEventListener("change", applyTransactionFilters);
+byId("filter-account").addEventListener("change", applyTransactionFilters);
+byId("filter-category").addEventListener("change", applyTransactionFilters);
+byId("clear-filters").addEventListener("click", clearTransactionFilters);
 loadMonth();
 
 function clearGoals(message) {

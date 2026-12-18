@@ -4,7 +4,9 @@ import br.com.acompanhamento.domain.Transaction;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -67,7 +69,25 @@ public class LedgerRepository {
     }
 
     public List<Refund> findRefunds(String owner, YearMonth month) {
-        return jdbc.query("SELECT r.id, r.original_id, r.occurred_on, r.original_description, r.amount_minor, r.category_id, c.name, c.parent_id, p.name, r.voided_at IS NOT NULL, r.original_date, r.original_amount_minor, r.original_kind FROM manual_refunds r LEFT JOIN manual_categories c ON c.owner_id = r.owner_id AND c.id = r.category_id LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id WHERE r.owner_id = ? AND r.occurred_on >= ? AND r.occurred_on < ? ORDER BY r.occurred_on DESC, r.id", (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDate(3).toLocalDate(), rs.getString(4), rs.getLong(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getBoolean(10), rs.getDate(11).toLocalDate(), rs.getLong(12), rs.getString(13)), owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+        return jdbc.query("SELECT r.id, r.original_id, r.occurred_on, r.original_description, r.amount_minor, r.category_id, "
+                + "c.name, c.parent_id, p.name, r.voided_at IS NOT NULL, r.original_date, r.original_amount_minor, r.original_kind, t.account_id "
+                + "FROM manual_refunds r JOIN manual_transactions t ON t.owner_id = r.owner_id AND t.id = r.original_id "
+                + "LEFT JOIN manual_categories c ON c.owner_id = r.owner_id AND c.id = r.category_id "
+                + "LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
+                + "WHERE r.owner_id = ? AND r.occurred_on >= ? AND r.occurred_on < ? ORDER BY r.occurred_on DESC, r.id",
+                (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDate(3).toLocalDate(),
+                        rs.getString(4), rs.getLong(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getObject(8, UUID.class),
+                        rs.getString(9), rs.getBoolean(10), rs.getDate(11).toLocalDate(), rs.getLong(12), rs.getString(13),
+                        rs.getObject("account_id", UUID.class)),
+                owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+    }
+
+    public Map<UUID, AccountLabel> findAccountLabels(String owner) {
+        Map<UUID, AccountLabel> labels = new HashMap<>();
+        jdbc.query("SELECT id, name, kind FROM manual_accounts WHERE owner_id = ?", rs -> {
+            labels.put(rs.getObject("id", UUID.class), new AccountLabel(rs.getString("name"), rs.getString("kind")));
+        }, owner);
+        return labels;
     }
 
     @org.springframework.transaction.annotation.Transactional
@@ -114,7 +134,18 @@ public class LedgerRepository {
     }
 
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,
-            String categoryName, UUID parentCategoryId, String parentCategoryName) { }
-    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) { }
-    public record Refund(UUID id, UUID originalId, LocalDate date, String originalDescription, long amountMinor, UUID categoryId, String categoryName, UUID parentCategoryId, String parentCategoryName, boolean voided, LocalDate originalDate, long originalAmountMinor, String originalKind) { @Override public String toString() { return "Refund[redacted]"; } }
+            String categoryName, UUID parentCategoryId, String parentCategoryName) {
+        @Override public String toString() { return "Entry[redacted]"; }
+    }
+    public record Budget(UUID categoryId, String categoryName, UUID parentId, String parentName, Long amountMinor, Long revision) {
+        @Override public String toString() { return "Budget[redacted]"; }
+    }
+    public record AccountLabel(String name, String kind) {
+        @Override public String toString() { return "AccountLabel[redacted]"; }
+    }
+    public record Refund(UUID id, UUID originalId, LocalDate date, String originalDescription, long amountMinor, UUID categoryId,
+            String categoryName, UUID parentCategoryId, String parentCategoryName, boolean voided, LocalDate originalDate,
+            long originalAmountMinor, String originalKind, @com.fasterxml.jackson.annotation.JsonIgnore UUID accountId) {
+        @Override public String toString() { return "Refund[redacted]"; }
+    }
 }

@@ -852,6 +852,56 @@ test("category report renders hierarchy, uncategorized and rejects inconsistent 
   assert.throws(() => render([{...groups[0], amountMinor: Number.MAX_SAFE_INTEGER + 1}], 0));
 });
 
+function monthlyAccounts() {
+  const wallet = {accountId:"wallet", accountName:"Viagem", accountKind:"WALLET", amountMinor:0};
+  const bank = {accountId:"bank", accountName:"Dia a dia", accountKind:"ACCOUNT", amountMinor:1500};
+  const none = {accountId:null, accountName:null, accountKind:null, amountMinor:-100};
+  const data = {expensesByAccount:[wallet, bank, none], expensesMinor:1400, incomeMinor:0, currency:"BRL",
+    expensesByCategory:[{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:1400}],
+    ownerToken:testOwnerToken, transactions:[], budgets:[]};
+  const {app, document} = refundSelectionApp(() => new Promise(() => {}), {fetch:async url => {
+    if (!url.startsWith("/api/transactions?")) return {ok:false, status:503};
+    return {ok:true, json:async () => ({...data, month:get("month").value})};
+  }});
+  const get = id => document.getElementById(id);
+  get("month").value = "2026-12";
+  return {app, data, get, wallet, bank, none};
+}
+
+test("monthly report keeps a zero group and a negative unassigned refund distinct from no activity", async () => {
+  const {app, get, data} = monthlyAccounts();
+  await app.month();
+  const list = get("account-report-list");
+  assert.deepEqual(Array.from(list.children, row => Array.from(row.children, node => node.textContent)), [
+    ["Carteira · Viagem", "R$ 0,00"], ["Conta · Dia a dia", "R$ 15,00"], ["Sem conta informada", "- R$ 1,00"]
+  ]);
+  app.pending();
+  assert.equal(list.children.length, 0);
+  await app.month();
+  assert.equal(list.children.length, 3);
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  data.expensesByAccount = [];
+  await app.month();
+  assert.equal(list.children.length, 0);
+  assert.match(get("account-report-status").textContent, /Nenhum/);
+  app.logout();
+  assert.equal(get("account-report-status").textContent, "");
+});
+
+test("unreconciled, duplicate or unsafe account totals never display old figures or hide the journal", async () => {
+  const {app, get, data, bank, none, wallet} = monthlyAccounts();
+  await app.month();
+  for (const invalid of [undefined, [bank], [bank, none, wallet, wallet], [{...bank, accountKind:"CARD"}, none],
+    [bank, {...none, accountName:"Conta"}], [bank, none, {...wallet, amountMinor:2 ** 53}, {...bank, accountId:"third", amountMinor:-(2 ** 53)}]]) {
+    data.expensesByAccount = invalid;
+    await app.month();
+    assert.equal(get("account-report-list").children.length, 0);
+    assert.match(get("account-report-status").textContent, /indisponível/);
+    assert.equal(get("expenses").textContent, "R$ 14,00");
+  }
+});
+
 test("budgets show zero separately from absent and use only the exact category", () => {
   const controls = new Map();
   function element() {
@@ -1124,6 +1174,169 @@ test("filters only the displayed monthly transactions without changing totals", 
   kind.value = "";
   kind.listeners.change();
   assert.equal(fakeDocument.getElementById("transaction-list").children.length, 2);
+});
+
+function monthlyFilters() {
+  const catalog = {
+    accounts: [{id: "a", name: "Carteira", kind: "WALLET", currency: "BRL", balanceStatus: "UNKNOWN",
+      balanceMinor: null, balanceDate: null, balanceRevision: 0, metadataRevision: 0}],
+    categories: [{id:"c", name:"Almoço", parentId:"p"}, {id:"p", name:"Alimentação", parentId:null}]
+  };
+  const rows = [
+    ["Café", "EXPENSE", "a", "c"], ["Café", "EXPENSE", null, "c"],
+    ["Café", "INCOME", "a", "c"], ["Café", "EXPENSE", "a", "p"],
+    ["Suco", "EXPENSE", "a", "c"], ["Suco", "EXPENSE", null, null]
+  ].map(([description, kind, accountId, categoryId], i) => ({
+    description, kind, accountId, categoryId, id: String(i), amountMinor: 100, status: "CONFIRMED", revision: 0, date: "2026-12-02"
+  }));
+  const {app, document} = refundSelectionApp(() => new Promise(() => {}), {fetch: async url => {
+    if (url.startsWith("/api/transactions?")) return {ok:true, json:async () => ({
+      month: get("month").value, currency:"BRL", ownerToken:testOwnerToken, transactions:rows, expensesMinor:500,
+      incomeMinor:100, budgets:[], expensesByCategory:[
+        {categoryId:"c", categoryName:"Almoço", parentId:"p", parentName:"Alimentação", amountMinor:300},
+        {categoryId:"p", categoryName:"Alimentação", parentId:null, parentName:null, amountMinor:100},
+        {categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:100}
+      ]
+    })};
+    const list = catalog[url.slice(5)];
+    return list ? {ok:true, json:async () => list} : {ok:false, status:503};
+  }});
+  const get = id => document.getElementById(id);
+  get("month").value = "2026-12";
+  const refresh = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
+  const choose = (id, value) => { get(id).value = value; get(id).listeners.change(); };
+  return {app, get, choose, refresh, catalog};
+}
+
+test("category and child names containing slashes or quotes cannot collapse into one option", async () => {
+  const {get, choose, refresh, catalog} = monthlyFilters();
+  catalog.categories = [
+    {id:"p",name:"Casa",parentId:null}, {id:"c",name:"Obras / Materiais",parentId:"p"},
+    {id:"other",name:"Casa / Obras",parentId:null}, {id:"child",name:"Materiais",parentId:"other"},
+    {id:"q",name:'"Obras / Materiais" em "Casa"',parentId:null},
+    {id:"root",name:"Casa / Obras / Materiais",parentId:null}
+  ];
+  await refresh();
+  const filter = get("filter-category");
+  const selector = get("transaction-list").children[0].children[1].children[2];
+  for (const select of [filter, selector]) {
+    const labels = select.children.map(option => option.textContent);
+    assert.equal(new Set(labels).size, labels.length);
+    assert.match(select.children.find(o => o.value === "c").textContent, /"Obras \/ Materiais" em "Casa"/);
+    assert.match(select.children.find(o => o.value === "child").textContent, /"Materiais" em "Casa \/ Obras"/);
+  }
+  choose("filter-category", "c");
+  assert.equal(get("count").textContent, "4 de 6 itens");
+  choose("filter-category", "child");
+  assert.equal(get("transaction-list").children.length, 0);
+});
+
+test("assignment controls never reuse the previous catalog while a monthly refresh is pending", async () => {
+  const {get, refresh, catalog} = monthlyFilters();
+  const categories = catalog.categories, accounts = catalog.accounts;
+  const choices = () => get("transaction-list").children[0].children[1].children.slice(2,4);
+  await refresh();
+  assert.ok(choices().every(field => !field.disabled));
+  let finishCategories, finishAccounts;
+  catalog.categories = new Promise(resolve => { finishCategories = resolve; });
+  catalog.accounts = new Promise(resolve => { finishAccounts = resolve; });
+  await refresh();
+  assert.ok(choices().every(field => field.disabled && field.children.length === 1));
+  finishCategories(categories);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(choices()[0].disabled, false);
+  assert.equal(choices()[1].disabled, true);
+  finishAccounts([{...accounts[0],name:"Nome atualizado"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(choices()[1].disabled, false);
+  assert.ok(choices()[1].children.some(o => o.textContent.includes("Nome atualizado")));
+});
+
+test("Portuguese search treats accents and composed text alike without changing the input", async () => {
+  const {get, refresh} = monthlyFilters();
+  await refresh();
+  for (const query of ["cafe", "  CAFe\u0301 ", "súço"]) {
+    get("search-transactions").value = query;
+    get("search-transactions").listeners.input();
+    assert.equal(get("count").textContent, query === "súço" ? "2 de 6 itens" : "4 de 6 itens");
+    assert.equal(get("search-transactions").value, query);
+  }
+});
+
+test("combines exact account and category filters with type and description, and clears all four", async () => {
+  const {get, choose, refresh} = monthlyFilters();
+  await refresh();
+  assert.equal(get("filter-category").children.find(o => o.value === "c").textContent, "Subcategoria · Alimentação / Almoço");
+  choose("filter-account", "a");
+  choose("filter-category", "c");
+  choose("filter-kind", "EXPENSE");
+  get("search-transactions").value = "CAFÉ";
+  get("search-transactions").listeners.input();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  choose("filter-account", "none");
+  choose("filter-category", "none");
+  assert.equal(get("no-matches").hidden, false);
+  get("search-transactions").value = "";
+  get("search-transactions").listeners.input();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  assert.equal(get("expenses").textContent, "R$ 5,00");
+  get("clear-filters").listeners.click();
+  assert.equal(get("count").textContent, "6 itens");
+  assert.equal(get("no-matches").hidden, true);
+});
+
+test("lost catalogs, pending writes, new months and logout invalidate the corresponding filters", async () => {
+  const {app, get, choose, refresh, catalog} = monthlyFilters();
+  await refresh();
+  choose("filter-account", "a");
+  choose("filter-category", "c");
+  catalog.accounts = null;
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  assert.equal(get("filter-account").value, "");
+  assert.equal(get("filter-category").value, "c");
+  assert.equal(get("count").textContent, "4 de 6 itens");
+  get("month").value = "2027-01";
+  await refresh();
+  assert.equal(get("filter-category").value, "");
+  choose("filter-category", "p");
+  app.pending();
+  assert.equal(get("filter-category").disabled, true);
+  assert.equal(get("transaction-list").children.length, 0);
+  await refresh();
+  app.logout();
+  assert.equal(get("filter-category").children.some(o => o.textContent.includes("Almoço")), false);
+});
+
+test("filters wait for fresh names and restore valid choices after a write without ambiguous labels", async () => {
+  const {app, get, choose, refresh, catalog} = monthlyFilters();
+  const [wallet] = catalog.accounts;
+  catalog.categories[1].name = "Não categorizado";
+  await refresh();
+  choose("filter-account", "a");
+  choose("filter-category", "p");
+  app.pending();
+  let finish;
+  catalog.accounts = new Promise(resolve => { finish = resolve; });
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  assert.equal(get("filter-account").children.some(o => o.textContent.includes("Carteira")), false);
+  assert.equal(get("filter-category").value, "p");
+  finish([{...wallet, name:"Sem conta informada"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("filter-account").value, "a");
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  for (const id of ["filter-account", "filter-category"]) {
+    const labels = get(id).children.map(option => option.textContent);
+    assert.equal(new Set(labels).size, labels.length);
+  }
+  catalog.accounts = new Promise(resolve => { finish = resolve; });
+  await refresh();
+  assert.equal(get("filter-account").disabled, true);
+  get("clear-filters").listeners.click();
+  finish([wallet]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("count").textContent, "6 itens");
 });
 
 test("category selection sends the displayed revision and reloads the list", async () => {

@@ -42,10 +42,10 @@ public record MonthlyTotals(YearMonth month, Currency currency, long expensesMin
             if (entry.status() != Transaction.Status.CONFIRMED) {
                 continue;
             }
-            switch (entry.kind()) {
-                case EXPENSE, CARD_PURCHASE -> expenses = Math.addExact(expenses, entry.amountMinor());
-                case INCOME -> income = Math.addExact(income, entry.amountMinor());
-                case OWN_TRANSFER, INVOICE_PAYMENT, INVESTMENT_MOVEMENT -> { }
+            if (entry.kind().isExpense()) {
+                expenses = Math.addExact(expenses, entry.amountMinor());
+            } else if (entry.kind() == Transaction.Kind.INCOME) {
+                income = Math.addExact(income, entry.amountMinor());
             }
         }
         return new MonthlyTotals(month, currency, expenses, income);

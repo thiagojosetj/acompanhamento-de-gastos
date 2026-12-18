@@ -120,6 +120,16 @@ O estorno reduz o gasto na sua própria data, não é receita e pode produzir ga
 
 A criação e o desfazimento usam recibos e cancelamento transacionais do ledger; o compromisso no navegador usa a chave HMAC por dono descrita em V25, com domínio separado para estornos e sem dados financeiros em texto no armazenamento local. Chave, backup, sessão, rotação e escopo entre abas seguem os limites descritos acima; operações legadas de outros domínios mantêm seus próprios limites.
 
+## Gastos líquidos por conta e carteira
+
+As representações de diagnóstico (`toString`) do resumo mensal, dos lançamentos, estornos, grupos de conta e categoria, rótulos de conta e orçamentos omitem os dados dos registros. A resposta JSON autenticada continua expondo os campos funcionais ao titular. O identificador da conta usado para calcular o estorno permanece interno ao relatório.
+
+O resumo mensal de `GET /api/transactions` inclui `expensesByAccount`. Cada grupo informa `accountId`, `accountName`, `accountKind` (`ACCOUNT` ou `WALLET`) e `amountMinor` em centavos inteiros na moeda do resumo (BRL). Os três campos de identificação são nulos juntos para o grupo sem conta atribuída. Uma conta referenciada que não possa ser lida impede concluir o resumo.
+
+Entram despesas e compras confirmadas na data do lançamento, menos estornos ativos na data do estorno. Mesmo em meses diferentes, o estorno usa a conta do lançamento original do mesmo dono. A conta do original fica bloqueada enquanto o estorno estiver ativo. O nome e o tipo vêm do cadastro atual na mesma leitura `REPEATABLE READ` que gera os totais. Nenhum saldo é calculado ou alterado.
+
+Grupos com gasto e estorno que se compensam mantêm o valor zero. Um grupo pode ser negativo. Sem despesas, compras ou estornos ativos, a lista fica vazia. Os valores seguem o contrato numérico do resumo mensal. Clientes JavaScript devem recusar inteiros fora da faixa segura e conferir a soma dos grupos em `BigInt` contra `expensesMinor`.
+
 ## Evolução mensal de registros manuais
 
 O relatório aceita início e fim inclusivos, no formato `AAAA-MM`, entre os anos 0001 e 9998, com no máximo 12 meses. Para cada mês usa um único snapshot REPEATABLE READ do proprietário e a mesma regra do resumo mensal: despesas e compras no cartão menos estornos ativos na data do estorno, inclusive resultado negativo; receitas separadas. Transferências, pagamentos de fatura, investimentos, previsões, faturas e parcelas não são somados como gasto ou receita. Estornos desfeitos não afetam os totais.
