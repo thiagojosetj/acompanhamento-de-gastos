@@ -45,6 +45,12 @@ Quando nenhuma categoria corresponde ao filtro, a tela oferece a volta à lista 
 
 Se o servidor rejeitar uma alteração de limite e confirmar o cancelamento, a tela consulta de novo o mês selecionado. Quando a resposta continua incerta, o painel mantém os valores ocultos e indica como recuperar a operação.
 
+### Rascunho de recorrência
+
+Ao preencher qualquer campo de uma nova recorrência, inclusive apenas o tipo, a pessoa pode concluir o cadastro ou escolher “Descartar rascunho”. Tentar editar outra regra mantém os campos e mostra essa orientação. Ativar ou desativar uma regra salva somente a mudança daquela regra. O rascunho permanece no formulário da sessão atual.
+
+Durante uma criação sem confirmação, o painel bloqueia o descarte até que o resultado seja esclarecido. Se a lista confirmar a criação anterior, o formulário só é limpo quando ainda corresponde ao que foi enviado. O painel leva em conta o texto digitado. Mesmo um espaço ao fim do nome, a edição dos centavos ou um último mês incompleto preservam o rascunho. Uma criação ou edição confirmada limpa o próprio formulário. Sair encerra a sessão e limpa os campos.
+
 ### Navegação e saldos
 
 O menu do painel leva diretamente aos lançamentos, à evolução, ao orçamento e às faturas. As demais seções ficam em “Mais seções”. Escape fecha essa lista e devolve o foco ao controle. O rodapé permite voltar aos atalhos.

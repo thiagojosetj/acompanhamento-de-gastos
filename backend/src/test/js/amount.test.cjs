@@ -820,6 +820,118 @@ test("a definitely rejected new installment creation permits correction", async 
   assert.equal(posts, 2);
 });
 
+async function recurrencePanel(active = true, save = () => ({ok: true, status: 204})) {
+  const writes = [];
+  const rule = {id: "rent", requestId: "rent-key", name: "Aluguel", kind: "EXPENSE", amountMinor: 1000,
+    day: 31, startMonth: "2024-01", endMonth: null, active, revision: 7, forecastDate: active ? "2026-12-31" : null};
+  const {app, document} = ledgerSessionApp(async (url, options) => {
+    if (url.startsWith("/api/recurrences?")) {
+      return {ok: true, json: async () => ({month: "2026-12", currency: "BRL", rules: [rule]})};
+    }
+    if (url.startsWith("/api/recurrences")) {
+      writes.push({url, method: options.method, body: JSON.parse(options.body)});
+      return save();
+    }
+    return {ok: false, status: 503};
+  });
+  const get = name => document.getElementById("recurrence-" + name);
+  const initial = {name: "", kind: "EXPENSE", amount: "", day: "", start: "", end: ""};
+  const set = values => {
+    for (const [name, value] of Object.entries(values)) get(name).value = value;
+  };
+  get("form").reset = () => set(initial);
+  get("form").reset();
+  get("cancel").hidden = true;
+  const read = () => Object.fromEntries(Object.keys(initial).map(name => [name, get(name).value]));
+  const refresh = () => get("refresh").listeners.click();
+  await refresh();
+  const action = index => get("list").children[0].children[index].listeners.click();
+  return {get, set, read, initial, writes, refresh, edit: () => action(1), toggle: () => action(2),
+    submit: () => get("form").listeners.submit({preventDefault() {}}), logout: app.logout};
+}
+
+const recurrenceDraft = {name: "Novo rascunho", kind: "INCOME", amount: "12,34", day: "8", start: "2026-10", end: "2027-02"};
+
+for (const [field, value] of Object.entries(recurrenceDraft)) {
+  test("editing another rule preserves the recurrence draft field " + field, async () => {
+    const panel = await recurrencePanel();
+    panel.set({[field]: value});
+    panel.edit();
+    assert.deepEqual(panel.read(), {...panel.initial, [field]: value});
+    assert.match(panel.get("message").textContent, /rascunho/i);
+    assert.equal(panel.get("cancel").hidden, false);
+    assert.equal(panel.get("cancel").textContent, "Descartar rascunho");
+    assert.deepEqual(panel.writes, []);
+  });
+}
+
+for (const active of [true, false]) {
+  test("toggling a rule preserves the entire creation draft, initially active=" + active, async () => {
+    const panel = await recurrencePanel(active);
+    panel.set(recurrenceDraft);
+    await panel.toggle();
+    assert.deepEqual(panel.read(), recurrenceDraft);
+    assert.deepEqual(panel.writes, [{url: "/api/recurrences/rent", method: "PUT", body: {
+      name: "Aluguel", kind: "EXPENSE", amountMinor: 1000, day: 31, startMonth: "2024-01",
+      endMonth: null, active: !active, revision: 7
+    }}]);
+    assert.equal(panel.get("cancel").hidden, false);
+  });
+}
+
+test("discard is explicit and the form can still edit, cancel and submit a new recurrence", async () => {
+  const panel = await recurrencePanel();
+  panel.set(recurrenceDraft);
+  panel.get("form").listeners.input();
+  assert.equal(panel.get("cancel").hidden, false);
+  panel.get("cancel").listeners.click();
+  assert.deepEqual(panel.read(), panel.initial);
+  assert.equal(panel.get("cancel").hidden, true);
+  panel.edit();
+  assert.equal(panel.get("name").value, "Aluguel");
+  assert.equal(panel.get("cancel").textContent, "Cancelar edição");
+  panel.get("cancel").listeners.click();
+  panel.set(recurrenceDraft);
+  await panel.submit();
+  assert.deepEqual(panel.read(), panel.initial);
+  assert.equal(panel.writes.length, 1);
+  assert.equal(panel.writes[0].method, "POST");
+  assert.equal(panel.writes[0].body.name, recurrenceDraft.name);
+  assert.equal(panel.get("cancel").hidden, true);
+});
+
+test("a failed toggle keeps the draft, and logout clears it", async () => {
+  const panel = await recurrencePanel(true, () => { throw new Error("synthetic lost reply"); });
+  panel.set(recurrenceDraft);
+  await panel.toggle();
+  assert.deepEqual(panel.read(), recurrenceDraft);
+  assert.match(panel.get("message").textContent, /confirmar/);
+  panel.logout();
+  assert.deepEqual(panel.read(), panel.initial);
+  assert.equal(panel.get("cancel").hidden, true);
+});
+
+test("a pending recurrence submission cannot be discarded or silently turned into another edit", async () => {
+  const panel = await recurrencePanel(true, () => { throw new Error("synthetic lost reply"); });
+  panel.set(recurrenceDraft);
+  await panel.submit();
+  await panel.refresh();
+  panel.edit();
+  panel.get("cancel").listeners.click();
+  assert.deepEqual(panel.read(), recurrenceDraft);
+  assert.equal(panel.get("cancel").hidden, true);
+  assert.match(panel.get("message").textContent, /confirmar|confira/i);
+  assert.equal(panel.writes.length, 1);
+});
+
+test("an incomplete numeric field is protected even when the browser exposes an empty value", async () => {
+  const panel = await recurrencePanel();
+  panel.get("day").validity = {badInput: true};
+  panel.edit();
+  assert.equal(panel.get("name").value, "");
+  assert.match(panel.get("message").textContent, /rascunho/i);
+});
+
 test("recurrence toggle preserves an unfinished edit", async () => {
   const controls = new Map();
   function element() {
@@ -844,7 +956,7 @@ test("recurrence toggle preserves an unfinished edit", async () => {
   assert.match(fakeDocument.getElementById("recurrence-message").textContent, /Salve ou cancele/);
 });
 
-for (const changed of [false, true]) test(`confirming an uncertain recurrence creation ${changed ? "preserves changed input" : "clears unchanged input"}`, async () => {
+for (const change of ["unchanged", "new name", "incomplete end month", "partial cents", "space after name"]) test(`confirming an uncertain recurrence creation with ${change}`, async () => {
   const controls = new Map();
   function element() {
     return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; },
@@ -871,10 +983,16 @@ for (const changed of [false, true]) test(`confirming an uncertain recurrence cr
   const isolated = testContext({document: fakeDocument, URLSearchParams, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}});
   const {write, load} = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;({write: writeRecurrence, load: loadRecurrences})", isolated);
   await write(null, {name: "Aluguel", kind: "EXPENSE", amountMinor: 1000, day: 31, startMonth: "2024-01", endMonth: null});
-  if (changed) fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
+  if (change === "new name") fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
+  if (change === "partial cents") fakeDocument.getElementById("recurrence-amount").value = "10,0";
+  if (change === "space after name") fakeDocument.getElementById("recurrence-name").value = "Aluguel ";
+  if (change === "incomplete end month") fakeDocument.getElementById("recurrence-end").validity = {badInput:true};
+  const snapshot = Object.keys(fieldValues).map(id => fakeDocument.getElementById(id).value);
   await load("2024-02");
-  assert.equal(fakeDocument.getElementById("recurrence-name").value, changed ? "Outra ideia" : "");
-  assert.equal(resetCount, changed ? 0 : 1);
+  assert.equal(resetCount, change === "unchanged" ? 1 : 0);
+  const expected = change === "unchanged" ? snapshot.map(() => "") : snapshot;
+  assert.deepEqual(Object.keys(fieldValues).map(id => fakeDocument.getElementById(id).value), expected);
+  assert.equal(fakeDocument.getElementById("recurrence-cancel").hidden, change === "unchanged");
   assert.match(fakeDocument.getElementById("recurrence-message").textContent, /confirmada/);
 });
 

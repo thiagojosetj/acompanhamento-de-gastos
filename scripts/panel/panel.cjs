@@ -276,6 +276,52 @@ async function checkGuide(page) {
   assert.equal(await page.locator("#transaction-list > li").count(), 5);
 }
 
+async function checkRecurrenceDraft(page) {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await page.fill("#recurrence-name", "Aluguel fictício");
+  await page.fill("#recurrence-amount", "10,00");
+  await page.fill("#recurrence-day", "7");
+  await page.fill("#recurrence-start", "2026-01");
+  await page.click("#recurrence-submit");
+  const action = verb => page.getByRole("button", { name: verb + " recorrência Aluguel fictício", exact: true });
+  await action("Editar").waitFor();
+  assert.equal(await page.inputValue("#recurrence-name"), "");
+
+  const draft = { name: "Nova regra fictícia", kind: "INCOME", amount: "12,34", day: "8",
+    start: "2026-06", end: "2026-12" };
+  for (const [field, value] of Object.entries(draft)) {
+    if (field === "kind") await page.selectOption("#recurrence-kind", value);
+    else await page.fill("#recurrence-" + field, value);
+  }
+  async function assertDraft() {
+    for (const [field, value] of Object.entries(draft)) {
+      assert.equal(await page.inputValue("#recurrence-" + field), value);
+    }
+    await expectValue(page, "#recurrence-cancel", "Descartar rascunho");
+    assert.ok(await page.isVisible("#recurrence-cancel"));
+    await checkWidth(page);
+  }
+  await action("Editar").click();
+  await expectText(page, "#recurrence-message", "rascunho");
+  await assertDraft();
+  await action("Desativar").click();
+  await action("Ativar").waitFor();
+  await assertDraft();
+  await action("Ativar").click();
+  await action("Desativar").waitFor();
+  await assertDraft();
+  assert.equal(await page.locator("#recurrence-list > li").count(), 1);
+
+  await page.click("#recurrence-cancel");
+  assert.equal(await page.inputValue("#recurrence-name"), "");
+  await action("Editar").click();
+  assert.equal(await page.inputValue("#recurrence-name"), "Aluguel fictício");
+  await expectValue(page, "#recurrence-cancel", "Cancelar edição");
+  await page.click("#recurrence-cancel");
+  assert.ok(await page.isHidden("#recurrence-cancel"));
+  await page.fill("#recurrence-name", "Rascunho antes da saída");
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -300,7 +346,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkCsv, checkGuide]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkCsv, checkGuide, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }
@@ -310,6 +356,8 @@ async function run() {
       assert.equal(await page.locator("#" + id + " > li").count(), 0);
     }
     assert.equal(await page.inputValue("#csv-input"), "");
+    assert.equal(await page.inputValue("#recurrence-name"), "");
+    assert.equal(await page.locator("#recurrence-list > li").count(), 0);
     assert.deepEqual(errors, []);
     console.log("Painel e saída conferidos em sessão descartável.");
   } finally {

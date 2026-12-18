@@ -1,5 +1,23 @@
 # Estado vivo
 
+## Rascunhos de recorrências em 18/12/2026
+
+O [PR #17](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/17) entrou na `main` em [`a4ca7c5`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/a4ca7c52c1f857c57cc8bcf05b2fe120d9ed3e50). Dois agentes revisaram `7af2c08` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50314273238) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-44 foi concluída no Jira.
+
+A [GAST-45](https://tjprojects.atlassian.net/browse/GAST-45) mantém os campos de uma recorrência nova quando se tenta editar, ativar ou desativar outra. O botão “Descartar rascunho” limpa os campos por escolha explícita. Ao editar uma regra existente, o botão passa a se chamar “Cancelar edição”. Uma tentativa de criação incerta continua protegida até confirmação.
+
+Onze casos falharam antes da alteração. Os 12 testes iniciais cobrem os seis campos, inclusive valores parciais, mudanças de estado da regra, descarte, cancelamento e saída. Em 320 px, o ensaio cria uma regra, protege o rascunho da próxima, desativa e reativa a primeira e confere todos os campos antes do descarte.
+
+Na revisão do [PR #18](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/18), os dois agentes identificaram um mês final incompleto que a confirmação tardia poderia apagar. Um teste adicional reproduziu a limpeza indevida em `3271791`. O formulário agora distingue mês incompleto de mês vazio e mantém o rascunho. A verificação usa o estado de entrada inválida do controle simulado no Node. Dois testes adicionais reproduziram o descarte de texto que ainda representava o mesmo valor, seja um espaço no fim do nome ou uma casa decimal em edição. A confirmação tardia verifica os campos originais antes de limpá-los.
+
+O comando `python scripts/panel/verify.py` foi repetido na versão corrigida com Edge e PostgreSQL descartável. O ensaio confirmou a saída e a remoção do banco.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 245 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 130 sobreviveram, 34 ficaram sem cobertura. Uma mutação excedeu o tempo.
+
+A mutação que excedeu o tempo alterava o limite de 50 mil movimentos em `MeuPluggySyntheticClient.transactions`. Na repetição isolada das 127 mutações da classe, ela sobreviveu, como na base do PR. A contagem conjunta de contas e movimentos já interrompe a leitura após 10 mil itens. Os totais da execução completa foram preservados.
+
+Para continuar neste chat, confira a GAST-45 e a branch `codex/rascunhos-de-recorrencias`. Verifique a revisão por agentes e a CI da ponta do PR antes de integrar na `main`. Depois, confira a revisão usada ao continuar editando uma meta na GAST-46. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Leitura de respostas locais em 18/12/2026
 
 O [PR #16](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/16) entrou na `main` em [`c46b693`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/c46b6932978eb595c5496c2e968c5d6287d677ab). Dois agentes revisaram `ecdfc12` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50305341605) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-43 foi concluída no Jira.
