@@ -1,5 +1,21 @@
 # Estado vivo
 
+## Limites de contas e categorias em 18/12/2026
+
+O [PR #14](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/14) entrou na `main` em [`a9dd530`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/a9dd530cfbe9d6bedbdf6e3bdf1cd879373231cc). Três agentes revisaram `c82eb42` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50210401478) passou. Os pais do merge conferem e a árvore é idêntica à da versão revisada. No Jira, as tarefas GAST-24 a GAST-41 estão concluídas.
+
+A [GAST-42](https://tjprojects.atlassian.net/browse/GAST-42) cobre os limites de entrada das contas e categorias. Os testes verificam nomes de 80 e 81 caracteres, espaços externos, nomes ausentes ou em branco e a renomeação de uma categoria inexistente. Para o saldo manual, conferem os dois extremos de valor, as datas de 0001 a 9998 e os valores imediatamente fora desses limites.
+
+Uma implementação de teste registra os argumentos que os controladores enviam ao JDBC. As entradas inválidas devem ser rejeitadas antes de qualquer gravação. Os testes de integração continuam responsáveis pela confirmação no PostgreSQL.
+
+Os 19 casos de `LedgerInputBoundaryTest` passaram com `mvn -B -f backend/pom.xml -Dtest=LedgerInputBoundaryTest test`. Em uma cópia temporária, mudei as seis comparações para rejeitar as extremidades válidas. Exatamente seis testes acusaram a regressão, dois para os nomes, dois para o saldo e dois para o ano. A cópia foi descartada e o código de produção permaneceu intacto.
+
+No comparativo com `a9dd530`, as 35 mutações de `CategoryController.validName`, `CategoryController.rename`, `AccountController.validate` e `AccountController.updateBalance` foram detectadas. Antes, 24 eram detectadas, seis sobreviviam e cinco excediam o tempo. A classe nova detectou 33 das 35 nesta execução. A comparação se restringe a esses métodos.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 474 testes Java e 230 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.835 foram detectadas, 144 sobreviveram, 40 ficaram sem cobertura e 2 excederam o tempo.
+
+Para continuar neste chat, confira o estado de `codex/testes-de-categorias` na `main` e a GAST-42 no Jira. Prossiga com os testes de entrada JSON da GAST-43 em `codex/testes-de-operacoes-json`. Confira o resultado local, a revisão por agentes e a CI de cada PR antes de integrar. Preserve a cópia principal e não ative a fila nem a agenda. GAST-3 e GAST-5 permanecem em Testes até o aceite do titular.
+
 ## Conferência do painel e do guia em 17/12/2026
 
 A revisão do PR encontrou dois problemas. A tela agora volta a consultar o mês quando o servidor rejeita a alteração de um limite e confirma o cancelamento. Se o resultado ainda for incerto, o painel mantém os valores ocultos até a recuperação da operação. O link “Conferir cálculo” ganhou contorno branco ao receber foco sobre o cartão escuro. Os dois testes de regressão falharam antes das correções e passaram depois.
