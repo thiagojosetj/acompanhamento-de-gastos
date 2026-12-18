@@ -262,6 +262,10 @@ async function checkGoalDraft(page) {
   await page.fill("#goal-target", "45,00");
   await page.click("#goal-submit");
   await edit("Reserva fictícia").waitFor();
+  await page.fill("#goal-target", "45,0");
+  await page.click("#goal-submit");
+  await expectText(page, "#goal-status", "Altere os dados");
+  assert.equal(await edit("Reserva fictícia").count(), 1);
   await page.click("#goal-cancel-edit");
   await edit("Reserva fictícia").click();
   const endpoint = host + "/api/ledger-operations/*/goal";

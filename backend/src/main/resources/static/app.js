@@ -145,6 +145,7 @@ function formatBigCents(cents) {
 
 let goalVersion = 0, editingGoal = null, goalCreateReady = true;
 let goalNotice = "";
+let confirmedGoalCreation = null;
 const goalFields = ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"];
 let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
 let transferVersion = 0;
@@ -160,7 +161,7 @@ function showLogin() {
   categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
   byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
   clearGoals(""); editingGoal = null; goalCreateReady = true;
-  pendingLedgerForm = null; goalNotice = "";
+  pendingLedgerForm = null; goalNotice = ""; confirmedGoalCreation = null;
   for (const id of goalFields) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
   clearEvolution(""); selectEvolutionSpan(1);
@@ -800,6 +801,12 @@ function clearMonth(message, dueCount = "A confirmar") {
   clearBudgets(message ?? "Carregando orçamento…");
 }
 
+// Another tab may settle more than one operation before this tab refreshes.
+// Check the shared operation first and still reconcile this form's own receipt.
+function pendingLedgerOperation(key) {
+  return localStorage.getItem(key) || ledgerExternalResolved || pendingLedgerForm?.operation;
+}
+
 async function loadMonth() {
   const month = byId("month").value;
   if (monthIndex(month) === null) {
@@ -826,7 +833,7 @@ async function loadMonth() {
     }
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
-    const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
+    const pending = pendingLedgerOperation(ledgerKey);
     if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE|CATEGORY_CREATE|CATEGORY_RENAME|CATEGORY_DELETE|CATEGORY_PARENT):[0-9a-f-]{36}:[0-9a-f]{96}|BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+))$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     byId("category-recovery").hidden = !(pending && /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending));
@@ -845,9 +852,8 @@ async function loadMonth() {
         if (result.status === "APPLIED" && result.action !== pending.split(":")[0]) {
           let cleared = false;
           await navigator.locks.request("gastos-ledger-operation", async () => {
-            const stored = localStorage.getItem(ledgerKey);
-            if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
-            if (stored === pending) localStorage.removeItem(ledgerKey);
+            if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
+            if (localStorage.getItem(ledgerKey) === pending) localStorage.removeItem(ledgerKey);
             if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
             resolvePendingForms(pending, "MISMATCH");
             cleared = true;
@@ -873,10 +879,9 @@ async function loadMonth() {
         if (result.status === "APPLIED" && result.action === "REFUND_CREATE") { refundAmountTouched = false; refundConfirmedNotice = true; }
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
-          const stored = localStorage.getItem(ledgerKey);
-          if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
+          if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
           if (sameForm) { try { if (result.action === "CREATE" && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) byId("account-name").value = ""; } catch (error) { /* Preserve changed input. */ } }
-          if (stored === pending) localStorage.removeItem(ledgerKey);
+          if (localStorage.getItem(ledgerKey) === pending) localStorage.removeItem(ledgerKey);
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
           resolvePendingForms(pending, result.status);
           cleared = true;
@@ -888,7 +893,11 @@ async function loadMonth() {
         return;
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
-      if ((localStorage.getItem(ledgerKey) || ledgerExternalResolved) !== pending) return loadMonth();
+      if (pendingLedgerOperation(ledgerKey) !== pending) return loadMonth();
+      if (localStorage.getItem(ledgerKey) !== pending) {
+        byId("ledger-cancel-pending").hidden = true;
+        throw new Error("Recibo ainda indisponível. Atualize o mês para tentar novamente.");
+      }
       showApp();
       hideLedgerUntilResolved();
       clearEvolution("Evolução indisponível até confirmar a operação e atualizar o mês.");
@@ -2502,6 +2511,9 @@ async function writeLedgerOperation(action, payload, {onRejected, validatePendin
     const storageKey = `gastos-ledger-operation:${owner}`;
     let previous;
     try { previous = localStorage.getItem(storageKey); } catch (error) { throw new Error("Não foi possível acessar a chave de segurança."); }
+    if (pendingLedgerForm && pendingLedgerForm.operation !== previous) {
+      throw new Error("Atualize o mês para conferir a operação anterior.");
+    }
     validatePending?.(previous);
     if (previous && !previous.startsWith(`${action}:`)) throw new Error("Resolva a operação anterior antes de continuar.");
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
@@ -2912,6 +2924,7 @@ function applyGoalConfirmation(edit, payload, fields) {
     // An incomplete field also belongs to the next draft.
   }
   if (creating) {
+    confirmedGoalCreation = JSON.stringify(payload);
     goalCreateReady = !unchanged;
   } else if (unchanged && fields === inputSnapshot(goalFields)) {
     clearGoalForm();
@@ -2963,8 +2976,13 @@ for (const id of goalFields) {
 byId("goal-cancel-edit").addEventListener("click", clearGoalForm);
 byId("goal-form").addEventListener("submit", async event => {
   event.preventDefault();
-  try { if (!editingGoal && !goalCreateReady) throw new Error("Altere os dados antes de adicionar outra meta."); await saveGoal(goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false)); }
-  catch (error) { byId("goal-status").textContent = error.message; }
+  try {
+    const payload = goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false);
+    if (!editingGoal && (!goalCreateReady || JSON.stringify(payload) === confirmedGoalCreation)) {
+      throw new Error("Altere os dados antes de adicionar outra meta.");
+    }
+    await saveGoal(payload);
+  } catch (error) { byId("goal-status").textContent = error.message; }
 });
 
 function clearGoalHistory() {

@@ -29,7 +29,7 @@ A pasta temporária de módulos pode ser reutilizada. O programa não solicita n
 ## O que é conferido
 
 - Em 360 px, dois titulares fictícios ficam separados. A navegação por teclado exibe o foco no mês. O teste usa filtros individuais e combinados de texto, tipo, conta e categoria, inclusive nomes com barras e lançamentos sem vínculo.
-- Em 320 px, o teste atrasa a confirmação de uma meta enquanto a pessoa troca o nome e apaga temporariamente o alvo. A edição seguinte precisa gravar o novo valor. Um conflito simulado seguido de cancelamento confirmado mantém os campos para conferência.
+- Em 320 px, alterar a formatação do valor de uma meta já confirmada deve manter uma única meta na lista. O teste atrasa a confirmação de uma edição enquanto a pessoa troca o nome e apaga temporariamente o alvo. A edição seguinte precisa gravar o novo valor. Um conflito simulado seguido de cancelamento confirmado mantém os campos para conferência.
 - A mudança de dezembro para janeiro atrasa a resposta da lista de contas. As atribuições aguardam o catálogo atual. O estorno de janeiro reduz o gasto da conta da compra de dezembro.
 - Em 360 e 1.280 px, o relatório de três meses distingue o mês sem registros. A tela separa saldo informado, vencimentos sem total, composição dos gastos e limites por categoria. O teste verifica o foco claro sobre o cartão escuro e simula um conflito ao remover um limite. Confere a recarga após rejeição definitiva e a recuperação manual se a resposta de cancelamento também falhar.
 - Em 320 px, o teste edita o CSV enquanto a confirmação anterior está em andamento. Confere reimportação, conflito e o [exemplo do README](../README.md#exemplo-de-um-mês), inclusive os valores exatos do mês.

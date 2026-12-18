@@ -4089,8 +4089,9 @@ test("submitting the evolution form prevents navigation and validates the period
 async function goalDraftPanel(revision = "0", cancelConfirmed = true) {
   const original = {id:"10000000-0000-4000-8000-000000000001", name:"Original", targetMinor:"100", deadline:null,
     progressMinor:null, progressDate:null, archived:false, revision, currency:"BRL"};
-  const pending = [], writes = [];
-  let current = original, receipt = null, lists = 0;
+  const pending = [], writes = [], reads = [], receipts = new Map();
+  let current = original, receipt = null, lists = 0, noWrite = false;
+  const goalStorageListeners = [];
   const {document, app, storage} = ledgerSessionApp(async (url, options) => {
     if (url === "/api/goals") {
       lists++;
@@ -4102,11 +4103,21 @@ async function goalDraftPanel(revision = "0", cancelConfirmed = true) {
     }
     if (url.endsWith("/goal") && options.method === "PUT") {
       writes.push(JSON.parse(options.body));
+      if (noWrite) return {ok:false, status:503};
       return new Promise((resolve, reject) => pending.push({resolve, reject}));
     }
     if (url.endsWith("/cancel")) return {ok:cancelConfirmed, status:cancelConfirmed ? 204 : 409};
-    if (url.startsWith("/api/ledger-operations/") && receipt) return {ok:true, json:async () => receipt};
+    if (url.startsWith("/api/ledger-operations/")) {
+      const id = url.split("/").at(-1);
+      reads.push(id);
+      const result = receipts.get(id) || receipt;
+      if (result?.missing) return {ok:false, status:404};
+      if (result) return {ok:true, json:async () => result};
+    }
     return {ok:false, status:503};
+  }, new Map(), {
+    window:{addEventListener(type, listener) { if (type === "storage") goalStorageListeners.push(listener); }},
+    crypto:{randomUUID:() => webcrypto.randomUUID()}
   });
   const get = name => document.getElementById("goal-" + name);
   get("form").reset = () => {
@@ -4131,7 +4142,22 @@ async function goalDraftPanel(revision = "0", cancelConfirmed = true) {
     await waitForTestCallback(() => lists > before && get("list").children.length === 1);
   };
   await refresh();
-  return {get, type, edit, submit, begin, writes, storage, refresh, logout:app.logout,
+  return {get, type, edit, submit, begin, writes, storage, refresh, reads, logout:app.logout,
+    reload:app.month, cancel:document.getElementById("ledger-cancel-pending"),
+    async expectNoWrite() {
+      const before = writes.length;
+      noWrite = true;
+      try { await submit(); } finally { noWrite = false; }
+      assert.equal(writes.length, before);
+    },
+    otherTab(newValue) {
+      const key = "gastos-ledger-operation:" + testOwnerToken;
+      const oldValue = storage.get(key) || null;
+      if (newValue) storage.set(key, newValue);
+      else storage.delete(key);
+      for (const listener of goalStorageListeners) listener({key, oldValue, newValue});
+    },
+    receiptFor: (id, value) => receipts.set(id, value),
     server: (name, next) => { current = {...original, name, revision:next}; },
     receipt: value => { receipt = value; }};
 }
@@ -4228,6 +4254,110 @@ test("formatting alone does not authorize a duplicate goal creation", async () =
   assert.equal(panel.writes.length, 1);
   assert.match(panel.get("status").textContent, /Altere/);
 });
+
+for (const viaReceipt of [false, true]) {
+  test("a late change event cannot repeat the same goal after " + (viaReceipt ? "a receipt" : "a response"), async () => {
+    const panel = await goalDraftPanel();
+    panel.type("name", "Primeira");
+    panel.type("target", "1,00");
+    const first = await panel.begin();
+    panel.type("target", "1,0");
+    if (viaReceipt) {
+      first.lose();
+      await first.done;
+      panel.receipt({status:"APPLIED", action:"GOAL_CREATE"});
+      await panel.refresh();
+    } else {
+      first.confirm();
+      await first.done;
+    }
+    panel.get("target").listeners.change();
+    await panel.expectNoWrite();
+    panel.type("name", "Primeira ");
+    await panel.expectNoWrite();
+    panel.type("target", "1,05");
+    const next = await panel.begin();
+    assert.equal(panel.writes[1].targetMinor, "105");
+    next.confirm();
+    await next.done;
+  });
+}
+
+for (const editing of [false, true]) {
+  for (const otherCleared of [false, true]) {
+    test("a lost goal " + (editing ? "edit" : "creation") + " keeps its receipt after another tab "
+      + (otherCleared ? "finishes" : "starts") + " a second operation", async () => {
+      const panel = await goalDraftPanel("7");
+      if (editing) panel.edit();
+      panel.type("name", "Segunda");
+      panel.type("target", "1,00");
+      const first = await panel.begin();
+      if (editing) panel.type("name", "Terceira");
+      first.lose();
+      await first.done;
+      const firstId = [...panel.storage.values()][0].split(":")[1];
+      const otherId = "00000000-0000-4000-8000-000000000051";
+      panel.receiptFor(firstId, {status:"APPLIED", action:editing ? "GOAL_UPDATE" : "GOAL_CREATE"});
+      panel.receiptFor(otherId, {status:"APPLIED", action:"GOAL_UPDATE"});
+      panel.otherTab(null);
+      panel.otherTab("GOAL_UPDATE:" + otherId + ":" + "a".repeat(96));
+      if (otherCleared) panel.otherTab(null);
+      panel.server("Outra aba", "9");
+      await panel.refresh();
+      assert.deepEqual(panel.reads.sort(), [firstId, otherId].sort());
+      assert.equal(panel.storage.size, 0);
+      if (editing) {
+        const second = await panel.begin();
+        assert.equal(panel.writes[1].revision, "8");
+        assert.equal(panel.writes[1].name, "Terceira");
+        second.confirm();
+        await second.done;
+      } else {
+        await panel.expectNoWrite();
+      }
+    });
+  }
+}
+
+test("a lost goal cannot be overwritten before the storage event arrives", async () => {
+  const panel = await goalDraftPanel();
+  panel.type("name", "Primeira");
+  panel.type("target", "1,00");
+  const first = await panel.begin();
+  first.lose();
+  await first.done;
+  panel.storage.clear();
+  await panel.expectNoWrite();
+  panel.receipt({status:"APPLIED", action:"GOAL_CREATE"});
+  await panel.refresh();
+  await panel.expectNoWrite();
+});
+
+for (const status of ["CANCELED", "APPLIED"]) {
+  test("a missing local goal receipt waits for recovery before " + status, async () => {
+    const panel = await goalDraftPanel("7");
+    panel.edit();
+    panel.type("name", "Segunda");
+    const first = await panel.begin();
+    panel.type("name", "Terceira");
+    first.lose();
+    await first.done;
+    const firstId = [...panel.storage.values()][0].split(":")[1];
+    panel.storage.clear();
+    panel.receiptFor(firstId, {missing:true});
+    await panel.reload();
+    assert.deepEqual(panel.reads, [firstId]);
+    assert.equal(panel.cancel.hidden, true);
+    assert.equal(panel.get("name").value, "Terceira");
+    await panel.expectNoWrite();
+    panel.receiptFor(firstId, {status, action:"GOAL_UPDATE"});
+    await panel.refresh();
+    const next = await panel.begin();
+    assert.equal(panel.writes[1].revision, status === "APPLIED" ? "8" : "7");
+    next.confirm();
+    await next.done;
+  });
+}
 
 test("a goal draft does not silently adopt a later revision saved in another tab", async () => {
   const panel = await goalDraftPanel();
