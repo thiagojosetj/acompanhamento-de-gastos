@@ -707,9 +707,12 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
   const session = sessionVersion, operation = Symbol("budget");
   pendingBudgetMutations.add(operation);
   clearBudgets("Confirmando orçamento…");
-  let ok;
+  let ok, rejected = false;
   try {
-    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
+    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision}, () => {
+      rejected = true;
+      byId("form-message").textContent = "Alteração do limite rejeitada.";
+    });
   } catch (error) {
     if (session === sessionVersion) clearBudgets(error.message || "Orçamento não confirmado.");
     return;
@@ -717,8 +720,16 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
     pendingBudgetMutations.delete(operation);
   }
   if (session !== sessionVersion) return;
-  if (ok) await loadMonth();
-  else clearBudgets("Resultado não confirmado. Atualize o mês ou cancele a operação pendente.");
+  if (!ok && !rejected) {
+    clearBudgets("Resultado não confirmado. Atualize o mês ou cancele a operação pendente.");
+    return;
+  }
+  const refresh = loadMonth();
+  const version = requestVersion;
+  await refresh;
+  if (rejected && session === sessionVersion && version === requestVersion && budgetRows && month === byId("month").value) {
+    byId("budget-status").textContent = "Alteração do limite rejeitada. Confira os valores atualizados.";
+  }
 }
 
 function renderMonthlyCategories(data, month) {

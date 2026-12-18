@@ -19,7 +19,7 @@ Layout responsivo, acessível, navegação simples, busca e filtros, revisão r�
 
 ### Legibilidade e teclado
 
-O mês de referência conserva o contorno de foco ao navegar pelo teclado. Em telas estreitas, o campo reserva espaço para o ano e o calendário. Os textos auxiliares, as datas da lista e o rótulo do mês usam tons mais escuros sobre fundos claros. A conferência em navegador mede o contraste nas telas de teste e a largura do painel. Avaliações com leitores de tela e aparelhos reais continuam pendentes.
+O mês de referência conserva o contorno de foco ao navegar pelo teclado. Sobre o cartão escuro, o link “Conferir cálculo” usa contorno branco. Em telas estreitas, o campo reserva espaço para o ano e o calendário. Os textos auxiliares, as datas da lista e o rótulo do mês usam tons mais escuros sobre fundos claros. A conferência em navegador mede o contraste nas telas de teste e a largura do painel. Avaliações com leitores de tela e aparelhos reais continuam pendentes.
 
 ### Filtros mensais do diário
 
@@ -42,6 +42,8 @@ Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima,
 Cada limite vale para os gastos diretos da categoria. Subcategorias são comparadas separadamente. Um limite de zero é atingido quando o gasto líquido é zero. Se os estornos superarem os gastos, a categoria fica abaixo de qualquer limite definido. A diferença é matemática e não representa saldo disponível. Um limite removido deixa a categoria sem limite.
 
 Quando nenhuma categoria corresponde ao filtro, a tela oferece a volta à lista completa. Se não houver categorias cadastradas, a tela orienta a criar uma. Mudar o mês, sair, iniciar uma operação de orçamento ou receber dados incompatíveis retira as comparações e ações anteriores. Uma inconsistência restrita ao orçamento preserva o diário e os outros resumos válidos.
+
+Se o servidor rejeitar uma alteração de limite e confirmar o cancelamento, a tela consulta de novo o mês selecionado. Quando a resposta continua incerta, o painel mantém os valores ocultos e indica como recuperar a operação.
 
 ### Navegação e saldos
 

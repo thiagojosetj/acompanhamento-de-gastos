@@ -1083,7 +1083,7 @@ test("budgets show zero separately from absent and use only the exact category",
   assert.equal(rows[1].children[2].hidden, false);
 });
 
-function budgetPanel() {
+function budgetPanel(put = () => ({ok:true})) {
   const budgets = [
     ["home", "Casa", 125, 0], ["water", "Água", 0, 2], ["bus", "Ônibus", 0, 3],
     ["refund", "Livros", 0, 1], ["free", "Lazer", null, null], ["removed", "Viagem", null, 4]
@@ -1104,7 +1104,10 @@ function budgetPanel() {
     fetch:async (url, options) => {
       requests.push(url);
       if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
-      if (options.method === "PUT") { writes.push({url, payload:JSON.parse(options.body)}); return {ok:true}; }
+      if (options.method === "PUT") {
+        writes.push({url, payload:options.body ? JSON.parse(options.body) : null});
+        return put(url);
+      }
       if (url === "/api/transactions?month=2026-12") return {ok:true, json:async () => data};
       return {ok:false, status:503};
     }
@@ -1181,6 +1184,31 @@ test("budget filters retain the original set and remove actions with their categ
     {month:"2026-12", categoryId:"removed", amountMinor:123, revision:4},
     {month:"2026-12", categoryId:"water", amountMinor:null, revision:2}
   ]);
+});
+
+test("a rejected budget removal refreshes the month only after a conclusive cancellation", async () => {
+  for (const canceled of [true, false]) {
+    const {app, get, choose, requests, writes} = budgetPanel(url => {
+      if (url.endsWith("/budget")) return {ok:false, status:409};
+      if (url.endsWith("/cancel")) return {ok:canceled, status:canceled ? 204 : 503};
+      return {ok:true, status:204};
+    });
+    await app.month();
+    choose("above");
+    await get("budget-list").children[0].children[2].listeners.click();
+    assert.equal(writes.filter(write => write.url.endsWith("/cancel")).length, 1);
+    assert.equal(requests.filter(url => url.startsWith("/api/transactions?")).length, canceled ? 2 : 1);
+    assert.equal(get("ledger-cancel-pending").hidden, canceled);
+    if (canceled) {
+      assert.equal(get("budget-list").children.length, 6);
+      assert.equal(get("expenses").textContent, "R$ 1,55");
+      assert.match(get("budget-status").textContent, /rejeitada/i);
+      assert.doesNotMatch(get("budget-status").textContent, /cancele/i);
+    } else {
+      assert.equal(get("budget-list").children.length, 0);
+      assert.match(get("budget-status").textContent, /não confirmado/i);
+    }
+  }
 });
 
 test("budget filters reject inconsistent or duplicate rows without hiding a valid journal and other reports", async () => {
@@ -3346,6 +3374,11 @@ test("refund selection distinguishes otherwise identical expenses and card purch
   }
 });
 
+test("the spending link has a light keyboard indicator on the dark card", () => {
+  const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
+  assert.match(styles, /\.main-card a:focus-visible\s*\{[^}]*outline-color:\s*#fff\b/);
+});
+
 test("the month selector preserves keyboard focus and readable reference text", () => {
   const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
   const rule = selector => styles.match(selector)?.[1] || "";
@@ -4093,10 +4126,22 @@ test("lost budget response keeps goal history unavailable, but a definite reject
     const controls=new Map();
     function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
     const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
-    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.endsWith("/budget-reservation"))return {ok:true,status:204}; if(typeof url==="string" && url.endsWith("/budget")){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} if(typeof url==="string" && url.endsWith("/cancel"))return {ok:true,status:204}; return new Promise(()=>{});};
+    let canceled = false;
+    const fetch = async url => {
+      if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
+      if (url.endsWith("/budget-reservation")) return {ok:true, status:204};
+      if (url.endsWith("/budget")) {
+        if (failure === "network") throw new Error("lost");
+        return {ok:false, status:409};
+      }
+      if (url.endsWith("/cancel")) { canceled = true; return {ok:true, status:204}; }
+      if (canceled && url.startsWith("/api/transactions?")) return {ok:false, status:503};
+      return new Promise(() => {});
+    };
     const isolated=testContext({document,fetch,console,URLSearchParams});
     const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({save:saveBudget,blocked:goalHistoryBlocked})",isolated);
     await app.save("2026-12","00000000-0000-4000-8000-000000000001",100,0);
+    assert.equal(canceled, failure === "rejection");
     assert.equal(app.blocked(),failure==="network",failure);
   }
 });
