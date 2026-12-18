@@ -921,6 +921,92 @@ test("category report renders hierarchy, uncategorized and rejects inconsistent 
   assert.throws(() => render([{...groups[0], amountMinor: Number.MAX_SAFE_INTEGER + 1}], 0));
 });
 
+function composedExpenses() {
+  const view = monthlyAccounts();
+  const {data, get} = view;
+  data.transactions = ["EXPENSE", "CARD_PURCHASE", "INCOME", "INVOICE_PAYMENT", "OWN_TRANSFER", "INVESTMENT_MOVEMENT"]
+    .map((kind, i) => ({id:"t"+i, kind, status:"CONFIRMED", description:"Teste", revision:0, date:"2026-12-17",
+      accountId:null, categoryId:null, amountMinor:i === 0 ? 510 : i === 1 ? 1010 : 500}));
+  data.incomeMinor = 500;
+  const refund = {id:"r1", originalId:"old", originalDescription:"Compra", originalDate:"2026-11-13",
+    originalAmountMinor:1400, originalKind:"CARD_PURCHASE", date:"2026-12-01", amountMinor:120, voided:false};
+  data.refunds = [refund, {...refund, id:"r2", voided:true}];
+  const values = () => ["direct","card","refunds","net"].map(field => get("composition-" + field).textContent);
+  return {...view, values};
+}
+
+test("expense composition reconciles direct and card spending with active refunds, independently of journal filters", async () => {
+  const {app, get, values} = composedExpenses();
+  await app.month();
+  get("composition-link").listeners.click();
+  assert.equal(get("expense-composition").open, true);
+  assert.equal(get("composition-values").hidden, false);
+  assert.deepEqual(values(), ["R$ 5,10", "R$ 10,10", "- R$ 1,20", "R$ 14,00"]);
+  get("filter-kind").value = "INVOICE_PAYMENT";
+  get("filter-kind").listeners.change();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  assert.deepEqual(values(), ["R$ 5,10", "R$ 10,10", "- R$ 1,20", "R$ 14,00"]);
+});
+
+test("expense composition distinguishes no activity, exact cancellation and net refunds across months", async () => {
+  const {app, data, get, values} = composedExpenses();
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  data.expensesByAccount = [];
+  data.transactions = data.transactions.slice(2);
+  data.refunds[0].voided = true;
+  await app.month();
+  assert.match(get("composition-status").textContent, /Nenhuma despesa/);
+  assert.equal(get("composition-values").hidden, true);
+  data.refunds[0].voided = false;
+  data.expensesMinor = -120;
+  data.expensesByCategory = [{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:-120}];
+  await app.month();
+  assert.deepEqual(values(), ["R$ 0,00", "R$ 0,00", "- R$ 1,20", "- R$ 1,20"]);
+  data.transactions.push({...data.transactions[0], id:"expense", amountMinor:120, kind:"EXPENSE"});
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  await app.month();
+  assert.equal(get("composition-values").hidden, false);
+  assert.deepEqual(values(), ["R$ 1,20", "R$ 0,00", "- R$ 1,20", "R$ 0,00"]);
+});
+
+test("incomplete, mismatched, duplicated or out-of-month events cannot explain a valid total", async () => {
+  const {app, data, get, values} = composedExpenses();
+  const [refund] = data.refunds;
+  for (const invalid of [undefined, [], [{...refund, date:"2026-11-30"}], [{...refund,amountMinor:60},{...refund,amountMinor:60}]]) {
+    data.refunds = [refund];
+    await app.month();
+    assert.equal(values()[3], "R$ 14,00");
+    data.refunds = invalid;
+    await app.month();
+    assert.equal(get("composition-values").hidden, true);
+    assert.match(get("composition-status").textContent, /indisponível/);
+    assert.deepEqual(values(), ["","","",""]);
+    assert.equal(get("expenses").textContent,"R$ 14,00");
+  }
+  data.refunds = [refund];
+  data.transactions[1].id = data.transactions[0].id;
+  await app.month();
+  assert.equal(get("composition-values").hidden, true);
+});
+
+test("expense composition clears on reference input, pending writes and sign out", async () => {
+  const {app, data, get, values} = composedExpenses();
+  data.refunds = [];
+  data.transactions[0].amountMinor = 390;
+  for (const invalidate of [() => get("month").listeners.input(), app.pending, app.logout]) {
+    await app.month();
+    get("composition-link").listeners.click();
+    assert.deepEqual(values(), ["R$ 3,90", "R$ 10,10", "R$ 0,00", "R$ 14,00"]);
+    invalidate();
+    assert.equal(get("composition-values").hidden, true);
+    assert.deepEqual(values(), ["","","",""]);
+  }
+  assert.equal(get("expense-composition").open, false);
+  assert.equal(get("composition-status").textContent, "");
+});
+
 function monthlyAccounts() {
   const wallet = {accountId:"wallet", accountName:"Viagem", accountKind:"WALLET", amountMinor:0};
   const bank = {accountId:"bank", accountName:"Dia a dia", accountKind:"ACCOUNT", amountMinor:1500};

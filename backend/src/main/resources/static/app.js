@@ -246,6 +246,8 @@ function showLogin() {
   byId("income").textContent = "—";
   byId("count").textContent = "—";
   clearAccountReport("");
+  clearComposition("");
+  byId("expense-composition").open = false;
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
@@ -481,6 +483,46 @@ function applyTransactionFilters() {
   renderTransactions(filtered);
 }
 
+function clearComposition(message) {
+  byId("composition-values").hidden = true;
+  for (const key of ["direct", "card", "refunds", "net"]) byId("composition-" + key).textContent = "";
+  byId("composition-status").textContent = message;
+}
+
+function renderComposition({month, transactions, refunds, expensesMinor}) {
+  const unavailable = () => clearComposition("Cálculo indisponível. Atualize o mês para conferir os registros.");
+  if (!Array.isArray(refunds) || !Array.isArray(transactions) || !Number.isSafeInteger(expensesMinor)) return unavailable();
+  const entries = new Set(), returns = new Set();
+  const valid = (row, ids) => {
+    if (!row || typeof row.id !== "string" || !row.id.trim() || ids.has(row.id)
+        || typeof row.date !== "string" || !validBalanceDate(row.date) || row.date.slice(0, 7) !== month
+        || !Number.isSafeInteger(row.amountMinor) || row.amountMinor < 1) return false;
+    ids.add(row.id);
+    return true;
+  };
+  let direct = 0n, card = 0n, reversed = 0n;
+  for (const row of transactions) {
+    if (!valid(row, entries) || row.status !== "CONFIRMED" || !Object.hasOwn(kinds, row.kind)) return unavailable();
+    if (row.kind === "EXPENSE") direct += BigInt(row.amountMinor);
+    if (row.kind === "CARD_PURCHASE") card += BigInt(row.amountMinor);
+  }
+  for (const refund of refunds) {
+    if (!valid(refund, returns) || typeof refund.voided !== "boolean"
+        || !["CARD_PURCHASE", "EXPENSE"].includes(refund.originalKind)) return unavailable();
+    if (!refund.voided) reversed += BigInt(refund.amountMinor);
+  }
+  if (direct + card - reversed !== BigInt(expensesMinor)) return unavailable();
+  if (direct === 0n && card === 0n && reversed === 0n) {
+    return clearComposition("Nenhuma despesa, compra no cartão ou estorno ativo registrado no mês.");
+  }
+  byId("composition-direct").textContent = formatBigCents(direct);
+  byId("composition-card").textContent = formatBigCents(card);
+  byId("composition-refunds").textContent = (reversed ? "- " : "") + formatBigCents(reversed);
+  byId("composition-net").textContent = formatBalance(expensesMinor);
+  byId("composition-status").textContent = "";
+  byId("composition-values").hidden = false;
+}
+
 function clearAccountReport(message) {
   byId("account-report-list").replaceChildren();
   byId("account-report-status").textContent = message;
@@ -707,6 +749,7 @@ function clearMonth(message, dueCount = "A confirmar") {
   const month = byId("month").value;
   clearEvolution(message ?? "Carregando evolução…");
   clearAccountReport(message ?? "Carregando resumo…");
+  clearComposition(message ?? "Carregando cálculo…");
   clearRefunds(message ?? "Carregando estornos…");
   clearTransfers(message ?? "Carregando vínculos…");
   invalidateInvoiceDue(message ?? "Carregando faturas por vencimento…", message ? dueCount : "Carregando…");
@@ -874,6 +917,7 @@ async function loadMonth() {
     loadTransfers();
     if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
     else clearRefunds("Estornos indisponíveis. Atualize o mês.");
+    renderComposition(data);
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();
@@ -2711,6 +2755,7 @@ byId("month").addEventListener("input", () => {
   clearMonth("Mês alterado. Confirme a seleção ou escolha “Atualizar mês”.");
 });
 byId("month").addEventListener("change", loadSelectedMonth);
+byId("composition-link").addEventListener("click", () => { byId("expense-composition").open = true; });
 byId("refresh-month").addEventListener("click", loadSelectedMonth);
 byId("current-month").addEventListener("click", () => {
   byId("month").value = localDate().slice(0, 7);

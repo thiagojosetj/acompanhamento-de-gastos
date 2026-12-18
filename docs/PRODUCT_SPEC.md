@@ -21,6 +21,12 @@ Layout responsivo, acessível, navegação simples, busca e filtros, revisão r�
 
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
 
+### Composição do gasto líquido
+
+“Conferir cálculo” abre as parcelas do total mensal. O painel soma despesas e compras no cartão e desconta estornos ativos pela data do estorno, mesmo que o lançamento original pertença a outro mês. Receitas, transferências, investimentos e pagamentos de fatura ficam de fora. Os filtros do diário não alteram o cálculo.
+
+Sem eventos aplicáveis, a tela indica que não há registros. Uma compensação exata mantém as parcelas visíveis e mostra o total zero. O cálculo usa centavos inteiros e só aparece quando os registros do período conferem com o total do mês. Se a composição não puder ser conferida, o painel informa a indisponibilidade.
+
 ### Gasto líquido por conta
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.

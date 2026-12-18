@@ -51,6 +51,27 @@
 .category-report{margin:0 0 18px}.category-report h2{font-size:20px}.category-report p{color:#718a7c;font-size:12px;line-height:1.5;margin-top:8px}.category-report-item{display:flex;gap:12px;justify-content:space-between;padding:10px 0;border-top:1px solid #f0f2ee;font-size:13px}.category-report-item span{overflow-wrap:anywhere}.category-report-item strong{white-space:nowrap}
 #account-report-list .category-report-item { flex-wrap: wrap; gap: 5px 16px; }
 #account-report-list strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+#expense-composition {
+  margin-top: 16px; padding: 0 18px; border: 1px solid #dce6de; border-radius: 14px; background: white;
+  font-size: 13px; line-height: 1.5; color: #42594b;
+}
+#composition-heading { padding: 14px 0; font-weight: 700; cursor: pointer; color: #2b5944; scroll-margin-top: 16px; }
+#composition-heading:focus-visible { outline: 3px solid #287454; outline-offset: 3px; }
+#expense-composition p { margin: 0 0 14px; }
+#composition-status:empty { display: none; }
+#composition-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+#composition-values > div { padding: 10px 14px; border-radius: 10px; background: #f5f8f5; }
+#composition-values > div:last-child { color: #215b40; background: #e4f0e7; }
+#composition-values dd { margin: 4px 0 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 880px) {
+  #composition-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 500px) {
+  #composition-values { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  #composition-values > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 9px 12px; }
+  #composition-values dd { margin: 0 0 0 auto; font-size: 15px; }
+}
+
 .evolution p, .monthly-budget p { color: #50675b; }
 .evolution-shortcuts, #budget-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .evolution-shortcuts button, #evolution-load, #budget-filters button {
