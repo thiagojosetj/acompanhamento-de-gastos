@@ -17,13 +17,33 @@ Prioridade de pesquisa: Open Finance para uso pessoal, importação de arquivo e
 ## Experiência e limites
 Layout responsivo, acessível, navegação simples, busca e filtros, revisão rápida. Offline parcial: consultar dados previamente disponibilizados e, se viável de forma segura, guardar alterações em fila com estados explícitos; nunca prometer sincronização ou privacidade offline antes de testes. Senha e opções de biometria onde suportadas; 2FA opcional, não obrigatório. Não armazenar credenciais bancárias no produto. Português e reais primeiro; acessibilidade, moedas e outras plataformas evoluem por fases.
 
+### Legibilidade e teclado
+
+O mês de referência conserva o contorno de foco ao navegar pelo teclado. Sobre o cartão escuro, o link “Conferir cálculo” usa contorno branco. Em telas estreitas, o campo reserva espaço para o ano e o calendário. Os textos auxiliares, as datas da lista e o rótulo do mês usam tons mais escuros sobre fundos claros. A conferência em navegador mede o contraste nas telas de teste e a largura do painel. Avaliações com leitores de tela e aparelhos reais continuam pendentes.
+
 ### Filtros mensais do diário
 
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
 
+### Composição do gasto líquido
+
+“Conferir cálculo” abre as parcelas do total mensal. O painel soma despesas e compras no cartão e desconta estornos ativos pela data do estorno, mesmo que o lançamento original pertença a outro mês. Receitas, transferências, investimentos e pagamentos de fatura ficam de fora. Os filtros do diário não alteram o cálculo.
+
+Sem eventos aplicáveis, a tela indica que não há registros. Uma compensação exata mantém as parcelas visíveis e mostra o total zero. O cálculo usa centavos inteiros e só aparece quando os registros do período conferem com o total do mês. Se a composição não puder ser conferida, o painel informa a indisponibilidade.
+
 ### Gasto líquido por conta
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.
+
+### Situação dos orçamentos
+
+Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima, no limite, abaixo ou sem limite. “Todas” volta à lista completa. As contagens sempre consideram o mês inteiro e cada categoria aparece uma vez. Filtrar só muda as linhas visíveis. Os botões de definir e remover continuam associados à categoria e ao mês da linha.
+
+Cada limite vale para os gastos diretos da categoria. Subcategorias são comparadas separadamente. Um limite de zero é atingido quando o gasto líquido é zero. Se os estornos superarem os gastos, a categoria fica abaixo de qualquer limite definido. A diferença é matemática e não representa saldo disponível. Um limite removido deixa a categoria sem limite.
+
+Quando nenhuma categoria corresponde ao filtro, a tela oferece a volta à lista completa. Se não houver categorias cadastradas, a tela orienta a criar uma. Mudar o mês, sair, iniciar uma operação de orçamento ou receber dados incompatíveis retira as comparações e ações anteriores. Uma inconsistência restrita ao orçamento preserva o diário e os outros resumos válidos.
+
+Se o servidor rejeitar uma alteração de limite e confirmar o cancelamento, a tela consulta de novo o mês selecionado. Quando a resposta continua incerta, o painel mantém os valores ocultos e indica como recuperar a operação.
 
 ### Navegação e saldos
 
@@ -40,6 +60,14 @@ Se a troca de mês interromper uma consulta de saldos, permanece a última conta
 ### Faturas do mês
 
 O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. Zero é um valor conhecido. Uma resposta indisponível, inválida ou pendente retira os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. O painel não presume que uma fatura esteja em atraso ou paga.
+
+### Conferência da importação manual
+
+A importação usa o [formato CSV próprio](DATABASE.md#importação-manual-em-formato-próprio-v23). O limite é de 200 registros além do cabeçalho e 65.536 bytes no total. A prévia precisa corresponder a todas as linhas enviadas, na mesma ordem, com o estado de cada uma. Um conflito permite conferir os registros e impede a confirmação. Uma resposta incompleta ou divergente invalida a prévia inteira.
+
+Ao confirmar, a pessoa ainda pode editar o texto. A tela identifica o resultado do lote anterior e exige nova prévia para o texto editado. Uma rejeição com cancelamento confirmado é definitiva. Se a resposta se perder, a pessoa pode atualizar o mês para consultar o recibo, reapresentar o conteúdo original ou cancelar a tentativa pendente. A nova prévia sozinha não envia outra gravação.
+
+A prévia vale apenas para a tentativa consultada. Uma repetição explícita usa a mesma chave e o mesmo conteúdo. Se a tentativa for confirmada, cancelada ou substituída, inclusive em outra aba, a tela descarta a prévia e orienta a próxima conferência sem apagar o texto. Antes de gravar, o aplicativo verifica novamente se a tentativa continua a mesma.
 
 ### Conferência do estorno manual
 

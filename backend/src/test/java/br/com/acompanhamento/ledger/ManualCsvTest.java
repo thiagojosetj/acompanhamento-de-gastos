@@ -1,9 +1,77 @@
 package br.com.acompanhamento.ledger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.server.ResponseStatusException;
 
 class ManualCsvTest {
+    private static final String HEADER = "id,date,description,amount_minor,kind\n";
+
+    @Test
+    void preservesValidEdgesWithoutExposingRowContentsInLogs() {
+        String description = "Café da manhã".repeat(9) + "Fim";
+        assertEquals(120, description.length());
+        var rows = ManualCsv.parse(HEADER + "first,0001-01-01," + description + ",1,EXPENSE\n"
+                + "last,9998-12-31,Venda,99999999999,INCOME");
+        assertEquals("0001-01-01", rows.getFirst().date().toString());
+        assertEquals(description, rows.getFirst().description());
+        assertEquals("9998-12-31", rows.getLast().date().toString());
+        assertEquals(99_999_999_999L, rows.getLast().amountMinor());
+        assertEquals("Row[redacted]", rows.getFirst().toString());
+        assertThrows(IllegalArgumentException.class,
+                () -> ManualCsv.parse(HEADER + "first,2026-01-01," + description + "x,1,EXPENSE"));
+        for (String date : new String[] {"0000-12-31", "9999-01-01"}) {
+            assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(HEADER + "a," + date + ",Item,1,EXPENSE"));
+        }
+    }
+
+    @Test
+    void countsDataRowsSeparatelyFromTheHeaderAndOptionalFinalNewline() {
+        var csv = new StringBuilder(HEADER);
+        for (int i = 0; i < 200; i++) csv.append(i).append(",2026-01-01,Item,1,EXPENSE\n");
+        assertEquals(200, ManualCsv.parse(csv.toString()).size());
+        assertEquals(200, ManualCsv.parse(csv.substring(0, csv.length() - 1)).size());
+        csv.append("extra,2026-01-01,Item,1,EXPENSE");
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(csv.toString()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void enforcesUtf8ByteLimitWithOrWithoutDeclaredLength(boolean declared) {
+        // The same 200 valid rows weigh 65,536 bytes without the final LF and 65,537 with it.
+        var csv = new StringBuilder(HEADER);
+        for (int i = 100; i < 300; i++) {
+            csv.append(i).append(",2026-01-01,").append("漢".repeat(100))
+                    .append(i < 199 ? "aa" : "a").append(",1,EXPENSE\n");
+        }
+        String exact = csv.substring(0, csv.length() - 1);
+        assertEquals(65_536, exact.getBytes(StandardCharsets.UTF_8).length);
+        var service = mock(ManualCsvService.class);
+        var controller = new ManualCsvController(service);
+        controller.preview(request(exact, declared), () -> "synthetic");
+        verify(service).preview("synthetic", ManualCsv.parse(exact));
+        var oversized = request(csv.toString(), declared);
+        var error = assertThrows(ResponseStatusException.class, () -> controller.preview(oversized, () -> "synthetic"));
+        assertEquals(413, error.getStatusCode().value());
+        verifyNoMoreInteractions(service);
+    }
+
+    private static MockHttpServletRequest request(String text, boolean declared) {
+        var request = new MockHttpServletRequest() {
+            @Override public long getContentLengthLong() { return declared ? super.getContentLengthLong() : -1L; }
+        };
+        request.setContentType("text/csv");
+        request.setContent(text.getBytes(StandardCharsets.UTF_8));
+        return request;
+    }
+
     @Test void parsesExactSyntheticRows() {
         var rows = ManualCsv.parse("id,date,description,amount_minor,kind\na,2026-02-28,Almoco,1234,EXPENSE\nb,2026-03-01,Salario,500000,INCOME\n");
         assertEquals(2, rows.size());

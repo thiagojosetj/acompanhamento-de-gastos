@@ -1,5 +1,35 @@
 # Estado vivo
 
+## Conferência do painel e do guia em 17/12/2026
+
+A revisão do PR encontrou dois problemas. A tela agora volta a consultar o mês quando o servidor rejeita a alteração de um limite e confirma o cancelamento. Se o resultado ainda for incerto, o painel mantém os valores ocultos até a recuperação da operação. O link “Conferir cálculo” ganhou contorno branco ao receber foco sobre o cartão escuro. Os dois testes de regressão falharam antes das correções e passaram depois.
+
+Na [GAST-35](https://tjprojects.atlassian.net/browse/GAST-35), o [README](../README.md) explica como iniciar o diário e reproduzir um mês com cinco lançamentos fictícios. A orientação de uso local, a arquitetura e o roteiro identificam o que está disponível e o que ainda exige preparação externa.
+
+Na [GAST-40](https://tjprojects.atlassian.net/browse/GAST-40), o [ensaio no navegador](ENSAIO_PAINEL.md) usa uma aplicação em loopback, um perfil temporário e um PostgreSQL 17 descartável. Verifica a atribuição por conta, a navegação pelo teclado, os filtros, o mês com estorno líquido, os limites e a edição de um CSV durante a gravação. O exemplo vem diretamente do README. Esse ensaio é opcional e fica fora da distribuição de produção.
+
+O ensaio `python scripts/panel/verify.py` passou com Edge e o JAR local. O guia reproduziu os totais de cinco lançamentos fictícios. O teste cobriu os dois resultados de cancelamento e o foco por teclado. Uma execução separada com interrupção simulada após o login retornou erro e removeu o banco descartável. A conferência dos documentos validou 32 referências internas. O comparativo com o PR #13 mostra quatro novos limites de tempo em `CategoryController.validName`. As classes Java de produção não foram alteradas. As 37 mutações das linhas Java ajustadas no PR #12 continuaram detectadas.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 455 testes Java e 230 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.824 foram detectadas, 150 sobreviveram, 40 ficaram sem cobertura e 7 excederam o tempo.
+
+Para continuar neste chat, confira o estado do [PR #14](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/14) e a `main` antes de avançar. Se o PR estiver aberto, conclua a revisão por agentes, a CI e a integração da ponta conferida. Releia as tarefas do épico GAST-1 no Jira. Mantenha GAST-3 e GAST-5 em Testes até o aceite do titular. Preserve a cópia divergente, a fila e a agenda desativadas.
+
+## CSV, orçamentos e composição dos gastos em 17/12/2026
+
+O [PR #13](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/13) entrou na `main` em [`088c69c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/088c69cb4e9f40cf19ac68f3e44da81b6b966ce7). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50199253143) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `e130300`.
+
+A [GAST-31](https://tjprojects.atlassian.net/browse/GAST-31) associa a confirmação ao lote da prévia e preserva um novo texto digitado enquanto a gravação anterior está em andamento. Uma resposta atrasada não habilita a prévia antiga. Reimportar com o mesmo identificador distingue repetição e conflito.
+
+A [GAST-33](https://tjprojects.atlassian.net/browse/GAST-33) separa as categorias acima do limite, no limite, abaixo dele ou sem limite. Um limite de zero é uma escolha explícita. Cada categoria considera seus próprios lançamentos.
+
+A [GAST-34](https://tjprojects.atlassian.net/browse/GAST-34) detalha o gasto do mês em despesas, compras com cartão e estornos. O cálculo usa centavos inteiros e independe dos filtros do diário. A tela avisa quando os valores não permitem conferir o total.
+
+A [GAST-41](https://tjprojects.atlassian.net/browse/GAST-41) torna o foco do mês visível, reserva espaço para o calendário e aumenta o contraste dos textos auxiliares. O ensaio de teclado no Edge verificou sete larguras, de 320 a 1.360 px. É uma verificação parcial de acessibilidade.
+
+O ensaio no Edge com o JAR de produção, PostgreSQL 17 descartável e dados fictícios verificou os filtros de orçamento, a composição em dois meses e a edição do CSV durante a gravação do lote anterior. Houve duas confirmações explícitas, uma por lote. O ensaio detectou repetição e conflito e conferiu o exemplo de cinco registros do guia. O total foi R$ 47,50 de despesas e compras com cartão e R$ 200,00 de receita. A sessão foi encerrada e o banco removido.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 455 testes Java e 228 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.828 foram detectadas, 150 sobreviveram, 40 ficaram sem cobertura e 3 excederam o tempo.
+
 ## Navegação, faturas e evolução do diário em 17/12/2026
 
 O [PR #12](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/12) entrou na `main` em [`54774f5`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/54774f51984bd5da5eb4243f3b389fdd8f22ce59). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50193935619) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `42558cf`.

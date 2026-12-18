@@ -41,6 +41,8 @@ const pendingParents = new Set();
 const pendingCategoryMutations = new Set();
 let categoryOutcomeUnknown = false;
 const pendingBudgetMutations = new Set();
+const budgetFilters = ["all", "above", "at", "below", "unset"];
+let budgetRows = null;
 let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
@@ -163,7 +165,9 @@ function showLogin() {
   byId("refund-amount").value = ""; byId("refund-date").value = "";
   refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
-  csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
+  byId("csv-input").value = "";
+  byId("csv-preview").disabled = false;
+  clearCsvPreview("");
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
   invalidateInvoiceDue("", "—");
   invoiceVersion++;
@@ -242,12 +246,12 @@ function showLogin() {
   byId("income").textContent = "—";
   byId("count").textContent = "—";
   clearAccountReport("");
+  clearComposition("");
+  byId("expense-composition").open = false;
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = "";
-  byId("budget-list").replaceChildren();
-  byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = "";
+  clearBudgets("");
   byId("empty").hidden = true;
   byId("loading").hidden = true;
   globalMessage.hidden = true;
@@ -479,6 +483,46 @@ function applyTransactionFilters() {
   renderTransactions(filtered);
 }
 
+function clearComposition(message) {
+  byId("composition-values").hidden = true;
+  for (const key of ["direct", "card", "refunds", "net"]) byId("composition-" + key).textContent = "";
+  byId("composition-status").textContent = message;
+}
+
+function renderComposition({month, transactions, refunds, expensesMinor}) {
+  const unavailable = () => clearComposition("Cálculo indisponível. Atualize o mês para conferir os registros.");
+  if (!Array.isArray(refunds) || !Array.isArray(transactions) || !Number.isSafeInteger(expensesMinor)) return unavailable();
+  const entries = new Set(), returns = new Set();
+  const valid = (row, ids) => {
+    if (!row || typeof row.id !== "string" || !row.id.trim() || ids.has(row.id)
+        || typeof row.date !== "string" || !validBalanceDate(row.date) || row.date.slice(0, 7) !== month
+        || !Number.isSafeInteger(row.amountMinor) || row.amountMinor < 1) return false;
+    ids.add(row.id);
+    return true;
+  };
+  let direct = 0n, card = 0n, reversed = 0n;
+  for (const row of transactions) {
+    if (!valid(row, entries) || row.status !== "CONFIRMED" || !Object.hasOwn(kinds, row.kind)) return unavailable();
+    if (row.kind === "EXPENSE") direct += BigInt(row.amountMinor);
+    if (row.kind === "CARD_PURCHASE") card += BigInt(row.amountMinor);
+  }
+  for (const refund of refunds) {
+    if (!valid(refund, returns) || typeof refund.voided !== "boolean"
+        || !["CARD_PURCHASE", "EXPENSE"].includes(refund.originalKind)) return unavailable();
+    if (!refund.voided) reversed += BigInt(refund.amountMinor);
+  }
+  if (direct + card - reversed !== BigInt(expensesMinor)) return unavailable();
+  if (direct === 0n && card === 0n && reversed === 0n) {
+    return clearComposition("Nenhuma despesa, compra no cartão ou estorno ativo registrado no mês.");
+  }
+  byId("composition-direct").textContent = formatBigCents(direct);
+  byId("composition-card").textContent = formatBigCents(card);
+  byId("composition-refunds").textContent = (reversed ? "- " : "") + formatBigCents(reversed);
+  byId("composition-net").textContent = formatBalance(expensesMinor);
+  byId("composition-status").textContent = "";
+  byId("composition-values").hidden = false;
+}
+
 function clearAccountReport(message) {
   byId("account-report-list").replaceChildren();
   byId("account-report-status").textContent = message;
@@ -513,17 +557,25 @@ function renderAccountReport(groups, expensesMinor) {
   byId("account-report-status").textContent = rows.length ? "" : "Nenhum gasto ou estorno ativo registrado neste mês.";
 }
 
+function validCategoryReference(entry) {
+  return typeof entry.categoryId === "string" && entry.categoryId.trim()
+    && typeof entry.categoryName === "string" && entry.categoryName.trim()
+    && (entry.parentId === null ? entry.parentName === null
+      : typeof entry.parentId === "string" && entry.parentId.trim() && entry.categoryId !== entry.parentId
+        && typeof entry.parentName === "string" && entry.parentName.trim());
+}
+
 function renderCategoryReport(groups, expensesMinor) {
   if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
+  const seen = new Set();
   let total = 0n;
   const nodes = groups.map((group) => {
-    if (!Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
+    if (!group || seen.has(group.categoryId) || !Number.isSafeInteger(group.amountMinor) || group.amountMinor === 0
         || (group.categoryId === null && (group.categoryName !== null || group.parentId !== null || group.parentName !== null))
-        || (group.categoryId !== null && (typeof group.categoryId !== "string" || typeof group.categoryName !== "string"))
-        || (group.parentId === null && group.parentName !== null)
-        || (group.parentId !== null && (typeof group.parentId !== "string" || typeof group.parentName !== "string"))) {
+        || (group.categoryId !== null && !validCategoryReference(group))) {
       throw new Error("Relatório de categorias inválido.");
     }
+    seen.add(group.categoryId);
     total += BigInt(group.amountMinor);
     const row = document.createElement("li"); row.className = "category-report-item";
     const label = document.createElement("span");
@@ -546,29 +598,75 @@ function markCategoryReportUncertain() {
 }
 
 function markBudgetUncertain() {
+  clearBudgets("Orçamento ou gastos não confirmados. Atualize o mês.");
+}
+
+function clearBudgets(message) {
+  budgetRows = null;
+  byId("budget-filters").hidden = true;
+  for (const state of budgetFilters) {
+    byId("budget-filter-" + state).ariaPressed = String(state === "all");
+    byId("budget-count-" + state).textContent = "";
+  }
+  byId("budget-results").textContent = "";
   byId("budget-list").replaceChildren();
   byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = "Orçamento ou gastos não confirmados. Atualize o mês.";
+  byId("budget-status").textContent = message;
+}
+
+function filterBudgets(selected) {
+  if (!budgetRows) return;
+  for (const state of budgetFilters) byId("budget-filter-" + state).ariaPressed = String(state === selected);
+  const visible = budgetRows.filter(item => selected === "all" || item.state === selected);
+  byId("budget-list").replaceChildren(...visible.map(item => item.row));
+  byId("budget-results").textContent = selected === "all" ? "" : !visible.length
+    ? "Nenhuma categoria nesta situação. Selecione Todas para ver a lista completa."
+    : visible.length + " de " + budgetRows.length + (budgetRows.length === 1 ? " categoria" : " categorias");
+}
+
+for (const state of budgetFilters) {
+  byId("budget-filter-" + state).addEventListener("click", () => filterBudgets(state));
 }
 
 function renderBudgets(budgets, groups, month) {
   if (!Array.isArray(budgets)) throw new Error("Orçamentos indisponíveis.");
-  const amounts = new Map(groups.filter((group) => group.categoryId !== null).map((group) => [group.categoryId, group.amountMinor]));
-  const nodes = budgets.map((budget) => {
-    if (typeof budget.categoryId !== "string" || typeof budget.categoryName !== "string"
-        || (budget.parentId === null && budget.parentName !== null)
-        || (budget.parentId !== null && (typeof budget.parentId !== "string" || typeof budget.parentName !== "string"))
+  const byCategory = new Map();
+  for (const budget of budgets) {
+    if (!budget || !validCategoryReference(budget) || byCategory.has(budget.categoryId)
         || (budget.amountMinor !== null && (!Number.isSafeInteger(budget.amountMinor) || budget.amountMinor < 0 || budget.amountMinor > 99999999999))
         || (budget.revision !== null && (!Number.isSafeInteger(budget.revision) || budget.revision < 0))
         || (budget.amountMinor !== null && budget.revision === null)) throw new Error("Orçamento inválido.");
-    const spent = amounts.get(budget.categoryId) || 0;
+    byCategory.set(budget.categoryId, budget);
+  }
+  const amounts = new Map();
+  for (const group of groups) {
+    if (group.categoryId === null) continue;
+    const budget = byCategory.get(group.categoryId);
+    if (!budget || amounts.has(group.categoryId) || !Number.isSafeInteger(group.amountMinor)
+        || budget.categoryName !== group.categoryName || budget.parentId !== group.parentId
+        || budget.parentName !== group.parentName) throw new Error("Gastos incompatíveis com o orçamento.");
+    amounts.set(group.categoryId, group.amountMinor);
+  }
+  if (!budgets.length) {
+    clearBudgets("");
+    byId("budget-empty").hidden = false;
+    return;
+  }
+  const counts = {all:budgets.length, above:0, at:0, below:0, unset:0};
+  const nodes = budgets.map((budget) => {
+    if (budget.parentId !== null) {
+      const parent = byCategory.get(budget.parentId);
+      if (!parent || parent.parentId !== null || parent.categoryName !== budget.parentName) throw new Error("Categoria principal inválida.");
+    }
+    const spent = amounts.get(budget.categoryId) ?? 0;
     const label = categoryPath(budget.categoryName, budget.parentName);
     const row = document.createElement("li"); row.className = "category-item";
     const text = document.createElement("span");
     const limit = budget.amountMinor === null ? "Limite não definido" : `Limite ${formatCents(budget.amountMinor)}`;
-    let comparison = "";
+    let comparison = "", state = "unset";
     if (budget.amountMinor !== null) {
       const remaining = BigInt(budget.amountMinor) - BigInt(spent);
+      state = remaining < 0n ? "above" : remaining === 0n ? "at" : "below";
       comparison = remaining < 0n ? ` · Acima do limite em ${formatBigCents(-remaining)}`
         : remaining === 0n ? " · Limite atingido" : spent < 0 ? ` · Diferença matemática para o limite ${formatBigCents(remaining)}` : ` · Restam ${formatBigCents(remaining)}`;
     }
@@ -576,6 +674,7 @@ function renderBudgets(budgets, groups, month) {
     const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
     set.setAttribute("aria-label", `Definir orçamento de ${label}`);
     set.addEventListener("click", async () => {
+      if (budgetRows !== nodes) return;
       const raw = window.prompt("Limite mensal em reais (zero é permitido)", budget.amountMinor === null ? "" : balanceInput(budget.amountMinor));
       if (raw === null) return;
       let amountMinor;
@@ -589,25 +688,65 @@ function renderBudgets(budgets, groups, month) {
     clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
     clear.hidden = budget.amountMinor === null;
     clear.addEventListener("click", async () => {
+      if (budgetRows !== nodes) return;
       if (window.confirm("Remover este limite mensal?")) await saveBudget(month, budget.categoryId, null, budget.revision);
     });
     row.append(text, set, clear);
-    return row;
+    counts[state]++;
+    return {row, state};
   });
-  byId("budget-list").replaceChildren(...nodes);
-  byId("budget-empty").hidden = budgets.length !== 0;
+  budgetRows = nodes;
+  for (const state of budgetFilters) byId("budget-count-" + state).textContent = String(counts[state]);
+  byId("budget-filters").hidden = false;
+  byId("budget-empty").hidden = true;
   byId("budget-status").textContent = "";
+  filterBudgets("all");
 }
 
 async function saveBudget(month, categoryId, amountMinor, revision) {
-  const session = sessionVersion;
-  byId("budget-status").textContent = "Confirmando orçamento…";
+  const session = sessionVersion, operation = Symbol("budget");
+  pendingBudgetMutations.add(operation);
+  clearBudgets("Confirmando orçamento…");
+  let ok, rejected = false;
   try {
-    const ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision});
-    if (session !== sessionVersion) return;
-    if (ok) await loadMonth();
-    else { markBudgetUncertain(); byId("budget-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; }
-  } catch (error) { if (session === sessionVersion) { markBudgetUncertain(); byId("budget-status").textContent = error.message || "Orçamento não confirmado."; } }
+    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision}, () => {
+      rejected = true;
+      byId("form-message").textContent = "Alteração do limite rejeitada.";
+    });
+  } catch (error) {
+    if (session === sessionVersion) clearBudgets(error.message || "Orçamento não confirmado.");
+    return;
+  } finally {
+    pendingBudgetMutations.delete(operation);
+  }
+  if (session !== sessionVersion) return;
+  if (!ok && !rejected) {
+    clearBudgets("Resultado não confirmado. Atualize o mês ou cancele a operação pendente.");
+    return;
+  }
+  const refresh = loadMonth();
+  const version = requestVersion;
+  await refresh;
+  if (rejected && session === sessionVersion && version === requestVersion && budgetRows && month === byId("month").value) {
+    byId("budget-status").textContent = "Alteração do limite rejeitada. Confira os valores atualizados.";
+  }
+}
+
+function renderMonthlyCategories(data, month) {
+  if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
+    return markCategoryReportUncertain();
+  }
+  try {
+    renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+  } catch (error) {
+    return markCategoryReportUncertain();
+  }
+  if (pendingBudgetMutations.size) return markBudgetUncertain();
+  try {
+    renderBudgets(data.budgets, data.expensesByCategory, month);
+  } catch (error) {
+    clearBudgets("Orçamento indisponível. Atualize o mês para tentar novamente.");
+  }
 }
 
 function showLedgerSessionChanged() {
@@ -621,6 +760,7 @@ function clearMonth(message, dueCount = "A confirmar") {
   const month = byId("month").value;
   clearEvolution(message ?? "Carregando evolução…");
   clearAccountReport(message ?? "Carregando resumo…");
+  clearComposition(message ?? "Carregando cálculo…");
   clearRefunds(message ?? "Carregando estornos…");
   clearTransfers(message ?? "Carregando vínculos…");
   invalidateInvoiceDue(message ?? "Carregando faturas por vencimento…", message ? dueCount : "Carregando…");
@@ -654,9 +794,7 @@ function clearMonth(message, dueCount = "A confirmar") {
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
   byId("category-report-status").textContent = message ?? "Carregando resumo…";
-  byId("budget-list").replaceChildren();
-  byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = message ?? "Carregando orçamento…";
+  clearBudgets(message ?? "Carregando orçamento…");
 }
 
 async function loadMonth() {
@@ -708,6 +846,7 @@ async function loadMonth() {
             if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
             if (stored === pending) localStorage.removeItem(ledgerKey);
             if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
+            resolveCsvAttempt(pending, "MISMATCH");
             cleared = true;
           });
           if (version !== requestVersion) return;
@@ -737,6 +876,7 @@ async function loadMonth() {
           if (sameForm) { try { if (result.action === "CREATE" && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) byId("account-name").value = ""; } catch (error) { /* Preserve changed input. */ } }
           if (stored === pending) localStorage.removeItem(ledgerKey);
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
+          resolveCsvAttempt(pending, result.status);
           cleared = true;
         });
         if (version !== requestVersion) return;
@@ -767,16 +907,7 @@ async function loadMonth() {
     } else {
       renderAccountReport(data.expensesByAccount, data.expensesMinor);
     }
-    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
-      markCategoryReportUncertain();
-    } else {
-      renderCategoryReport(data.expensesByCategory, data.expensesMinor);
-    }
-    if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingBudgetMutations.size || pendingLedgerMutations.size) {
-      markBudgetUncertain();
-    } else {
-      renderBudgets(data.budgets, data.expensesByCategory, month);
-    }
+    renderMonthlyCategories(data, month);
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
     renderTransactions(monthTransactions);
@@ -797,6 +928,7 @@ async function loadMonth() {
     loadTransfers();
     if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
     else clearRefunds("Estornos indisponíveis. Atualize o mês.");
+    renderComposition(data);
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();
@@ -2313,7 +2445,7 @@ async function sendLedger(url, method, body, extraHeaders, session, owner) {
   return fetchLedger(url, {method, headers, body, cache: "no-store"});
 }
 
-async function writeLedgerOperation(action, payload, onRejected) {
+async function writeLedgerOperation(action, payload, onRejected, validatePending) {
   if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
   if (ledgerRefreshRequired) throw new Error("Atualize o mês para conferir a operação realizada em outra aba.");
   const session = sessionVersion, owner = ledgerOwnerToken;
@@ -2324,6 +2456,7 @@ async function writeLedgerOperation(action, payload, onRejected) {
     const storageKey = `gastos-ledger-operation:${owner}`;
     let previous;
     try { previous = localStorage.getItem(storageKey); } catch (error) { throw new Error("Não foi possível acessar a chave de segurança."); }
+    validatePending?.(previous);
     if (previous && !previous.startsWith(`${action}:`)) throw new Error("Resolva a operação anterior antes de continuar.");
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
     let digest;
@@ -2331,10 +2464,12 @@ async function writeLedgerOperation(action, payload, onRejected) {
       digest = action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET" ? await accountCommitment(id, payload, session, owner, !previous, action.startsWith("REFUND_") ? "refund" : action.startsWith("GOAL_") ? "goal" : action.startsWith("CATEGORY_") ? "category" : action === "BUDGET_SET" ? "budget" : "account") : await ledgerCommitment(id, payload);
     } catch (error) { throw new Error(action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET" ? error.message : "Este navegador não permite verificar a operação com segurança."); }
     if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    validatePending?.(localStorage.getItem(storageKey));
     if (previous && (action.startsWith("ACCOUNT_") || action.startsWith("REFUND_") || action.startsWith("GOAL_") || action.startsWith("CATEGORY_") || action === "BUDGET_SET") && previous.split(":")[2].slice(0, 32) !== digest.slice(0, 32)) throw new Error("Chave de confirmação diferente. Preserve ou cancele a operação anterior.");
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
+    if (action !== "IMPORT") invalidateCsvAttempt("Outra operação iniciada. Confira uma nova prévia antes de importar.");
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
     try {
@@ -2395,12 +2530,20 @@ byId("ledger-cancel-pending").addEventListener("click", async () => {
     let pending;
     try { pending = localStorage.getItem(key); } catch (error) { return; }
     if (!pending) return;
+    invalidateCsvAttempt("Confira o resultado do cancelamento antes de importar.");
     hideLedgerUntilResolved();
     try {
       const response = await sendLedger(`/api/ledger-operations/${encodeURIComponent(pending.split(":")[1])}/cancel`, "PUT", undefined, {}, session, owner);
       if (!response || session !== sessionVersion) return;
       if (response.status === 401) { showLogin(); return; }
-      if (response.ok) { if (localStorage.getItem(key) === pending) localStorage.removeItem(key); byId("form-message").textContent = "Operação cancelada."; refresh = true; }
+      if (response.ok) {
+        if (localStorage.getItem(key) === pending) {
+          localStorage.removeItem(key);
+          resolveCsvAttempt(pending, "CANCELED");
+        }
+        byId("form-message").textContent = "Operação cancelada.";
+        refresh = true;
+      }
       else if (response.status === 409) refresh = true;
       else byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente.";
     } catch (error) { if (session === sessionVersion) byId("form-message").textContent = "Cancelamento não confirmado. Atualize o mês ou tente novamente."; }
@@ -2412,6 +2555,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
   if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
   ledgerRefreshRequired = true;
+  invalidateCsvAttempt("Operação alterada em outra aba. Atualize o mês e confira uma nova prévia.");
   hideLedgerUntilResolved();
   byId("form-message").textContent = "Operação de lançamento em outra aba. Atualize o mês.";
   if (!authenticated && appView.hidden) loadMonth();
@@ -2485,47 +2629,121 @@ async function deleteEntry(id, revision, button) {
   finally { button.disabled = false; }
 }
 
-let csvPreviewBody = null;
+let csvPreview = null;
 let csvPreviewVersion = 0;
+let csvAttemptVersion = 0;
+
+function clearCsvPreview(message) {
+  csvPreview = null;
+  csvPreviewVersion++;
+  byId("csv-list").replaceChildren();
+  byId("csv-apply").disabled = true;
+  byId("csv-message").textContent = message;
+}
+
+// Editing the text invalidates the preview but still allows the submitted batch to report its result.
+function invalidateCsvAttempt(message) {
+  csvAttemptVersion++;
+  if (byId("csv-input").value || byId("csv-message").textContent) clearCsvPreview(message);
+}
+
+function resolveCsvAttempt(pending, status) {
+  const result = !pending.startsWith("IMPORT:") ? "" : status === "APPLIED" ? "Importação anterior confirmada. "
+    : status === "CANCELED" ? "Importação anterior cancelada. " : "Identificador usado por outra operação. ";
+  invalidateCsvAttempt(result + "Confira uma nova prévia antes de importar.");
+}
+
+function matchesCsvPreview(rows, body) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 200) return false;
+  const lines = body.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length !== rows.length + 1 || lines[0] !== "id,date,description,amount_minor,kind") return false;
+  const ids = new Set();
+  return rows.every((row, index) => {
+    if (!row || !["NEW", "REPEATED", "CONFLICT"].includes(row.state)
+        || typeof row.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(row.id) || ids.has(row.id)
+        || typeof row.date !== "string" || !validBalanceDate(row.date)
+        || typeof row.description !== "string" || !row.description || row.description.length > 120 || /[,"]/.test(row.description)
+        || !Number.isSafeInteger(row.amountMinor) || row.amountMinor < 1 || row.amountMinor > 99999999999
+        || typeof row.kind !== "string" || !Object.hasOwn(kinds, row.kind)) return false;
+    ids.add(row.id);
+    return lines[index + 1] === [row.id, row.date, row.description, row.amountMinor, row.kind].join(",");
+  });
+}
+
+async function canConfirmCsv(pending, body) {
+  if (!pending) return true;
+  const [action, id, digest] = pending.split(":");
+  return action === "IMPORT" && digest === await ledgerCommitment(id, body);
+}
+
 byId("csv-input").addEventListener("input", () => {
-  csvPreviewBody = null; csvPreviewVersion++; byId("csv-list").replaceChildren(); byId("csv-apply").disabled = true;
-  byId("csv-message").textContent = "Confira uma nova prévia antes de importar.";
+  clearCsvPreview(byId("csv-preview").disabled ? "Aguarde o resultado do lote anterior." : "Confira uma nova prévia antes de importar.");
 });
 byId("csv-preview").addEventListener("click", async () => {
-  const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = ++csvPreviewVersion;
-  csvPreviewBody = null; byId("csv-apply").disabled = true; byId("csv-list").replaceChildren();
-  byId("csv-message").textContent = "Validando prévia…";
+  if (byId("csv-preview").disabled) return;
+  clearCsvPreview("Validando prévia…");
+  const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = csvPreviewVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken
+    && version === csvPreviewVersion && body === byId("csv-input").value;
   try {
+    const key = "gastos-ledger-operation:" + owner;
+    const pending = localStorage.getItem(key);
     const headers = {...await csrf(), "Content-Type": "text/csv"};
-    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    if (!current()) return;
     const response = await fetchLedger("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
-    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
+    if (!current()) return;
     if (response.status === 401) { showLogin(); return; }
     if (!response.ok) throw new Error("Arquivo inválido ou prévia indisponível. Confira formato, limites e sessão.");
     const rows = await response.json();
-    if (session !== sessionVersion || owner !== ledgerOwnerToken || version !== csvPreviewVersion) return;
-    for (const row of rows) {
+    if (!current()) return;
+    if (!matchesCsvPreview(rows, body)) throw new Error("A prévia não corresponde ao conteúdo enviado. Confira novamente.");
+    const canConfirm = await canConfirmCsv(pending, body);
+    if (!current()) return;
+    if (ledgerRefreshRequired || ledgerExternalResolved || pending !== localStorage.getItem(key)) {
+      throw new Error("A operação mudou. Atualize o mês e confira uma nova prévia.");
+    }
+    const items = rows.map(row => {
       const item = document.createElement("li");
       const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
-      item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${row.kind} · ${state}`;
-      byId("csv-list").append(item);
-    }
+      item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
+      return item;
+    });
+    byId("csv-list").replaceChildren(...items);
     if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
-    csvPreviewBody = body; byId("csv-apply").disabled = false;
+    if (!canConfirm) { byId("csv-message").textContent = "Há uma operação pendente. Atualize o mês ou retome o conteúdo original antes de importar."; return; }
+    csvPreview = {body, pending}; byId("csv-apply").disabled = false;
     byId("csv-message").textContent = "Confira todas as linhas. A confirmação revalida IDs e não identifica duplicatas fora das importações com o mesmo ID.";
-  } catch (error) { if (session === sessionVersion && version === csvPreviewVersion) byId("csv-message").textContent = error.message || "Prévia indisponível."; }
+  } catch (error) { if (current()) byId("csv-message").textContent = error.message || "Prévia indisponível."; }
 });
 byId("csv-apply").addEventListener("click", async () => {
-  if (csvPreviewBody === null || csvPreviewBody !== byId("csv-input").value) return;
-  const session = sessionVersion, body = csvPreviewBody;
-  byId("csv-apply").disabled = true;
+  if (!csvPreview || csvPreview.body !== byId("csv-input").value) return;
+  const {body, pending} = csvPreview;
+  clearCsvPreview("Confirmando importação…");
+  const session = sessionVersion, version = csvPreviewVersion, attempt = csvAttemptVersion;
+  byId("csv-preview").disabled = true;
+  const message = byId("csv-message");
+  const validatePending = current => {
+    if (attempt !== csvAttemptVersion || pending !== current || ledgerRefreshRequired || ledgerExternalResolved) {
+      throw new Error("A operação mudou. Atualize o mês e confira uma nova prévia.");
+    }
+  };
+  let success = false, rejected = false;
   try {
-    const success = await writeLedgerOperation("IMPORT", body);
-    if (session !== sessionVersion) return;
-    csvPreviewBody = null;
-    if (success) { byId("csv-message").textContent = "Importação confirmada. Atualize a prévia para conferir reimportações."; await loadMonth(); }
-    else byId("csv-message").textContent = "Resultado não confirmado. Atualize o mês ou repita a prévia com o mesmo conteúdo; use o cancelamento de operação pendente se necessário.";
-  } catch (error) { if (session === sessionVersion) byId("csv-message").textContent = error.message || "Não foi possível confirmar a importação."; }
+    success = await writeLedgerOperation("IMPORT", body, () => { rejected = true; }, validatePending);
+    if (session !== sessionVersion || attempt !== csvAttemptVersion) return;
+    const edited = version !== csvPreviewVersion || body !== byId("csv-input").value;
+    if (success) message.textContent = edited ? "Lote anterior confirmado. Confira a prévia do novo conteúdo."
+      : "Importação confirmada. Atualize a prévia para conferir reimportações.";
+    else if (rejected) message.textContent = edited ? "Lote anterior rejeitado. Confira a prévia do novo conteúdo."
+      : "Importação rejeitada. Confira os dados e solicite uma nova prévia.";
+    else message.textContent = "Resultado do lote anterior não confirmado. Atualize o mês ou repita a prévia com o mesmo conteúdo.";
+  } catch (error) {
+    if (session === sessionVersion && attempt === csvAttemptVersion) message.textContent = error.message || "Não foi possível confirmar a importação.";
+  } finally {
+    if (session === sessionVersion) byId("csv-preview").disabled = false;
+  }
+  if (success || rejected) await loadMonth();
 });
 
 byId("month").value = localDate().slice(0, 7);
@@ -2548,6 +2766,7 @@ byId("month").addEventListener("input", () => {
   clearMonth("Mês alterado. Confirme a seleção ou escolha “Atualizar mês”.");
 });
 byId("month").addEventListener("change", loadSelectedMonth);
+byId("composition-link").addEventListener("click", () => { byId("expense-composition").open = true; });
 byId("refresh-month").addEventListener("click", loadSelectedMonth);
 byId("current-month").addEventListener("click", () => {
   byId("month").value = localDate().slice(0, 7);

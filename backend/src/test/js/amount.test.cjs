@@ -921,6 +921,92 @@ test("category report renders hierarchy, uncategorized and rejects inconsistent 
   assert.throws(() => render([{...groups[0], amountMinor: Number.MAX_SAFE_INTEGER + 1}], 0));
 });
 
+function composedExpenses() {
+  const view = monthlyAccounts();
+  const {data, get} = view;
+  data.transactions = ["EXPENSE", "CARD_PURCHASE", "INCOME", "INVOICE_PAYMENT", "OWN_TRANSFER", "INVESTMENT_MOVEMENT"]
+    .map((kind, i) => ({id:"t"+i, kind, status:"CONFIRMED", description:"Teste", revision:0, date:"2026-12-17",
+      accountId:null, categoryId:null, amountMinor:i === 0 ? 510 : i === 1 ? 1010 : 500}));
+  data.incomeMinor = 500;
+  const refund = {id:"r1", originalId:"old", originalDescription:"Compra", originalDate:"2026-11-13",
+    originalAmountMinor:1400, originalKind:"CARD_PURCHASE", date:"2026-12-01", amountMinor:120, voided:false};
+  data.refunds = [refund, {...refund, id:"r2", voided:true}];
+  const values = () => ["direct","card","refunds","net"].map(field => get("composition-" + field).textContent);
+  return {...view, values};
+}
+
+test("expense composition reconciles direct and card spending with active refunds, independently of journal filters", async () => {
+  const {app, get, values} = composedExpenses();
+  await app.month();
+  get("composition-link").listeners.click();
+  assert.equal(get("expense-composition").open, true);
+  assert.equal(get("composition-values").hidden, false);
+  assert.deepEqual(values(), ["R$ 5,10", "R$ 10,10", "- R$ 1,20", "R$ 14,00"]);
+  get("filter-kind").value = "INVOICE_PAYMENT";
+  get("filter-kind").listeners.change();
+  assert.equal(get("count").textContent, "1 de 6 itens");
+  assert.deepEqual(values(), ["R$ 5,10", "R$ 10,10", "- R$ 1,20", "R$ 14,00"]);
+});
+
+test("expense composition distinguishes no activity, exact cancellation and net refunds across months", async () => {
+  const {app, data, get, values} = composedExpenses();
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  data.expensesByAccount = [];
+  data.transactions = data.transactions.slice(2);
+  data.refunds[0].voided = true;
+  await app.month();
+  assert.match(get("composition-status").textContent, /Nenhuma despesa/);
+  assert.equal(get("composition-values").hidden, true);
+  data.refunds[0].voided = false;
+  data.expensesMinor = -120;
+  data.expensesByCategory = [{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:-120}];
+  await app.month();
+  assert.deepEqual(values(), ["R$ 0,00", "R$ 0,00", "- R$ 1,20", "- R$ 1,20"]);
+  data.transactions.push({...data.transactions[0], id:"expense", amountMinor:120, kind:"EXPENSE"});
+  data.expensesMinor = 0;
+  data.expensesByCategory = [];
+  await app.month();
+  assert.equal(get("composition-values").hidden, false);
+  assert.deepEqual(values(), ["R$ 1,20", "R$ 0,00", "- R$ 1,20", "R$ 0,00"]);
+});
+
+test("incomplete, mismatched, duplicated or out-of-month events cannot explain a valid total", async () => {
+  const {app, data, get, values} = composedExpenses();
+  const [refund] = data.refunds;
+  for (const invalid of [undefined, [], [{...refund, date:"2026-11-30"}], [{...refund,amountMinor:60},{...refund,amountMinor:60}]]) {
+    data.refunds = [refund];
+    await app.month();
+    assert.equal(values()[3], "R$ 14,00");
+    data.refunds = invalid;
+    await app.month();
+    assert.equal(get("composition-values").hidden, true);
+    assert.match(get("composition-status").textContent, /indisponível/);
+    assert.deepEqual(values(), ["","","",""]);
+    assert.equal(get("expenses").textContent,"R$ 14,00");
+  }
+  data.refunds = [refund];
+  data.transactions[1].id = data.transactions[0].id;
+  await app.month();
+  assert.equal(get("composition-values").hidden, true);
+});
+
+test("expense composition clears on reference input, pending writes and sign out", async () => {
+  const {app, data, get, values} = composedExpenses();
+  data.refunds = [];
+  data.transactions[0].amountMinor = 390;
+  for (const invalidate of [() => get("month").listeners.input(), app.pending, app.logout]) {
+    await app.month();
+    get("composition-link").listeners.click();
+    assert.deepEqual(values(), ["R$ 3,90", "R$ 10,10", "R$ 0,00", "R$ 14,00"]);
+    invalidate();
+    assert.equal(get("composition-values").hidden, true);
+    assert.deepEqual(values(), ["","","",""]);
+  }
+  assert.equal(get("expense-composition").open, false);
+  assert.equal(get("composition-status").textContent, "");
+});
+
 function monthlyAccounts() {
   const wallet = {accountId:"wallet", accountName:"Viagem", accountKind:"WALLET", amountMinor:0};
   const bank = {accountId:"bank", accountName:"Dia a dia", accountKind:"ACCOUNT", amountMinor:1500};
@@ -988,13 +1074,205 @@ test("budgets show zero separately from absent and use only the exact category",
   render([
     {categoryId: "root", categoryName: "Casa", parentId: null, parentName: null, amountMinor: null, revision: null},
     {categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 0, revision: 0}
-  ], [{categoryId: "child", amountMinor: 1200}], "2026-12");
+  ], [{categoryId: "child", categoryName: "Água", parentId: "root", parentName: "Casa", amountMinor: 1200}], "2026-12");
   const rows = fakeDocument.getElementById("budget-list").children;
   assert.match(rows[0].children[0].textContent, /Gasto líquido R\$ 0,00 · Limite não definido/);
   assert.match(rows[1].children[0].textContent, /Casa \/ Água · Gasto líquido R\$ 12,00 · Limite R\$ 0,00/);
   assert.match(rows[1].children[0].textContent, /Acima do limite em R\$ 12,00/);
   assert.equal(rows[0].children[2].hidden, true);
   assert.equal(rows[1].children[2].hidden, false);
+});
+
+function budgetPanel(put = () => ({ok:true})) {
+  const budgets = [
+    ["home", "Casa", 125, 0], ["water", "Água", 0, 2], ["bus", "Ônibus", 0, 3],
+    ["refund", "Livros", 0, 1], ["free", "Lazer", null, null], ["removed", "Viagem", null, 4]
+  ].map(([categoryId, categoryName, amountMinor, revision]) => ({
+    categoryId, categoryName, amountMinor, revision, parentId:categoryId === "water" ? "home" : null,
+    parentName:categoryId === "water" ? "Casa" : null
+  }));
+  const expensesByCategory = [0, 1, 3].map((index, i) => {
+    const {categoryId, categoryName, parentId, parentName} = budgets[index];
+    return {categoryId, categoryName, parentId, parentName, amountMinor:[125, 80, -50][i]};
+  });
+  const data = {month:"2026-12", ownerToken:testOwnerToken, currency:"BRL", expensesMinor:155, incomeMinor:0,
+    expensesByAccount:[{accountId:null, accountName:null, accountKind:null, amountMinor:155}],
+    budgets, expensesByCategory, transactions:[], refunds:[]};
+  const writes = [], requests = [];
+  const {app, document} = refundSelectionApp(() => ({ok:false}), {
+    window:{prompt:() => "1,23", confirm:() => true},
+    fetch:async (url, options) => {
+      requests.push(url);
+      if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
+      if (options.method === "PUT") {
+        writes.push({url, payload:options.body ? JSON.parse(options.body) : null});
+        return put(url);
+      }
+      if (url === "/api/transactions?month=2026-12") return {ok:true, json:async () => data};
+      return {ok:false, status:503};
+    }
+  });
+  const get = id => document.getElementById(id);
+  get("month").value = data.month;
+  const choose = state => get("budget-filter-" + state).listeners.click();
+  const counts = () => ["all","above","at","below","unset"].map(state => get("budget-count-" + state).textContent);
+  return {app, data, get, choose, counts, writes, requests};
+}
+
+test("budget filters count direct spending, zero limits, negative refunds and removed limits without requests", async () => {
+  const {app, get, choose, counts, requests} = budgetPanel();
+  await app.month();
+  await new Promise(resolve => setImmediate(resolve));
+  const before = requests.length;
+  assert.deepEqual(counts(), ["6", "1", "2", "1", "2"]);
+  assert.equal(get("budget-filters").hidden, false);
+  assert.equal(get("budget-filter-all").ariaPressed, "true");
+  const labels = () => Array.from(get("budget-list").children, row => row.children[0].textContent.split(" · ")[0]);
+  choose("above");
+  assert.deepEqual(labels(), ["Casa / Água"]);
+  assert.equal(get("budget-filter-above").ariaPressed, "true");
+  assert.equal(get("budget-filter-all").ariaPressed, "false");
+  choose("at");
+  assert.deepEqual(labels(), ["Casa", "Ônibus"]);
+  choose("below");
+  assert.deepEqual(labels(), ["Livros"]);
+  assert.match(get("budget-list").children[0].children[0].textContent, /Gasto líquido - R\$ 0,50.*Diferença matemática/);
+  choose("unset");
+  assert.deepEqual(labels(), ["Lazer", "Viagem"]);
+  assert.equal(get("budget-list").children[1].children[2].hidden, true);
+  assert.match(get("budget-results").textContent, /2 de 6/);
+  assert.equal(get("expenses").textContent, "R$ 1,55");
+  assert.equal(get("category-report-list").children.length, 3);
+  assert.deepEqual(counts(), ["6", "1", "2", "1", "2"]);
+  choose("all");
+  assert.equal(labels().length, 6);
+  assert.equal(requests.length, before);
+});
+
+test("budget filters distinguish an empty selection from the absence of categories", async () => {
+  const {app, get, data, counts, choose} = budgetPanel();
+  data.budgets[1].amountMinor = 200;
+  await app.month();
+  assert.deepEqual(counts(), ["6", "0", "2", "2", "2"]);
+  choose("above");
+  assert.equal(get("budget-empty").hidden, true);
+  assert.match(get("budget-results").textContent, /Nenhuma categoria/);
+  assert.equal(get("budget-list").children.length, 0);
+  choose("all");
+  assert.equal(get("budget-list").children.length, 6);
+  data.budgets = [];
+  data.expensesByCategory = [{categoryId:null, categoryName:null, parentId:null, parentName:null, amountMinor:155}];
+  await app.month();
+  assert.equal(get("budget-empty").hidden, false);
+  assert.equal(get("budget-filters").hidden, true);
+  assert.equal(get("budget-results").textContent, "");
+  assert.deepEqual(counts(), ["", "", "", "", ""]);
+});
+
+test("budget filters retain the original set and remove actions with their category, month and revision", async () => {
+  const {app, get, choose, writes} = budgetPanel();
+  await app.month();
+  assert.equal(get("budget-filter-all").ariaPressed, "true");
+  choose("unset");
+  const setting = get("budget-list").children[1].children[1].listeners.click();
+  assert.equal(get("budget-list").children.length, 0);
+  assert.equal(get("budget-filters").hidden, true);
+  await setting;
+  choose("above");
+  await get("budget-list").children[0].children[2].listeners.click();
+  assert.deepEqual(writes.filter(write => write.url.endsWith("/budget")).map(write => write.payload), [
+    {month:"2026-12", categoryId:"removed", amountMinor:123, revision:4},
+    {month:"2026-12", categoryId:"water", amountMinor:null, revision:2}
+  ]);
+});
+
+test("a rejected budget removal refreshes the month only after a conclusive cancellation", async () => {
+  for (const canceled of [true, false]) {
+    const {app, get, choose, requests, writes} = budgetPanel(url => {
+      if (url.endsWith("/budget")) return {ok:false, status:409};
+      if (url.endsWith("/cancel")) return {ok:canceled, status:canceled ? 204 : 503};
+      return {ok:true, status:204};
+    });
+    await app.month();
+    choose("above");
+    await get("budget-list").children[0].children[2].listeners.click();
+    assert.equal(writes.filter(write => write.url.endsWith("/cancel")).length, 1);
+    assert.equal(requests.filter(url => url.startsWith("/api/transactions?")).length, canceled ? 2 : 1);
+    assert.equal(get("ledger-cancel-pending").hidden, canceled);
+    if (canceled) {
+      assert.equal(get("budget-list").children.length, 6);
+      assert.equal(get("expenses").textContent, "R$ 1,55");
+      assert.match(get("budget-status").textContent, /rejeitada/i);
+      assert.doesNotMatch(get("budget-status").textContent, /cancele/i);
+    } else {
+      assert.equal(get("budget-list").children.length, 0);
+      assert.match(get("budget-status").textContent, /não confirmado/i);
+    }
+  }
+});
+
+test("budget filters reject inconsistent or duplicate rows without hiding a valid journal and other reports", async () => {
+  const {app, get, data, counts} = budgetPanel();
+  const valid = data.budgets;
+  const [home, water, ...rest] = valid;
+  for (const invalid of [null, [home, water, ...rest, home], [home, null, ...rest], [home, {...water, amountMinor:-1}, ...rest],
+    [home, {...water, revision:2 ** 53}, ...rest], [home, {...water, categoryName:" "}, ...rest],
+    [home, {...water, parentName:"Outra categoria"}, ...rest], [home, ...rest]]) {
+    data.budgets = valid;
+    await app.month();
+    assert.equal(get("budget-list").children.length, 6);
+    data.budgets = invalid;
+    await app.month();
+    assert.equal(get("expenses").textContent, "R$ 1,55");
+    assert.equal(get("account-report-list").children.length, 1);
+    assert.equal(get("category-report-list").children.length, 3);
+    assert.equal(get("budget-list").children.length, 0);
+    assert.equal(get("budget-filters").hidden, true);
+    assert.equal(get("budget-empty").hidden, true);
+    assert.deepEqual(counts(), ["", "", "", "", ""]);
+    assert.match(get("budget-status").textContent, /indisponível/);
+  }
+});
+
+test("budget filters cannot silently collapse duplicate spending groups or trust an inconsistent monthly sum", async () => {
+  const {app, get, data} = budgetPanel();
+  const [home, ...rest] = data.expensesByCategory;
+  await app.month();
+  for (const broken of [[{...home, amountMinor:100}, {...home, amountMinor:25}, ...rest], [home], null]) {
+    data.expensesByCategory = broken;
+    await app.month();
+    assert.equal(get("budget-list").children.length, 0);
+    assert.equal(get("budget-filters").hidden, true);
+    assert.equal(get("category-report-list").children.length, 0);
+    assert.equal(get("account-report-list").children.length, 1);
+    assert.equal(get("expenses").textContent, "R$ 1,55");
+  }
+});
+
+test("budget filters discard stale amounts and actions on input, failed reads, pending operations and logout", async () => {
+  const {app, get, choose, counts, writes} = budgetPanel();
+  const month = get("month");
+  for (const action of ["input", "failure", "pending", "logout"]) {
+    month.value = "2026-12";
+    await app.month();
+    assert.equal(get("budget-filter-all").ariaPressed, "true");
+    choose("at");
+    const oldSet = get("budget-list").children[0].children[1];
+    if (action === "pending") app.pending();
+    else if (action === "logout") app.logout();
+    else {
+      month.value = "2027-01";
+      if (action === "input") month.listeners.input();
+      else await app.month();
+    }
+    assert.equal(get("budget-filters").hidden, true, action);
+    assert.deepEqual(counts(), ["", "", "", "", ""], action);
+    assert.equal(get("budget-results").textContent, "", action);
+    choose("all");
+    await oldSet.listeners.click();
+    assert.equal(writes.length, 0, action);
+    assert.equal(get("budget-list").children.length, 0, action);
+  }
 });
 
 test("a lost budget write hides the comparison even after a delayed month response", async () => {
@@ -2291,6 +2569,274 @@ test("lost CSV import keeps only commitment and recovers its receipt after reloa
   assert.equal(storage.size, 0);
 });
 
+const csvFirst = {id: "a", date: "2026-01-01", description: "Café <teste>", amountMinor: 123, kind: "EXPENSE", state: "NEW"};
+const csvSecond = {...csvFirst, id: "b", date: "2026-01-02", amountMinor: 99999999999, kind: "CARD_PURCHASE", state: "REPEATED"};
+const csvBatch = "id,date,description,amount_minor,kind\na,2026-01-01,Café <teste>,123,EXPENSE\nb,2026-01-02,Café <teste>,99999999999,CARD_PURCHASE\n";
+
+function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}) {
+  const writes = [], listeners = [];
+  const {app, document, storage, sent} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/manual-csv/preview") return {ok: true, json: async () => rows};
+    if (url.startsWith("/api/manual-csv/") && options.method === "PUT") {
+      writes.push(options.body);
+      return save();
+    }
+    if (url.endsWith("/cancel")) return {ok: true, status: 204};
+    if (url.startsWith("/api/ledger-operations/") && extra.receipt) return {ok: true, json: async () => extra.receipt};
+    return {ok: false, status: 503};
+  }, new Map(), {window: {addEventListener(type, callback) { if (type === "storage") listeners.push(callback); }}, ...extra});
+  const field = id => document.getElementById("csv-" + id);
+  const enter = text => { field("input").value = text; field("input").listeners.input(); };
+  enter(csvBatch);
+  return {app, field, enter, writes, storage, sent, preview: () => field("preview").listeners.click(),
+    apply: () => field("apply").listeners.click(), cancel: () => document.getElementById("ledger-cancel-pending").listeners.click(),
+    notify: event => listeners.forEach(callback => callback(event))};
+}
+
+const csvKey = "gastos-ledger-operation:" + testOwnerToken;
+async function pendingCsv(id = "00000000-0000-4000-8000-000000000071") {
+  const hash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload: csvBatch})));
+  return "IMPORT:" + id + ":" + Buffer.from(hash).toString("hex");
+}
+
+for (const resolution of ["cancel", "APPLIED", "CANCELED"]) test("CSV requires a new preview after " + resolution, async () => {
+  const receipt = {status: resolution, action: resolution === "APPLIED" ? "IMPORT" : null};
+  const {app, field, preview, apply, cancel, writes, storage} = csvPanel([csvFirst, csvSecond], undefined, {receipt});
+  storage.set(csvKey, await pendingCsv());
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  if (resolution === "cancel") await cancel();
+  else await app.month();
+  assert.equal(storage.size, 0);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  assert.match(field("message").textContent, resolution === "APPLIED" ? /confirmad/ : /cancelad/);
+  await apply();
+  assert.deepEqual(writes, []);
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV receipt recovery replaces the lost result without leaving old rows", async () => {
+  const {app, field, preview, apply, writes} = csvPanel([csvFirst, csvSecond], async () => { throw new Error("lost"); },
+    {receipt: {status: "APPLIED", action: "IMPORT"}});
+  await preview();
+  await apply();
+  assert.match(field("message").textContent, /não confirmado/);
+  await app.month();
+  assert.doesNotMatch(field("message").textContent, /não confirmado|pendente/);
+  assert.match(field("message").textContent, /confirmad/);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV cancellation during the preview digest invalidates the delayed result", async () => {
+  let finish;
+  const crypto = {subtle: {digest: (...args) => new Promise(resolve => { finish = () => resolve(webcrypto.subtle.digest(...args)); })}};
+  const {field, preview, cancel, storage} = csvPanel([csvFirst, csvSecond], undefined, {crypto});
+  storage.set(csvKey, await pendingCsv());
+  const reading = preview();
+  await waitForTestCallback(() => finish);
+  await cancel();
+  finish();
+  await reading;
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /cancelad/);
+  assert.equal(field("input").value, csvBatch);
+});
+
+test("CSV discards the preview on owner storage changes and reconciles a remote receipt", async () => {
+  const {app, field, preview, apply, notify, storage, writes} = csvPanel([csvFirst, csvSecond], undefined,
+    {receipt: {status: "APPLIED", action: "IMPORT"}});
+  const pending = await pendingCsv();
+  await preview();
+  notify({key: csvKey + "-other", oldValue: null, newValue: pending});
+  assert.equal(field("apply").disabled, false);
+  storage.set(csvKey, pending);
+  notify({key: csvKey, oldValue: null, newValue: pending});
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  storage.delete(csvKey);
+  notify({key: csvKey, oldValue: pending, newValue: null});
+  await app.month();
+  assert.match(field("message").textContent, /confirmad/);
+  assert.equal(field("input").value, csvBatch);
+  await apply();
+  assert.deepEqual(writes, []);
+});
+
+for (const change of ["removed", "replaced", "created"]) test("CSV rechecks the " + change + " key under the write lock", async () => {
+  let acquire;
+  const navigator = {locks: {request: (name, options, fn) => new Promise(resolve => { acquire = () => resolve(fn({})); })}};
+  const {field, preview, apply, storage, writes} = csvPanel([csvFirst, csvSecond], undefined, {navigator});
+  if (change !== "created") storage.set(csvKey, await pendingCsv());
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  const saving = apply();
+  await waitForTestCallback(() => acquire);
+  const next = change === "removed" ? null : await pendingCsv("00000000-0000-4000-8000-000000000072");
+  if (next) storage.set(csvKey, next);
+  else storage.delete(csvKey);
+  acquire();
+  await saving;
+  assert.deepEqual(writes, []);
+  assert.equal(storage.get(csvKey) || null, next);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  assert.match(field("message").textContent, /prévia/);
+});
+
+test("CSV explicit retry after a matching preview reuses the original pending key", async () => {
+  const {preview, apply, storage, sent, writes} = csvPanel([csvFirst, csvSecond]);
+  const pending = await pendingCsv();
+  storage.set(csvKey, pending);
+  await preview();
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(sent.find(request => request.method === "PUT").url, "/api/manual-csv/" + pending.split(":")[1]);
+  assert.equal(storage.size, 0);
+});
+
+for (const stage of ["preview", "write"]) test("CSV discards a key replaced during the " + stage + " digest before the storage event", async () => {
+  let finish, delay = stage === "preview";
+  const crypto = {subtle: {digest: (...args) => delay
+    ? new Promise(resolve => { finish = () => resolve(webcrypto.subtle.digest(...args)); })
+    : webcrypto.subtle.digest(...args)}};
+  const {field, preview, apply, storage, writes} = csvPanel([csvFirst, csvSecond], undefined, {crypto});
+  storage.set(csvKey, await pendingCsv());
+  if (stage === "write") {
+    await preview();
+    assert.equal(field("apply").disabled, false);
+    delay = true;
+  }
+  const request = stage === "write" ? apply() : preview();
+  await waitForTestCallback(() => finish);
+  const newer = await pendingCsv("00000000-0000-4000-8000-000000000072");
+  storage.set(csvKey, newer);
+  finish();
+  await request;
+  assert.equal(storage.get(csvKey), newer);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /prévia/);
+  assert.deepEqual(writes, []);
+});
+
+for (const [problem, rows] of [
+  ["empty", []], ["truncated", [csvFirst]], ["reordered", [csvSecond, csvFirst]],
+  ["unknown state", [csvFirst, {...csvSecond, state: "OTHER"}]],
+  ["different amount", [csvFirst, {...csvSecond, amountMinor: 99999999998}]],
+  ["different description", [csvFirst, {...csvSecond, description: "Outro"}]],
+  ["different type", [csvFirst, {...csvSecond, kind: "INCOME"}]],
+  ["different date", [csvFirst, {...csvSecond, date: "2026-01-03"}]],
+  ["different id", [csvFirst, {...csvSecond, id: "c"}]]
+]) test("CSV rejects a preview with " + problem + " before displaying any rows", async () => {
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /prévia/i);
+  await apply();
+  assert.equal(writes.length, 0);
+});
+
+test("CSV confirms exactly the reviewed body once and keeps conflicts visible but disabled", async () => {
+  const rows = [csvFirst, {...csvSecond, state: "CONFLICT"}];
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  assert.equal(field("list").children.length, 2);
+  assert.match(field("list").children[1].textContent, /conflito/);
+  assert.equal(field("apply").disabled, true);
+  rows[1] = csvSecond;
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  assert.match(field("list").children[0].textContent, /Café <teste>.*R\$ 1,23.*novo/);
+  assert.match(field("list").children[1].textContent, /R\$ 999\.999\.999,99.*já importado/);
+  await Promise.all([apply(), apply()]);
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(field("apply").disabled, true);
+  assert.match(field("message").textContent, /Importação confirmada/);
+});
+
+for (const outcome of ["success", "lost", "logout"]) test("CSV edits while saving preserve the new text after " + outcome, async () => {
+  let finish;
+  const rows = [csvFirst, csvSecond];
+  const {field, enter, preview, apply, app, writes, sent} = csvPanel(rows, () => new Promise((resolve, reject) => {
+    finish = () => outcome === "lost" ? reject(new Error("lost")) : resolve({ok: true, status: 204});
+  }));
+  await preview();
+  const saving = apply();
+  await waitForTestCallback(() => finish);
+  const edited = csvBatch.replace("a,", "c,");
+  enter(edited);
+  rows[0] = {...csvFirst, id: "c"};
+  await preview();
+  assert.equal(sent.filter(request => request.url.endsWith("/preview")).length, 1);
+  if (outcome === "logout") app.logout();
+  finish();
+  await saving;
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(field("input").value, outcome === "logout" ? "" : edited);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  if (outcome === "logout") assert.equal(field("message").textContent, "");
+  else {
+    assert.match(field("message").textContent, /anterior/);
+    assert.match(field("message").textContent, outcome === "lost" ? /não confirmado/ : /confirmado/);
+    await preview();
+    assert.equal(field("apply").disabled, outcome === "lost");
+    assert.match(field("list").children[0].textContent, /^c ·/);
+    if (outcome === "lost") {
+      assert.match(field("message").textContent, /pendente/);
+      enter(csvBatch);
+      rows[0] = csvFirst;
+      await preview();
+      assert.equal(field("apply").disabled, false);
+      assert.deepEqual(writes, [csvBatch]);
+    }
+  }
+});
+
+test("CSV edits during a month refresh do not leave a stale waiting message", async () => {
+  let finish;
+  const {field, preview, apply, enter, writes} = csvPanel([csvFirst, csvSecond], undefined, {
+    monthResponse: () => new Promise(resolve => { finish = () => resolve({ok: false, status: 503}); })
+  });
+  await preview();
+  const saving = apply();
+  await waitForTestCallback(() => finish);
+  assert.match(field("message").textContent, /confirmada/);
+  enter("novo conteúdo");
+  finish();
+  await saving;
+  assert.match(field("message").textContent, /nova prévia/);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("apply").disabled, true);
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV shows a confirmed rejection when a 409 is followed by a successful cancellation", async () => {
+  const {field, preview, apply, sent, storage} = csvPanel([csvFirst, csvSecond], async () => ({ok: false, status: 409}));
+  await preview();
+  await apply();
+  assert.equal(sent.filter(request => request.url.endsWith("/cancel")).length, 1);
+  assert.equal(storage.size, 0);
+  assert.match(field("message").textContent, /rejeitad/);
+  assert.doesNotMatch(field("message").textContent, /não confirmado|cancele/);
+  assert.equal(field("input").value, csvBatch);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("preview").disabled, false);
+});
+
 test("CSV preview response cannot confirm edited text or survive logout", async () => {
   const controls = new Map(); let release;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
@@ -2828,6 +3374,34 @@ test("refund selection distinguishes otherwise identical expenses and card purch
   }
 });
 
+test("the spending link has a light keyboard indicator on the dark card", () => {
+  const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
+  assert.match(styles, /\.main-card a:focus-visible\s*\{[^}]*outline-color:\s*#fff\b/);
+});
+
+test("the month selector preserves keyboard focus and readable reference text", () => {
+  const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
+  const rule = selector => styles.match(selector)?.[1] || "";
+  const root = rule(/:root\s*\{([^}]*)\}/);
+  const colors = new Map(Array.from(root.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/gi), match => [match[1], match[2]]));
+  const month = rule(/\.month-control input\s*\{([^}]*)\}/);
+  assert.ok(month);
+  assert.doesNotMatch(month, /outline(?:-style|-width)?:\s*(?:none|0\b)/);
+  assert.match(styles, /input:focus-visible[^{]*\{[^}]*outline:\s*[2-9]px solid/);
+  const luminance = hex => {
+    const rgb = hex.slice(1).match(/../g).map(channel => parseInt(channel, 16) / 255);
+    const [r, g, b] = rgb.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return r * 0.2126 + g * 0.7152 + b * 0.0722;
+  };
+  for (const selector of [/\.month-control span\s*\{([^}]*)\}/, /\.transaction-meta\s*\{([^}]*)\}/]) {
+    const value = rule(selector).match(/(?:^|;)\s*color:\s*(?:var\((--[\w-]+)\)|(#[\da-f]{6}))/i);
+    assert.ok(value);
+    const color = value[2] || colors.get(value[1]);
+    assert.ok(color);
+    assert.ok(1.05 / (luminance(color) + 0.05) >= 4.5);
+  }
+});
+
 test("refund selection uses a persistent live region before the fields and wraps the history", () => {
   const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
   const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
@@ -2857,6 +3431,7 @@ function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
         return {ok: true, json: async () => ({commitment: "a".repeat(96)})};
       }
       if (url.startsWith("/api/transactions?")) {
+        if (extra.monthResponse) return extra.monthResponse();
         const month = new URL(url, "http://localhost").searchParams.get("month");
         return {ok: true, json: async () => ({month, currency: "BRL", ownerToken: testOwnerToken,
           expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
@@ -3551,10 +4126,22 @@ test("lost budget response keeps goal history unavailable, but a definite reject
     const controls=new Map();
     function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}
     const document={getElementById(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);},createElement(){return el();}};
-    const fetch=async url=>{if(url==="/api/csrf")return {ok:true,json:async()=>({headerName:"X-CSRF",token:"synthetic"})}; if(typeof url==="string" && url.endsWith("/budget-reservation"))return {ok:true,status:204}; if(typeof url==="string" && url.endsWith("/budget")){if(failure==="network")throw new Error("lost");return {ok:false,status:409};} if(typeof url==="string" && url.endsWith("/cancel"))return {ok:true,status:204}; return new Promise(()=>{});};
+    let canceled = false;
+    const fetch = async url => {
+      if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
+      if (url.endsWith("/budget-reservation")) return {ok:true, status:204};
+      if (url.endsWith("/budget")) {
+        if (failure === "network") throw new Error("lost");
+        return {ok:false, status:409};
+      }
+      if (url.endsWith("/cancel")) { canceled = true; return {ok:true, status:204}; }
+      if (canceled && url.startsWith("/api/transactions?")) return {ok:false, status:503};
+      return new Promise(() => {});
+    };
     const isolated=testContext({document,fetch,console,URLSearchParams});
     const app=vm.runInContext(source+"\n;ledgerOwnerToken='00000000-0000-4000-8000-000000000099';({save:saveBudget,blocked:goalHistoryBlocked})",isolated);
     await app.save("2026-12","00000000-0000-4000-8000-000000000001",100,0);
+    assert.equal(canceled, failure === "rejection");
     assert.equal(app.blocked(),failure==="network",failure);
   }
 });
