@@ -1564,6 +1564,28 @@ function installmentPayload() {
   return {name, totalMinor: parseCents(byId("installment-total").value), count, firstDate};
 }
 
+function availableInstallmentPurchases(plans, transactions) {
+  const linked = new Set();
+  for (const plan of plans) {
+    if (!Array.isArray(plan.parts)) throw new Error("Parcelas inválidas.");
+    for (const part of plan.parts) {
+      if (part.linkId == null && part.transactionId == null) continue;
+      if (typeof part.linkId !== "string" || !part.linkId.trim()
+          || typeof part.transactionId !== "string" || !part.transactionId.trim()) {
+        throw new Error("Vínculo de parcela inválido.");
+      }
+      linked.add(part.transactionId);
+    }
+  }
+  const byAmount = new Map();
+  for (const item of transactions) {
+    if (item.kind !== "CARD_PURCHASE" || linked.has(String(item.id))) continue;
+    if (!byAmount.has(item.amountMinor)) byAmount.set(item.amountMinor, []);
+    byAmount.get(item.amountMinor).push(item);
+  }
+  return byAmount;
+}
+
 async function loadInstallments() {
   const version = ++installmentVersion, session = sessionVersion;
   if (installmentWriting) { byId("installment-status").textContent = "Parcelas não confirmadas. Aguarde o resultado."; return; }
@@ -1606,6 +1628,7 @@ async function loadInstallments() {
         if (cleared) { await loadInstallments(); return; }
       } else if (receipt.status !== 404) throw new Error("indisponível");
     }
+    const purchases = availableInstallmentPurchases(data.plans, monthTransactions || []);
     const rows = data.plans.map((plan) => {
       if (typeof plan.name !== "string" || typeof plan.id !== "string" || typeof plan.requestId !== "string"
           || !Number.isSafeInteger(plan.totalMinor) || plan.totalMinor < 1 || plan.totalMinor > 99999999999
@@ -1631,12 +1654,17 @@ async function loadInstallments() {
           unlink.setAttribute("aria-label", `Desvincular parcela ${part.number} de ${plan.name}`);
           unlink.addEventListener("click", () => writeInstallmentLink("DELETE", part.linkId)); row.append(unlink);
         } else if (!part.linkId && part.amountMinor > 0 && (!pendingLink || pendingLink.startsWith("PUT:"))) {
-          const candidates = (monthTransactions || []).filter((item) => item.kind === "CARD_PURCHASE" && item.amountMinor === part.amountMinor);
+          const candidates = purchases.get(part.amountMinor) || [];
           const select = document.createElement("select"); select.setAttribute("aria-label", `Compra de cartão para parcela ${part.number} de ${plan.name}`);
-          const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Escolha compra do mês"; select.append(empty);
+          select.disabled = candidates.length === 0;
+          const empty = document.createElement("option");
+          empty.value = "";
+          empty.textContent = select.disabled ? "Nenhuma compra livre deste valor no mês" : "Escolha compra do mês";
+          select.append(empty);
           for (const candidate of candidates) { const option = document.createElement("option"); option.value = candidate.id; option.textContent = `${candidate.description} · ${candidate.date} · ${formatCents(candidate.amountMinor)}`; select.append(option); }
           const link = document.createElement("button"); link.type = "button"; link.className = "text-button"; link.textContent = `Vincular ${part.number}/${plan.count}`;
           link.setAttribute("aria-label", `Vincular parcela ${part.number} de ${plan.name}`);
+          link.disabled = select.disabled;
           link.addEventListener("click", () => {
             const chosen = candidates.find((item) => String(item.id) === select.value);
             if (!chosen) { byId("installment-message").textContent = "Escolha uma compra de cartão do mês com o mesmo valor."; return; }

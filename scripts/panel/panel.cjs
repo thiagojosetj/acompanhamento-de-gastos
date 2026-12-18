@@ -203,6 +203,38 @@ async function checkBreakdown(page) {
   await expectValue(page, "#budget-count-unset", "6");
 }
 
+async function checkInstallmentChoices(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+  await page.fill("#installment-name", "Material fictício");
+  await page.fill("#installment-total", "25,00");
+  await page.fill("#installment-count", "2");
+  await page.fill("#installment-date", "2026-05-05");
+  await page.click("#installment-submit");
+  const choice = part => page.getByLabel("Compra de cartão para parcela " + part + " de Material fictício");
+  const action = (name, part) => page.getByRole("button", { name: name + " parcela " + part + " de Material fictício", exact: true });
+  const available = choice(1);
+  await choice(2).waitFor();
+  const option = choice(2).locator("option").filter({ hasText: "Caderno" });
+  const id = await option.getAttribute("value");
+  assert.ok(id);
+  await choice(2).selectOption(id);
+  await action("Vincular", 2).click();
+  await action("Desvincular", 2).waitFor();
+  assert.ok(await available.isDisabled());
+  assert.ok(await action("Vincular", 1).isDisabled());
+  assert.equal(await available.locator("option").count(), 1);
+  assert.match(await available.textContent(), /Nenhuma compra livre/);
+  await checkWidth(page);
+  await action("Desvincular", 2).click();
+  await choice(2).waitFor();
+  assert.ok(await available.isEnabled());
+  assert.ok(await action("Vincular", 1).isEnabled());
+  const again = available.locator("option").filter({ hasText: "Caderno" });
+  assert.equal(await again.getAttribute("value"), id);
+  await expectValue(page, "#expenses", "R$ 47,50");
+  await checkWidth(page);
+}
+
 async function checkCsv(page) {
   await page.setViewportSize({ width: 320, height: 840 });
   await page.locator('section[aria-labelledby="csv-heading"] details, #csv-heading ~ details')
@@ -398,7 +430,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }
