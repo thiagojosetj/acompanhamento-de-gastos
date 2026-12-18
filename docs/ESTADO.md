@@ -1,5 +1,19 @@
 # Estado vivo
 
+## Datas civis e prova do limite de tempo do backup em 17/12/2026
+
+O [PR #11](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/11) entrou na `main` em [`dd1157b`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/dd1157bd021aab2546f9ca449e8eac8ead8d35f8). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50188101604) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `6e96838`.
+
+A [GAST-32](https://tjprojects.atlassian.net/browse/GAST-32) valida o último mês das parcelas antes de calcular a data e mantém a data civil da compra vinculada. Os testes cobrem valores, meses extremos, vínculo e desvínculo sob concorrência e os limites inclusivos da recorrência.
+
+A [GAST-38](https://tjprojects.atlassian.net/browse/GAST-38) e a [GAST-39](https://tjprojects.atlassian.net/browse/GAST-39) preservam as datas de lançamentos manuais, importações, estornos, transferências, saldos e faturas. A leitura e a gravação das colunas de data usam `LocalDate`. Não houve migração nem modificação de registros anteriores. Se uma data antiga tiver sido deslocada, é preciso conferir a origem antes de alterá-la.
+
+Em bancos descartáveis, os seis casos do diário falharam antes da correção no fuso de Kiritimati e passaram depois em duas JVMs, com os fusos de Kiritimati e São Paulo. As quatro regressões de saldos e faturas falharam antes e passaram entre 32 testes dirigidos. Os testes de parcelas e recorrências passaram em 17 verificações dirigidas.
+
+Na [GAST-37](https://tjprojects.atlassian.net/browse/GAST-37), a prova do prazo de backup separa a confirmação de prontidão do processo e os avisos da JVM. Três controles negativos confirmaram a recusa de sinais inválidos. A ferramenta de backup e seus prazos permanecem iguais. O aceite da restauração pessoal continua pendente na GAST-3.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 450 testes Java e 164 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.817 foram detectadas, 160 sobreviveram, 41 ficaram sem cobertura e 3 excederam o tempo. O PIT detectou 35 das 37 mutações nas linhas Java modificadas. As duas sobreviventes deixam passar todos os itens ou pagamentos da consulta de faturas do mesmo titular. A GAST-29 inclui uma prova com duas faturas do mesmo mês para verificar essa separação.
+
 ## Revisão dos filtros e do resumo mensal em 17/12/2026
 
 A revisão do [PR #11](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/11) mostrou que dois caminhos de subcategoria com barras podiam ter o mesmo texto. Na [GAST-25](https://tjprojects.atlassian.net/browse/GAST-25), a tela passou a delimitar os nomes nesses casos. Os seletores de cada lançamento também aguardam a lista atual de contas ou categorias. A prova no Edge com 360 px e o JAR de produção em loopback confirmou os rótulos distintos e o bloqueio das atribuições durante uma resposta atrasada. O PostgreSQL de teste foi removido.

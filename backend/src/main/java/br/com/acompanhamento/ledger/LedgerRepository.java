@@ -1,7 +1,6 @@
 package br.com.acompanhamento.ledger;
 
 import br.com.acompanhamento.domain.Transaction;
-import java.sql.Date;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
@@ -33,11 +32,11 @@ public class LedgerRepository {
         jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
                 + "original_occurred_on, original_description, original_amount_minor, original_kind) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
-                id, requestId, owner, Date.valueOf(date), description, amountMinor, kind.name(),
-                Date.valueOf(date), description, amountMinor, kind.name());
+                id, requestId, owner, date, description, amountMinor, kind.name(),
+                date, description, amountMinor, kind.name());
         return jdbc.queryForObject("SELECT id, original_occurred_on, original_description, original_amount_minor, original_kind, deleted_at FROM manual_transactions "
                 + "WHERE owner_id = ? AND request_id = ?", (rs, row) -> {
-                    if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getDate("original_occurred_on").toLocalDate())
+                    if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getObject("original_occurred_on", LocalDate.class))
                             || !description.equals(rs.getString("original_description")) || amountMinor != rs.getLong("original_amount_minor")
                             || !kind.name().equals(rs.getString("original_kind"))) {
                         throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
@@ -52,10 +51,10 @@ public class LedgerRepository {
                 + "LEFT JOIN manual_categories c ON c.owner_id = t.owner_id AND c.id = t.category_id "
                 + "LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
                 + "WHERE t.owner_id = ? AND t.occurred_on >= ? AND t.occurred_on < ? AND t.deleted_at IS NULL ORDER BY t.occurred_on DESC, t.id",
-                (rs, row) -> new Entry(rs.getObject("id", UUID.class), rs.getDate("occurred_on").toLocalDate(),
+                (rs, row) -> new Entry(rs.getObject("id", UUID.class), rs.getObject("occurred_on", LocalDate.class),
                         rs.getString("description"), rs.getLong("amount_minor"), Transaction.Kind.valueOf(rs.getString("kind")), Transaction.Status.CONFIRMED, rs.getLong("revision"), rs.getObject("category_id", UUID.class), rs.getObject("account_id", UUID.class),
                         rs.getString("category_name"), rs.getObject("parent_id", UUID.class), rs.getString("parent_name")),
-                owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+                owner, month.atDay(1), month.plusMonths(1).atDay(1));
     }
 
     public List<Budget> findBudgets(String owner, YearMonth month) {
@@ -65,7 +64,7 @@ public class LedgerRepository {
                 + "WHERE c.owner_id = ? ORDER BY c.name, c.id",
                 (rs, row) -> new Budget(rs.getObject("id", UUID.class), rs.getString("name"), rs.getObject("parent_id", UUID.class),
                         rs.getString("parent_name"), rs.getObject("amount_minor", Long.class), rs.getObject("revision", Long.class)),
-                Date.valueOf(month.atDay(1)), owner);
+                month.atDay(1), owner);
     }
 
     public List<Refund> findRefunds(String owner, YearMonth month) {
@@ -75,11 +74,11 @@ public class LedgerRepository {
                 + "LEFT JOIN manual_categories c ON c.owner_id = r.owner_id AND c.id = r.category_id "
                 + "LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "
                 + "WHERE r.owner_id = ? AND r.occurred_on >= ? AND r.occurred_on < ? ORDER BY r.occurred_on DESC, r.id",
-                (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDate(3).toLocalDate(),
+                (rs, row) -> new Refund(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, LocalDate.class),
                         rs.getString(4), rs.getLong(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getObject(8, UUID.class),
-                        rs.getString(9), rs.getBoolean(10), rs.getDate(11).toLocalDate(), rs.getLong(12), rs.getString(13),
+                        rs.getString(9), rs.getBoolean(10), rs.getObject(11, LocalDate.class), rs.getLong(12), rs.getString(13),
                         rs.getObject("account_id", UUID.class)),
-                owner, Date.valueOf(month.atDay(1)), Date.valueOf(month.plusMonths(1).atDay(1)));
+                owner, month.atDay(1), month.plusMonths(1).atDay(1));
     }
 
     public Map<UUID, AccountLabel> findAccountLabels(String owner) {
@@ -129,7 +128,7 @@ public class LedgerRepository {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         }
         jdbc.update("UPDATE manual_transactions SET occurred_on = ?, description = ?, amount_minor = ?, kind = ?, revision = revision + 1 "
-                + "WHERE id = ? AND owner_id = ?", Date.valueOf(date), description, amountMinor, kind.name(), id, owner);
+                + "WHERE id = ? AND owner_id = ?", date, description, amountMinor, kind.name(), id, owner);
         return true;
     }
 

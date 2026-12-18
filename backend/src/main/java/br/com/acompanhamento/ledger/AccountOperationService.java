@@ -45,7 +45,8 @@ public class AccountOperationService {
                     }
                     case "ACCOUNT_BALANCE" -> {
                         if (current.balance() != input.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
-                        jdbc.update("UPDATE manual_accounts SET balance_minor = ?, balance_date = ?, balance_revision = balance_revision + 1 WHERE owner_id = ? AND id = ?", input.amountMinor(), input.date() == null ? null : java.sql.Date.valueOf(input.date()), owner, input.accountId());
+                        jdbc.update("UPDATE manual_accounts SET balance_minor = ?, balance_date = ?, balance_revision = balance_revision + 1 WHERE owner_id = ? AND id = ?",
+                                input.amountMinor(), input.date(), owner, input.accountId());
                     }
                     default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
                 }

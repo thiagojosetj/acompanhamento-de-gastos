@@ -10,7 +10,8 @@ final class InstallmentSchedule {
 
     static List<Part> calculate(long total, int count, LocalDate firstDate) {
         if (total < 1 || total > 99999999999L || count < 1 || count > 120 || firstDate == null
-                || firstDate.getYear() < 1 || YearMonth.from(firstDate).plusMonths(count - 1L).getYear() > 9998) {
+                || firstDate.getYear() < 1 || firstDate.getYear() > 9998
+                || YearMonth.from(firstDate).plusMonths(count - 1L).getYear() > 9998) {
             throw new IllegalArgumentException("Invalid installment schedule");
         }
         var result = new ArrayList<Part>();

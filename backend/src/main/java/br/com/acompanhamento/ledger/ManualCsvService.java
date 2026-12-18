@@ -1,5 +1,6 @@
 package br.com.acompanhamento.ledger;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -20,7 +21,7 @@ public class ManualCsvService {
         List<Preview> result = new ArrayList<>();
         for (ManualCsv.Row row : rows) {
             var matches = jdbc.query("SELECT t.original_occurred_on, t.original_description, t.original_amount_minor, t.original_kind, t.deleted_at FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ?",
-                    (rs, i) -> rs.getTimestamp(5) == null && row.date().equals(rs.getDate(1).toLocalDate()) && row.description().equals(rs.getString(2)) && row.amountMinor() == rs.getLong(3) && row.kind().name().equals(rs.getString(4)), owner, row.id());
+                    (rs, i) -> rs.getTimestamp(5) == null && row.date().equals(rs.getObject(1, LocalDate.class)) && row.description().equals(rs.getString(2)) && row.amountMinor() == rs.getLong(3) && row.kind().name().equals(rs.getString(4)), owner, row.id());
             result.add(new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(), matches.isEmpty() ? "NEW" : matches.get(0) ? "REPEATED" : "CONFLICT"));
         }
         return result;
@@ -46,7 +47,7 @@ public class ManualCsvService {
         for (ManualCsv.Row row : rows) {
             var existing = jdbc.query("SELECT t.id, t.original_occurred_on, t.original_description, t.original_amount_minor, t.original_kind, t.deleted_at FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ? FOR UPDATE OF t",
                     (rs, i) -> {
-                        if (rs.getTimestamp(6) != null || !row.date().equals(rs.getDate(2).toLocalDate()) || !row.description().equals(rs.getString(3)) || row.amountMinor() != rs.getLong(4) || !row.kind().name().equals(rs.getString(5))) throw new ResponseStatusException(HttpStatus.CONFLICT);
+                        if (rs.getTimestamp(6) != null || !row.date().equals(rs.getObject(2, LocalDate.class)) || !row.description().equals(rs.getString(3)) || row.amountMinor() != rs.getLong(4) || !row.kind().name().equals(rs.getString(5))) throw new ResponseStatusException(HttpStatus.CONFLICT);
                         return rs.getObject(1, UUID.class);
                     }, owner, row.id());
             UUID id;

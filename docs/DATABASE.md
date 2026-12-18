@@ -2,6 +2,14 @@
 
 PostgreSQL; IDs UUID, `user_id` obrigatório e validado em todas as entidades privadas; horários UTC e datas financeiras locais explícitas, moeda ISO 4217 e valores monetários BIGINT em centavos com validação de limites. Nunca float. Campos pessoais só quando necessários. A autorização no servidor é obrigatória; RLS é defesa adicional a avaliar, não substituto.
 
+## Datas civis do diário
+
+Os dias de lançamentos, importações CSV, transferências e estornos são datas civis, sem hora nem fuso. O código utiliza `LocalDate` na leitura e na escrita das colunas `DATE` do PostgreSQL. Essa regra também se aplica aos limites do mês e à comparação com a data original de uma importação. Converter por um instante no fuso da JVM pode deslocar uma data válida, alterar o período da despesa ou gerar um conflito indevido no reenvio.
+
+A correção não altera dados gravados. Sem evidência da data informada, não é possível identificar com segurança um eventual deslocamento anterior. O teste `LedgerIntegrationTest#civilDate*` inclui outubro de 1582 e a passagem para 1995. Para reproduzir o caso de 31/12/1994, execute também esses testes em uma JVM isolada com `-Duser.timezone=Pacific/Kiritimati`.
+
+Saldos manuais mantêm a data de referência informada junto com o valor, ou ambos ausentes. Nas faturas, o início, o fim e o vencimento também são datas civis. A comparação de períodos e reenvios considera os dias exatos. Compras e pagamentos exibem as datas dos lançamentos de origem, independentemente do fuso do servidor.
+
 ## Tabelas e relacionamentos
 - users(id, email_normalizado único, auth_ref, created_at); credenciais delegadas a serviço de identidade selecionado.
 - accounts(id, user_id, instituição, tipo, moeda, estado, created_at, updated_at, deleted_at); cards(id, user_id, account_id opcional, nome, fechamento, vencimento, estado); não guardar número completo.
@@ -80,6 +88,14 @@ Essas tabelas são apenas preparação sintética: não são cofre operacional. 
 
 
 A migração V9 cria `synthetic_source_bindings`, com chave por proprietário/fonte, unicidade do item por proprietário e chave estrangeira composta para a fonte. Nenhum vínculo é criado automaticamente para fontes existentes. O identificador do item fica em texto claro e a restrição não impede alteração direta no banco; a tabela é exclusivamente para dados sintéticos.
+
+## Recorrências e planos parcelados (V16 a V18)
+
+As recorrências e os planos são previsões em BRL. Cada descrição aceita até 120 caracteres após remover espaços nas pontas. O valor da regra ou o total do plano fica entre 1 e 99.999.999.999 centavos. A recorrência ativa aplica-se do primeiro ao último mês informado, inclusive. Sem mês final, continua nos meses seguintes. O dia escolhido vai de 1 a 31. Em meses curtos, usa-se o último dia daquele mês e preserva-se o dia original para os meses seguintes.
+
+Um plano divide o total em 1 a 120 parcelas pelo quociente inteiro. As primeiras parcelas recebem um centavo adicional até distribuir o resto. Se houver menos centavos do que parcelas, as últimas ficam com zero. Só uma compra de cartão do mesmo dono e valor pode ser vinculada a uma parcela. O vínculo não gera outro lançamento.
+
+O intervalo aceito vai de janeiro de 0001 a dezembro de 9998, incluindo a última parcela. O plano grava e lê a primeira data como `LocalDate` em coluna `DATE`. A consulta também lê assim a data da compra vinculada. Isso preserva datas civis como 10/10/1582 sem ajuste de calendário pelo JDBC. A correção não reescreve datas já gravadas.
 
 ## Importação manual em formato próprio (V23)
 

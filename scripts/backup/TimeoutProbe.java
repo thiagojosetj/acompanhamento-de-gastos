@@ -10,6 +10,7 @@ public final class TimeoutProbe {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 1) {
+            System.err.println("Synthetic diagnostic before readiness");
             System.out.println("READY");
             System.out.flush();
             Thread.sleep(30000);
@@ -17,7 +18,8 @@ public final class TimeoutProbe {
         }
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         Process child = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), "TimeoutProbe", "child")
-                .redirectErrorStream(true).start();
+                // Only stdout carries the handshake. A JVM can emit diagnostics before main.
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             String ready = new BufferedReader(new InputStreamReader(child.getInputStream())).readLine();
             if (!"READY".equals(ready) || !child.isAlive()) throw new AssertionError("Child did not start and block");

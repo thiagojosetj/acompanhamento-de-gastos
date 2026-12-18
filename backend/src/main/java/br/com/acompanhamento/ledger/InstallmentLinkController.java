@@ -1,6 +1,7 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -65,7 +66,7 @@ public class InstallmentLinkController {
                 (rs, row) -> new TransactionView(rs.getLong(1), rs.getString(2), rs.getLong(3)), owner, input.transactionId());
         if (transactions.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         var plans = jdbc.query("SELECT total_minor, part_count, first_date FROM installment_plans WHERE owner_id = ? AND id = ? FOR UPDATE",
-                (rs, row) -> InstallmentSchedule.calculate(rs.getLong(1), rs.getInt(2), rs.getDate(3).toLocalDate()), owner, input.planId());
+                (rs, row) -> InstallmentSchedule.calculate(rs.getLong(1), rs.getInt(2), rs.getObject(3, LocalDate.class)), owner, input.planId());
         if (plans.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         if (input.partNumber() > plans.get(0).size()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         TransactionView transaction = transactions.get(0);
