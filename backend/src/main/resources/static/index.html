@@ -71,14 +71,26 @@
         <article class="summary-card"><div class="card-top"><span>FATURAS DO MÊS</span><span class="soft-icon" aria-hidden="true">▤</span></div><strong id="due-count" class="unavailable">—</strong><p id="due-detail"></p><a class="card-foot" href="#invoice-due-heading">Ver faturas por vencimento</a></article>
       </section>
       <div class="info-strip"><span class="info-icon" aria-hidden="true">i</span><p><strong>Por enquanto, seus lançamentos são manuais.</strong> Nenhum banco está conectado. Os totais mostram apenas os itens registrados aqui e podem não refletir todos os seus gastos.</p></div>
-      <section class="panel category-report" aria-labelledby="evolution-heading">
+      <section class="panel category-report evolution" aria-labelledby="evolution-heading">
         <h2 id="evolution-heading" tabindex="-1">Evolução mensal</h2>
-        <p>Receitas e gastos líquidos dos registros manuais, incluindo estornos em suas datas. Transferências, pagamentos, investimentos e previsões não entram nos totais. A ausência de registros não comprova ausência de movimentos fora do aplicativo.</p>
+        <p>Compare os registros manuais até o mês de referência ou escolha um período de até 12 meses.</p>
+        <div class="evolution-shortcuts" role="group" aria-label="Período até o mês de referência, incluindo esse mês">
+          <button type="button" id="evolution-3" aria-pressed="false">3 meses</button>
+          <button type="button" id="evolution-6" aria-pressed="false">6 meses</button>
+          <button type="button" id="evolution-12" aria-pressed="false">12 meses</button>
+        </div>
         <form id="evolution-form" class="report-controls">
-        <label for="evolution-start">Mês inicial</label><input id="evolution-start" type="month" min="0001-01" max="9998-12">
-        <label for="evolution-end">Mês final</label><input id="evolution-end" type="month" min="0001-01" max="9998-12">
-        <button type="submit" id="evolution-load" class="text-button">Consultar período</button></form><p>Escolha até 12 meses, incluindo início e fim.</p>
-        <p id="evolution-status" role="status"></p><ul id="evolution-list" aria-label="Evolução mensal de receitas e gastos líquidos"></ul>
+          <label for="evolution-start">Mês inicial<input id="evolution-start" type="month" min="0001-01" max="9998-12" required></label>
+          <label for="evolution-end">Mês final<input id="evolution-end" type="month" min="0001-01" max="9998-12" required></label>
+          <button type="submit" id="evolution-load" class="text-button">Consultar período</button>
+        </form>
+        <p id="evolution-status" role="status" aria-atomic="true"></p>
+        <dl id="evolution-totals" hidden>
+          <div><dt>Gasto líquido no período</dt><dd id="evolution-expenses"></dd></div>
+          <div><dt>Receitas no período</dt><dd id="evolution-income"></dd></div>
+        </dl>
+        <ul id="evolution-list" aria-label="Evolução mensal de receitas e gastos líquidos"></ul>
+        <p>Os estornos reduzem o gasto na data em que foram registrados. As barras comparam valores absolutos na mesma escala. Transferências, pagamentos de fatura, investimentos e previsões ficam de fora.</p>
       </section>
       <section class="panel category-report" aria-labelledby="category-report-heading">
         <h2 id="category-report-heading" tabindex="-1">Gastos por categoria</h2>

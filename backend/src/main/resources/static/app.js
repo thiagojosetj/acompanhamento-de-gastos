@@ -16,6 +16,8 @@ const kinds = {
 };
 let requestVersion = 0;
 let evolutionVersion = 0;
+let evolutionSpan = 1; // A null span keeps the manually selected dates when the panel changes month.
+const evolutionShortcuts = [3, 6, 12];
 let authenticated = false;
 let pendingSubmission = null;
 let ledgerOwnerToken = null;
@@ -153,7 +155,8 @@ function showLogin() {
   clearGoals(""); editingGoal = null; goalCreateReady = true;
   for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
-  clearEvolution(""); byId("evolution-start").value = ""; byId("evolution-end").value = "";
+  clearEvolution(""); selectEvolutionSpan(1);
+  byId("evolution-start").value = ""; byId("evolution-end").value = "";
   clearRefunds("");
   byId("refund-amount").value = ""; byId("refund-date").value = "";
   refundAmountTouched = false; refundConfirmedNotice = false;
@@ -614,6 +617,7 @@ async function loadMonth() {
   const version = ++requestVersion;
   clearEvolution("Carregando evolução…");
   clearAccountReport("Carregando resumo…");
+  const evolutionAtStart = evolutionVersion;
   clearRefunds("Carregando estornos…");
   clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
@@ -726,6 +730,7 @@ async function loadMonth() {
       showApp(); markCategoryReportUncertain();
       clearAccountReport("Operação pendente. Confira o resultado antes de consultar os gastos por conta.");
       invalidateInvoiceDue("Confirme a operação pendente e atualize o mês.");
+      clearEvolution("Evolução indisponível até confirmar a operação e atualizar o mês.");
       if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       const pendingCategory = /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending);
       if (pendingCategory) loadCategoryReservation();
@@ -766,9 +771,7 @@ async function loadMonth() {
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
-    if (!byId("evolution-start").value) byId("evolution-start").value = month;
-    if (!byId("evolution-end").value) byId("evolution-end").value = month;
-    loadEvolution();
+    if (evolutionAtStart === evolutionVersion && byId("month").value === month) refreshEvolution();
     loadCategories();
     loadAccounts();
     loadGoals();
@@ -782,6 +785,7 @@ async function loadMonth() {
     if (version === requestVersion) {
       monthTransactions = null;
       clearAccountReport("Resumo por conta indisponível. Atualize o mês.");
+      clearEvolution("Evolução indisponível. Atualize o mês para tentar novamente.");
       byId("category-report-list").replaceChildren();
       byId("category-report-empty").hidden = true;
       byId("category-report-status").textContent = "";
@@ -789,7 +793,7 @@ async function loadMonth() {
       byId("budget-empty").hidden = true;
       byId("budget-status").textContent = "";
       byId("recurrence-status").textContent = "Previsões indisponíveis.";
-      invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
+      invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.", "Indisponível");
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -799,37 +803,142 @@ async function loadMonth() {
 }
 
 function clearEvolution(message) {
-  evolutionVersion++; byId("evolution-list").replaceChildren(); byId("evolution-status").textContent = message;
+  evolutionVersion++;
+  byId("evolution-totals").hidden = true;
+  byId("evolution-expenses").textContent = "";
+  byId("evolution-income").textContent = "";
+  byId("evolution-list").replaceChildren();
+  byId("evolution-status").textContent = message;
+}
+
+function evolutionIndex(month) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  if (!match || +match[1] < 1 || +match[1] > 9998) throw new Error("Informe meses válidos entre 0001 e 9998.");
+  return (+match[1] - 1) * 12 + +match[2] - 1;
+}
+
+function evolutionMonth(index) {
+  return `${String(Math.floor(index / 12) + 1).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
 }
 
 function evolutionMonths(start, end) {
-  const pattern = /^(\d{4})-(0[1-9]|1[0-2])$/;
-  const a = pattern.exec(start), b = pattern.exec(end);
-  if (!a || !b || +a[1] < 1 || +a[1] > 9998 || +b[1] < 1 || +b[1] > 9998) throw new Error("Informe meses válidos entre 0001 e 9998.");
-  const first = (+a[1] - 1) * 12 + +a[2] - 1, last = (+b[1] - 1) * 12 + +b[2] - 1;
+  const first = evolutionIndex(start), last = evolutionIndex(end);
   if (last < first || last - first > 11) throw new Error("Escolha um período em ordem de até 12 meses.");
-  return Array.from({length: last - first + 1}, (_, i) => `${String(Math.floor((first + i) / 12) + 1).padStart(4, "0")}-${String((first + i) % 12 + 1).padStart(2, "0")}`);
+  return Array.from({length: last - first + 1}, (_, i) => evolutionMonth(first + i));
 }
 
-function evolutionAmount(value, income = false) {
+function selectEvolutionSpan(size) {
+  evolutionSpan = size;
+  for (const span of evolutionShortcuts) byId("evolution-" + span).ariaPressed = String(span === size);
+}
+
+function refreshEvolution() {
+  if (evolutionSpan !== null) {
+    const end = byId("month").value;
+    try {
+      const first = evolutionIndex(end) - evolutionSpan + 1;
+      if (first < 0) throw new Error("Esse período começa antes de janeiro de 0001. Escolha um intervalo menor.");
+      byId("evolution-start").value = evolutionMonth(first);
+      byId("evolution-end").value = end;
+    } catch (error) {
+      byId("evolution-start").value = "";
+      byId("evolution-end").value = end;
+      clearEvolution(error.message);
+      return;
+    }
+  }
+  return loadEvolution();
+}
+
+function evolutionCents(value, income = false) {
   if (typeof value !== "string" || !/^(?:0|-?[1-9]\d{0,18})$/.test(value)) throw new Error("Valor de evolução inválido.");
   const cents = BigInt(value);
   if (cents < -9223372036854775808n || cents > 9223372036854775807n || (income && cents < 0n)) throw new Error("Valor de evolução fora do intervalo.");
+  return cents;
+}
+
+function evolutionAmount(cents) {
   return cents < 0n ? `- ${formatBigCents(-cents)}` : formatBigCents(cents);
 }
 
+function evolutionValue(label, cents, scale, style) {
+  const group = document.createElement("div");
+  group.className = "evolution-value " + style;
+  const name = document.createElement("span");
+  name.textContent = label;
+  const amount = document.createElement("strong");
+  amount.textContent = evolutionAmount(cents);
+  const bar = document.createElement("meter");
+  bar.setAttribute("aria-hidden", "true");
+  bar.max = 10000;
+  const magnitude = cents < 0n ? -cents : cents;
+  bar.value = Number(magnitude * 10000n / scale);
+  group.append(name, amount, bar);
+  return group;
+}
+
+function renderEvolution(months, expected) {
+  let expenses = 0n, income = 0n, scale = 1n, recorded = 0;
+  const values = months.map((item, index) => {
+    if (!item || item.month !== expected[index] || typeof item.hasRecords !== "boolean") throw new Error("Resposta de evolução inválida.");
+    if (!item.hasRecords) {
+      if (item.expensesMinor !== null || item.incomeMinor !== null) throw new Error("Resposta de evolução inválida.");
+      return null;
+    }
+    const spent = evolutionCents(item.expensesMinor), earned = evolutionCents(item.incomeMinor, true);
+    recorded++;
+    expenses += spent;
+    income += earned;
+    const magnitude = spent < 0n ? -spent : spent;
+    if (magnitude > scale) scale = magnitude;
+    if (earned > scale) scale = earned;
+    return {spent, earned};
+  });
+  const names = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+  const rows = values.map((value, index) => {
+    const row = document.createElement("li");
+    const date = document.createElement("time");
+    date.dateTime = expected[index];
+    date.textContent = `${names[Number(date.dateTime.slice(5)) - 1]} ${date.dateTime.slice(0, 4)}`;
+    row.append(date);
+    if (!value) {
+      const absent = document.createElement("span");
+      absent.className = "evolution-absent";
+      absent.textContent = "Sem movimentos ativos registrados";
+      row.append(absent);
+    } else {
+      const negative = value.spent < 0n;
+      row.append(
+        evolutionValue(negative ? "Estornos acima dos gastos" : "Gasto líquido", value.spent, scale,
+          negative ? "evolution-refunds" : "evolution-spend"),
+        evolutionValue("Receita", value.earned, scale, "evolution-revenue")
+      );
+    }
+    return row;
+  });
+  if (recorded) {
+    byId("evolution-expenses").textContent = evolutionAmount(expenses);
+    byId("evolution-income").textContent = evolutionAmount(income);
+    byId("evolution-totals").hidden = false;
+  }
+  byId("evolution-list").replaceChildren(...rows);
+  const count = (n) => n === 1 ? "1 mês" : `${n} meses`;
+  byId("evolution-status").textContent = `${count(recorded)} com registros · ${count(values.length - recorded)} sem registros. Só entram os registros do aplicativo.`;
+}
+
 async function loadEvolution() {
-  const version = ++evolutionVersion, ledgerVersion = requestVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  clearEvolution("Carregando evolução…");
+  const version = evolutionVersion, ledgerVersion = requestVersion, session = sessionVersion, owner = ledgerOwnerToken;
   const start = byId("evolution-start").value, end = byId("evolution-end").value;
-  byId("evolution-list").replaceChildren();
+  const reference = byId("month").value;
   let expected;
   try { expected = evolutionMonths(start, end); }
   catch (error) { byId("evolution-status").textContent = error.message; return; }
   if (!owner || ledgerHasPendingOperation() || pendingLedgerMutations.size) { byId("evolution-status").textContent = "Evolução indisponível até confirmar a operação e atualizar o mês."; return; }
-  byId("evolution-status").textContent = "Carregando evolução…";
-  const current = () => version === evolutionVersion && ledgerVersion === requestVersion && session === sessionVersion && owner === ledgerOwnerToken && start === byId("evolution-start").value && end === byId("evolution-end").value;
+  const current = () => version === evolutionVersion && ledgerVersion === requestVersion && session === sessionVersion
+    && owner === ledgerOwnerToken && reference === byId("month").value && start === byId("evolution-start").value && end === byId("evolution-end").value;
   const stale = () => {
-    if (current() && !ledgerHasPendingOperation()) return false;
+    if (current() && !ledgerHasPendingOperation() && !pendingLedgerMutations.size) return false;
     if (version === evolutionVersion && session === sessionVersion) clearEvolution("Evolução não confirmada. Atualize o mês e consulte novamente.");
     return true;
   };
@@ -840,26 +949,21 @@ async function loadEvolution() {
     if (!response.ok) throw new Error("Evolução indisponível ou valor fora do intervalo suportado.");
     const report = await response.json();
     if (stale()) return;
-    if (report.start !== start || report.end !== end || report.currency !== "BRL" || !Array.isArray(report.months) || report.months.length !== expected.length) throw new Error("Resposta de evolução inválida.");
-    const rows = report.months.map((item, index) => {
-      if (item.month !== expected[index] || typeof item.hasRecords !== "boolean") throw new Error("Resposta de evolução inválida.");
-      const row = document.createElement("li");
-      if (!item.hasRecords) {
-        if (item.expensesMinor !== null || item.incomeMinor !== null) throw new Error("Resposta de evolução inválida.");
-        row.textContent = `${item.month} · Sem movimentos ativos registrados; cobertura desconhecida.`;
-      } else row.textContent = `${item.month} · Gasto líquido ${evolutionAmount(item.expensesMinor)} · Receita ${evolutionAmount(item.incomeMinor, true)} · registros manuais`;
-      return row;
-    });
-    byId("evolution-list").replaceChildren(...rows);
-    byId("evolution-status").textContent = "Valores apenas dos registros manuais; cobertura externa desconhecida.";
+    if (!report || report.start !== start || report.end !== end || report.currency !== "BRL" || !Array.isArray(report.months) || report.months.length !== expected.length) throw new Error("Resposta de evolução inválida.");
+    renderEvolution(report.months, expected);
   } catch (error) { if (!stale()) clearEvolution(error.message || "Evolução indisponível."); }
 }
 
+for (const size of evolutionShortcuts) {
+  byId("evolution-" + size).addEventListener("click", () => { selectEvolutionSpan(size); return refreshEvolution(); });
+}
 for (const id of ["evolution-start", "evolution-end"]) {
-  byId(id).addEventListener("input", () => clearEvolution("Período alterado. Consulte novamente."));
-  byId(id).addEventListener("change", () => clearEvolution("Período alterado. Consulte novamente."));
+  const edit = () => { selectEvolutionSpan(null); clearEvolution("Período alterado. Consulte novamente."); };
+  byId(id).addEventListener("input", edit);
+  byId(id).addEventListener("change", edit);
 }
 byId("month").addEventListener("input", () => {
+  clearEvolution("Mês alterado. Atualize o painel.");
   invalidateInvoiceDue("Mês alterado. Atualize a lista.");
 });
 byId("evolution-form").addEventListener("submit", (event) => { event.preventDefault(); return loadEvolution(); });

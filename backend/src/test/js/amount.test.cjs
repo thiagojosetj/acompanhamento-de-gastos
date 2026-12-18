@@ -2844,11 +2844,141 @@ test("refund history distinguishes a voided record from a current refund", () =>
   assert.equal(rows[0].children[1].hidden, true); assert.equal(rows[1].children[1].hidden, false);
 });
 
+function evolutionPanel(reply) {
+  const requests = [];
+  const {app, document} = ledgerSessionApp(async (url) => {
+    if (!url.startsWith("/api/evolution?")) return new Promise(() => {});
+    requests.push(url);
+    const params = new URL(url, "http://localhost").searchParams;
+    return reply(params.get("start"), params.get("end"));
+  });
+  const field = (id) => document.getElementById("evolution-" + id);
+  return {app, requests, field, month: document.getElementById("month")};
+}
+
+function evolutionText(node) {
+  return [node.textContent, ...node.children.map(evolutionText)].join(" ").trim();
+}
+
+test("evolution shortcuts use the reference month, keep the year bounds and leave a manual range alone", async () => {
+  const {app, field, month, requests} = evolutionPanel(() => ({ok: false}));
+  month.value = "2027-01";
+  for (const [size, start] of [[3, "2026-11"], [6, "2026-08"], [12, "2026-02"]]) {
+    await field(size).listeners.click();
+    assert.equal(requests.at(-1), "/api/evolution?start=" + start + "&end=2027-01");
+    assert.equal(field("start").value, start);
+    assert.equal(field("end").value, "2027-01");
+  }
+  month.value = "9998-12";
+  await app.month();
+  assert.equal(requests.at(-1), "/api/evolution?start=9998-01&end=9998-12");
+  month.value = "0001-02";
+  await field(3).listeners.click();
+  assert.equal(requests.length, 4);
+  assert.match(field("status").textContent, /0001/);
+  assert.equal(field("start").value, "");
+  assert.equal(field("end").value, "0001-02");
+  month.value = "0001-03";
+  await field(3).listeners.click();
+  assert.equal(requests.at(-1), "/api/evolution?start=0001-01&end=0001-03");
+  field("start").value = "2025-05";
+  field("end").value = "2025-06";
+  field("end").listeners.input();
+  await field("form").listeners.submit({preventDefault() {}});
+  month.value = "2026-05";
+  await app.month();
+  assert.equal(requests.length, 7);
+  assert.equal(requests.at(-1), "/api/evolution?start=2025-05&end=2025-06");
+});
+
+test("evolution resets a pending period when the reference changes during response parsing", async () => {
+  let finish;
+  const {month, field} = evolutionPanel((start, end) => ({ok: true, json: () => new Promise((resolve) => {
+    finish = () => resolve({start, end, currency: "BRL", months: ["2026-10", "2026-11", "2026-12"].map((m) =>
+      ({month: m, hasRecords: true, expensesMinor: "85", incomeMinor: "20"}))});
+  })}));
+  const previous = field(3).listeners.click();
+  await waitForTestCallback(() => finish);
+  month.value = "2027-01";
+  month.listeners.input();
+  finish();
+  await previous;
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("status").textContent, /Mês alterado/);
+});
+
+test("evolution totals stay exact beyond long, count missing months and clear with the session", async () => {
+  const {app, field} = evolutionPanel((start, end) => ({ok: true, json: async () => ({start, end, currency: "BRL", months: [
+    {month: "2026-10", hasRecords: true, expensesMinor: "-9223372036854775808", incomeMinor: "9223372036854775807"},
+    {month: "2026-11", hasRecords: false, expensesMinor: null, incomeMinor: null},
+    {month: "2026-12", hasRecords: true, expensesMinor: "-1", incomeMinor: "2"}
+  ]})}));
+  await field(3).listeners.click();
+  assert.equal(field("totals").hidden, false);
+  assert.equal(field("expenses").textContent, "- R$ 92.233.720.368.547.758,09");
+  assert.equal(field("income").textContent, "R$ 92.233.720.368.547.758,09");
+  assert.match(field("status").textContent, /2 meses com registros.*1 mês sem registros/);
+  assert.match(evolutionText(field("list").children[0]), /Estornos acima dos gastos/);
+  assert.match(evolutionText(field("list").children[0]), /- R\$ 92\.233\.720\.368\.547\.758,08/);
+  assert.doesNotMatch(evolutionText(field("list").children[1]), /R\$/);
+  app.logout();
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("expenses").textContent, "");
+  assert.equal(field("income").textContent, "");
+});
+
+test("evolution refuses malformed or incomplete months and never shows an empty period as zero", async () => {
+  const row = {month: "2026-12", hasRecords: false, expensesMinor: null, incomeMinor: null};
+  let months = [row];
+  const {field} = evolutionPanel((start, end) => ({ok: true, json: async () => ({start, end, currency: "BRL", months})}));
+  const submit = () => field("form").listeners.submit({preventDefault() {}});
+  field("start").value = field("end").value = row.month;
+  await submit();
+  assert.match(field("status").textContent, /1 mês sem registros/);
+  assert.equal(field("totals").hidden, true);
+  const valid = {...row, hasRecords: true, expensesMinor: "10", incomeMinor: "100"};
+  for (const invalid of [[], [{...row, expensesMinor: "0"}], [{...valid, month: "2026-11"}],
+    [{...valid, incomeMinor: "-1"}], [{...valid, expensesMinor: "9223372036854775808"}], [{...valid, expensesMinor: 10}]]) {
+    months = [valid];
+    await submit();
+    assert.equal(field("totals").hidden, false);
+    months = invalid;
+    await submit();
+    assert.equal(field("totals").hidden, true);
+    assert.equal(field("income").textContent, "");
+    assert.equal(field("list").children.length, 0);
+    assert.match(field("status").textContent, /inválid|fora do intervalo/);
+  }
+});
+
+test("evolution ignores an older shortcut response after a manual query", async () => {
+  let finish;
+  const {field} = evolutionPanel((start, end) => {
+    const response = {ok: true, json: async () => ({start, end, currency: "BRL",
+      months: (start === end ? [end] : ["2026-10", "2026-11", "2026-12"]).map((month) =>
+        ({month, hasRecords: true, expensesMinor: "37", incomeMinor: "10"}))})};
+    return start === end ? response : new Promise((resolve) => { finish = () => resolve(response); });
+  });
+  const old = field(3).listeners.click();
+  await waitForTestCallback(() => finish);
+  field("start").value = "2026-12";
+  field("start").listeners.change();
+  await field("form").listeners.submit({preventDefault() {}});
+  finish();
+  await old;
+  assert.equal(field("list").children.length, 1);
+  assert.equal(field("expenses").textContent, "R$ 0,37");
+  field("end").listeners.input();
+  assert.equal(field("totals").hidden, true);
+  assert.equal(field("expenses").textContent, "");
+});
+
 test("evolution validates ranges and formats large signed cent strings exactly", () => {
   const controls = new Map();
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
-  const app = vm.runInContext(source + "\n;({months: evolutionMonths, amount: evolutionAmount})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
+  const app = vm.runInContext(source + "\n;({months: evolutionMonths, amount: (...args) => evolutionAmount(evolutionCents(...args))})", testContext({document, URLSearchParams, TextEncoder, fetch: () => new Promise(() => {})}));
   assert.deepEqual(Array.from(app.months("2026-12", "2027-01")), ["2026-12", "2027-01"]);
   assert.deepEqual(Array.from(app.months("0001-01", "0001-01")), ["0001-01"]);
   assert.deepEqual(Array.from(app.months("9998-12", "9998-12")), ["9998-12"]);
@@ -2889,7 +3019,10 @@ test("evolution displays absent records separately from a recorded zero", async 
   const app = vm.runInContext(source + `\n;ledgerOwnerToken = '${owner}'; ({load: loadEvolution})`, testContext({document, URLSearchParams, TextEncoder, fetch}));
   document.getElementById("evolution-start").value = "2026-01"; document.getElementById("evolution-end").value = "2026-02";
   await app.load(); const rows = document.getElementById("evolution-list").children;
-  assert.match(rows[0].textContent, /Sem movimentos ativos registrados/); assert.match(rows[1].textContent, /Gasto líquido R\$ 0,00 · Receita R\$ 0,00/);
+  assert.match(evolutionText(rows[0]), /Sem movimentos ativos registrados/);
+  assert.match(evolutionText(rows[1]), /Gasto líquido R\$ 0,00 Receita R\$ 0,00/);
+  assert.equal(document.getElementById("evolution-expenses").textContent, "R$ 0,00");
+  assert.equal(document.getElementById("evolution-income").textContent, "R$ 0,00");
 });
 
 test("other tab pending operation hides evolution immediately", async () => {
@@ -2906,6 +3039,8 @@ test("other tab pending operation hides evolution immediately", async () => {
   const key = `gastos-ledger-operation:${owner}`, pending = `REFUND_CREATE:${id}:${"a".repeat(96)}`; storage.set(key, pending);
   for (const cb of callbacks.storage || []) cb({key, oldValue: null, newValue: pending});
   assert.equal(document.getElementById("evolution-list").children.length, 0); await app.load();
+  assert.equal(document.getElementById("evolution-totals").hidden, true);
+  assert.equal(document.getElementById("evolution-expenses").textContent, "");
   assert.match(document.getElementById("evolution-status").textContent, /indisponível/);
 });
 
