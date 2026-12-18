@@ -956,7 +956,7 @@ test("recurrence toggle preserves an unfinished edit", async () => {
   assert.match(fakeDocument.getElementById("recurrence-message").textContent, /Salve ou cancele/);
 });
 
-for (const changed of [false, true]) test(`confirming an uncertain recurrence creation ${changed ? "preserves changed input" : "clears unchanged input"}`, async () => {
+for (const change of ["unchanged", "new name", "incomplete end month", "partial cents", "space after name"]) test(`confirming an uncertain recurrence creation with ${change}`, async () => {
   const controls = new Map();
   function element() {
     return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; },
@@ -983,10 +983,16 @@ for (const changed of [false, true]) test(`confirming an uncertain recurrence cr
   const isolated = testContext({document: fakeDocument, URLSearchParams, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}});
   const {write, load} = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;({write: writeRecurrence, load: loadRecurrences})", isolated);
   await write(null, {name: "Aluguel", kind: "EXPENSE", amountMinor: 1000, day: 31, startMonth: "2024-01", endMonth: null});
-  if (changed) fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
+  if (change === "new name") fakeDocument.getElementById("recurrence-name").value = "Outra ideia";
+  if (change === "partial cents") fakeDocument.getElementById("recurrence-amount").value = "10,0";
+  if (change === "space after name") fakeDocument.getElementById("recurrence-name").value = "Aluguel ";
+  if (change === "incomplete end month") fakeDocument.getElementById("recurrence-end").validity = {badInput:true};
+  const snapshot = Object.keys(fieldValues).map(id => fakeDocument.getElementById(id).value);
   await load("2024-02");
-  assert.equal(fakeDocument.getElementById("recurrence-name").value, changed ? "Outra ideia" : "");
-  assert.equal(resetCount, changed ? 0 : 1);
+  assert.equal(resetCount, change === "unchanged" ? 1 : 0);
+  const expected = change === "unchanged" ? snapshot.map(() => "") : snapshot;
+  assert.deepEqual(Object.keys(fieldValues).map(id => fakeDocument.getElementById(id).value), expected);
+  assert.equal(fakeDocument.getElementById("recurrence-cancel").hidden, change === "unchanged");
   assert.match(fakeDocument.getElementById("recurrence-message").textContent, /confirmada/);
 });
 

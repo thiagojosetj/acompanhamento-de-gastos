@@ -1332,6 +1332,16 @@ for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true
   });
 }
 
+function inputSnapshot(ids) {
+  return JSON.stringify(ids.map(id => {
+    const field = byId(id);
+    return [field.value, Boolean(field.validity?.badInput)];
+  }));
+}
+
+const recurrenceFields = ["recurrence-name", "recurrence-kind", "recurrence-amount",
+  "recurrence-day", "recurrence-start", "recurrence-end"];
+
 function hasRecurrenceDraft() {
   if (byId("recurrence-kind").value === "INCOME") return true;
   return ["name", "amount", "day", "start", "end"].some((name) => {
@@ -1433,7 +1443,8 @@ async function loadRecurrences(month) {
     byId("recurrence-status").textContent = rows.length ? "" : "Nenhuma recorrência cadastrada.";
     if (recurrencePendingCreate && data.rules.some((rule) => rule.requestId === recurrencePendingCreate.key)) {
       try {
-        if (JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) resetRecurrenceForm();
+        if (inputSnapshot(recurrenceFields) === recurrencePendingCreate.fields
+            && JSON.stringify(recurrenceFormPayload()) === recurrencePendingCreate.body) resetRecurrenceForm();
       } catch (error) {
         // Preserve incomplete or changed input while confirming the earlier submission.
       }
@@ -1457,12 +1468,14 @@ async function writeRecurrence(id, payload, {preserveForm = false} = {}) {
     message.textContent = "Confira a lista antes de alterar os dados de uma recorrência com resultado não confirmado.";
     return;
   }
-  if (!id && !recurrencePendingCreate) recurrencePendingCreate = {body, key: crypto.randomUUID()};
+  if (!id && !recurrencePendingCreate) {
+    recurrencePendingCreate = {body, key: crypto.randomUUID(), fields: inputSnapshot(recurrenceFields)};
+  }
   recurrenceWriting = true;
   recurrenceVersion++;
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = "Previsões não confirmadas. Atualize o mês.";
-  const fields = ["recurrence-name", "recurrence-kind", "recurrence-amount", "recurrence-day", "recurrence-start", "recurrence-end", "recurrence-submit", "recurrence-cancel"];
+  const fields = [...recurrenceFields, "recurrence-submit", "recurrence-cancel"];
   fields.forEach((field) => { byId(field).disabled = true; });
   let refresh = false;
   try {
@@ -1495,7 +1508,9 @@ async function writeRecurrence(id, payload, {preserveForm = false} = {}) {
 function recurrenceFormPayload() {
     const day = Number(byId("recurrence-day").value);
     const startMonth = byId("recurrence-start").value;
-    const endMonth = byId("recurrence-end").value || null;
+    const endField = byId("recurrence-end");
+    if (endField.validity?.badInput) throw new Error("Complete o último mês ou deixe o campo vazio.");
+    const endMonth = endField.value || null;
     const name = byId("recurrence-name").value.trim();
     if (!name || !Number.isInteger(day) || day < 1 || day > 31 || !validBalanceDate(startMonth + "-01")
         || (endMonth && (!validBalanceDate(endMonth + "-01") || endMonth < startMonth))) throw new Error("Confira descrição, dia e meses.");
