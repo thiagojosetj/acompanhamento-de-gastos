@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Operações JSON de contas e categorias em 18/12/2026
+
+O [PR #15](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/15) entrou na `main` em [`494ef04`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/494ef044ce5c58e650cf233d4221a60f84935045). Dois agentes revisaram `c406462` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50219021677) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-42 foi concluída no Jira.
+
+A [GAST-43](https://tjprojects.atlassian.net/browse/GAST-43) verifica as operações JSON de contas e categorias. Os 22 casos de `LedgerOperationJsonTest` passaram com `mvn -B -f backend/pom.xml -Dtest=LedgerOperationJsonTest test`. Usam texto fictício com acento e serviços simulados. Conferem 4.096 e 4.097 bytes, inclusive sem tamanho declarado, os limites de saldo, ano e nome, a revisão da exclusão de categoria e a consulta da reserva.
+
+Em uma cópia temporária, oito alterações intencionais provocaram as oito falhas previstas. A cópia foi descartada. O código de produção permaneceu intacto. No comparativo com a GAST-42, as detecções de `AccountOperationController` e `CategoryOperationController` passaram de 86 para 99 entre 99 mutações. O novo teste detectou 62 delas. Os dois tempos excedidos do relatório completo ocorreram no leitor de resposta do cliente de sandbox.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 496 testes Java e 230 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.848 foram detectadas, 136 sobreviveram, 35 ficaram sem cobertura e 2 excederam o tempo.
+
+Para continuar neste chat, confira o Git e a GAST-43 no Jira. Verifique a revisão por agentes, a CI e o merge de `codex/testes-de-operacoes-json` na `main`. Investigue os dois tempos excedidos com respostas fictícias, sem conexões externas. GAST-3 e GAST-5 continuam em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Limites de contas e categorias em 18/12/2026
 
 O [PR #14](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/14) entrou na `main` em [`a9dd530`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/a9dd530cfbe9d6bedbdf6e3bdf1cd879373231cc). Três agentes revisaram `c82eb42` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50210401478) passou. Os pais do merge conferem e a árvore é idêntica à da versão revisada. No Jira, as tarefas GAST-24 a GAST-41 estão concluídas.
