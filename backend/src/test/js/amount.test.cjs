@@ -3346,6 +3346,29 @@ test("refund selection distinguishes otherwise identical expenses and card purch
   }
 });
 
+test("the month selector preserves keyboard focus and readable reference text", () => {
+  const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
+  const rule = selector => styles.match(selector)?.[1] || "";
+  const root = rule(/:root\s*\{([^}]*)\}/);
+  const colors = new Map(Array.from(root.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/gi), match => [match[1], match[2]]));
+  const month = rule(/\.month-control input\s*\{([^}]*)\}/);
+  assert.ok(month);
+  assert.doesNotMatch(month, /outline(?:-style|-width)?:\s*(?:none|0\b)/);
+  assert.match(styles, /input:focus-visible[^{]*\{[^}]*outline:\s*[2-9]px solid/);
+  const luminance = hex => {
+    const rgb = hex.slice(1).match(/../g).map(channel => parseInt(channel, 16) / 255);
+    const [r, g, b] = rgb.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return r * 0.2126 + g * 0.7152 + b * 0.0722;
+  };
+  for (const selector of [/\.month-control span\s*\{([^}]*)\}/, /\.transaction-meta\s*\{([^}]*)\}/]) {
+    const value = rule(selector).match(/(?:^|;)\s*color:\s*(?:var\((--[\w-]+)\)|(#[\da-f]{6}))/i);
+    assert.ok(value);
+    const color = value[2] || colors.get(value[1]);
+    assert.ok(color);
+    assert.ok(1.05 / (luminance(color) + 0.05) >= 4.5);
+  }
+});
+
 test("refund selection uses a persistent live region before the fields and wraps the history", () => {
   const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
   const styles = fs.readFileSync(path.join(__dirname, "../../main/resources/static/styles.css"), "utf8");
