@@ -41,6 +41,14 @@ Se a troca de mês interromper uma consulta de saldos, permanece a última conta
 
 O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. Zero é um valor conhecido. Uma resposta indisponível, inválida ou pendente retira os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. O painel não presume que uma fatura esteja em atraso ou paga.
 
+### Conferência da importação manual
+
+A importação usa o [formato CSV próprio](DATABASE.md#importação-manual-em-formato-próprio-v23). O limite é de 200 registros além do cabeçalho e 65.536 bytes no total. A prévia precisa corresponder a todas as linhas enviadas, na mesma ordem, com o estado de cada uma. Um conflito permite conferir os registros e impede a confirmação. Uma resposta incompleta ou divergente invalida a prévia inteira.
+
+Ao confirmar, a pessoa ainda pode editar o texto. A tela identifica o resultado do lote anterior e exige nova prévia para o texto editado. Uma rejeição com cancelamento confirmado é definitiva. Se a resposta se perder, a pessoa pode atualizar o mês para consultar o recibo, reapresentar o conteúdo original ou cancelar a tentativa pendente. A nova prévia sozinha não envia outra gravação.
+
+A prévia vale apenas para a tentativa consultada. Uma repetição explícita usa a mesma chave e o mesmo conteúdo. Se a tentativa for confirmada, cancelada ou substituída, inclusive em outra aba, a tela descarta a prévia e orienta a próxima conferência sem apagar o texto. Antes de gravar, o aplicativo verifica novamente se a tentativa continua a mesma.
+
 ### Conferência do estorno manual
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.

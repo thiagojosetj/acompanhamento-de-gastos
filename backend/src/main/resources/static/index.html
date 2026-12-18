@@ -285,8 +285,14 @@
           </form>
           <section class="categories-panel" aria-labelledby="csv-heading">
             <h2 id="csv-heading" tabindex="-1">Importação manual</h2>
-            <p>Formato próprio, não compatível automaticamente com arquivos bancários. Use UTF-8, uma linha por registro e quebras LF; CRLF, aspas, vírgulas nas descrições e campos multilinha não são aceitos. Máximo: 200 linhas e 64 KiB.</p>
-            <p>Cabeçalho: <code>id,date,description,amount_minor,kind</code>. Use data AAAA-MM-DD, centavos inteiros positivos e tipo do aplicativo. Cada ID deve ser único em todos os seus arquivos e instituições e permanecer o mesmo na reimportação. IDs diferentes podem representar movimentos iguais; confira lançamentos manuais existentes para evitar duplicação.</p>
+            <p>O formato é próprio e não converte extratos bancários. Cole o texto em UTF-8 com o cabeçalho <code>id,date,description,amount_minor,kind</code> e até 200 registros, um por linha. O limite de 64 KiB inclui o cabeçalho. Use quebras LF, sem aspas, vírgulas nas descrições ou campos multilinha.</p>
+            <p>Use data AAAA-MM-DD e centavos inteiros positivos, sem zeros à esquerda. Mantenha o mesmo ID ao reimportar um movimento. IDs diferentes não impedem duplicação. Confira também os lançamentos manuais.</p>
+            <details>
+              <summary>Tipos aceitos e exemplo</summary>
+              <p>Use <code>EXPENSE</code> para despesa, <code>INCOME</code> para receita, <code>CARD_PURCHASE</code> para compra no cartão, <code>OWN_TRANSFER</code> para transferência própria, <code>INVOICE_PAYMENT</code> para pagamento de fatura e <code>INVESTMENT_MOVEMENT</code> para investimento.</p>
+              <p>Um café de R$ 4,50 pode ser registrado como <code>cafe-01,2026-01-02,Café,450,EXPENSE</code>.</p>
+              <p>Cada ID deve ser único entre seus arquivos e instituições. Use de 1 a 80 letras sem acento, dígitos, traços ou sublinhados. A descrição aceita de 1 a 120 caracteres sem espaços nas pontas.</p>
+            </details>
             <label for="csv-input">Conteúdo CSV</label><textarea id="csv-input" rows="6" spellcheck="false"></textarea>
             <button type="button" id="csv-preview" class="text-button">Conferir prévia</button>
             <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>

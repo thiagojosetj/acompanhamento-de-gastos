@@ -2291,6 +2291,274 @@ test("lost CSV import keeps only commitment and recovers its receipt after reloa
   assert.equal(storage.size, 0);
 });
 
+const csvFirst = {id: "a", date: "2026-01-01", description: "Café <teste>", amountMinor: 123, kind: "EXPENSE", state: "NEW"};
+const csvSecond = {...csvFirst, id: "b", date: "2026-01-02", amountMinor: 99999999999, kind: "CARD_PURCHASE", state: "REPEATED"};
+const csvBatch = "id,date,description,amount_minor,kind\na,2026-01-01,Café <teste>,123,EXPENSE\nb,2026-01-02,Café <teste>,99999999999,CARD_PURCHASE\n";
+
+function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}) {
+  const writes = [], listeners = [];
+  const {app, document, storage, sent} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/manual-csv/preview") return {ok: true, json: async () => rows};
+    if (url.startsWith("/api/manual-csv/") && options.method === "PUT") {
+      writes.push(options.body);
+      return save();
+    }
+    if (url.endsWith("/cancel")) return {ok: true, status: 204};
+    if (url.startsWith("/api/ledger-operations/") && extra.receipt) return {ok: true, json: async () => extra.receipt};
+    return {ok: false, status: 503};
+  }, new Map(), {window: {addEventListener(type, callback) { if (type === "storage") listeners.push(callback); }}, ...extra});
+  const field = id => document.getElementById("csv-" + id);
+  const enter = text => { field("input").value = text; field("input").listeners.input(); };
+  enter(csvBatch);
+  return {app, field, enter, writes, storage, sent, preview: () => field("preview").listeners.click(),
+    apply: () => field("apply").listeners.click(), cancel: () => document.getElementById("ledger-cancel-pending").listeners.click(),
+    notify: event => listeners.forEach(callback => callback(event))};
+}
+
+const csvKey = "gastos-ledger-operation:" + testOwnerToken;
+async function pendingCsv(id = "00000000-0000-4000-8000-000000000071") {
+  const hash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload: csvBatch})));
+  return "IMPORT:" + id + ":" + Buffer.from(hash).toString("hex");
+}
+
+for (const resolution of ["cancel", "APPLIED", "CANCELED"]) test("CSV requires a new preview after " + resolution, async () => {
+  const receipt = {status: resolution, action: resolution === "APPLIED" ? "IMPORT" : null};
+  const {app, field, preview, apply, cancel, writes, storage} = csvPanel([csvFirst, csvSecond], undefined, {receipt});
+  storage.set(csvKey, await pendingCsv());
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  if (resolution === "cancel") await cancel();
+  else await app.month();
+  assert.equal(storage.size, 0);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  assert.match(field("message").textContent, resolution === "APPLIED" ? /confirmad/ : /cancelad/);
+  await apply();
+  assert.deepEqual(writes, []);
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV receipt recovery replaces the lost result without leaving old rows", async () => {
+  const {app, field, preview, apply, writes} = csvPanel([csvFirst, csvSecond], async () => { throw new Error("lost"); },
+    {receipt: {status: "APPLIED", action: "IMPORT"}});
+  await preview();
+  await apply();
+  assert.match(field("message").textContent, /não confirmado/);
+  await app.month();
+  assert.doesNotMatch(field("message").textContent, /não confirmado|pendente/);
+  assert.match(field("message").textContent, /confirmad/);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV cancellation during the preview digest invalidates the delayed result", async () => {
+  let finish;
+  const crypto = {subtle: {digest: (...args) => new Promise(resolve => { finish = () => resolve(webcrypto.subtle.digest(...args)); })}};
+  const {field, preview, cancel, storage} = csvPanel([csvFirst, csvSecond], undefined, {crypto});
+  storage.set(csvKey, await pendingCsv());
+  const reading = preview();
+  await waitForTestCallback(() => finish);
+  await cancel();
+  finish();
+  await reading;
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /cancelad/);
+  assert.equal(field("input").value, csvBatch);
+});
+
+test("CSV discards the preview on owner storage changes and reconciles a remote receipt", async () => {
+  const {app, field, preview, apply, notify, storage, writes} = csvPanel([csvFirst, csvSecond], undefined,
+    {receipt: {status: "APPLIED", action: "IMPORT"}});
+  const pending = await pendingCsv();
+  await preview();
+  notify({key: csvKey + "-other", oldValue: null, newValue: pending});
+  assert.equal(field("apply").disabled, false);
+  storage.set(csvKey, pending);
+  notify({key: csvKey, oldValue: null, newValue: pending});
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  storage.delete(csvKey);
+  notify({key: csvKey, oldValue: pending, newValue: null});
+  await app.month();
+  assert.match(field("message").textContent, /confirmad/);
+  assert.equal(field("input").value, csvBatch);
+  await apply();
+  assert.deepEqual(writes, []);
+});
+
+for (const change of ["removed", "replaced", "created"]) test("CSV rechecks the " + change + " key under the write lock", async () => {
+  let acquire;
+  const navigator = {locks: {request: (name, options, fn) => new Promise(resolve => { acquire = () => resolve(fn({})); })}};
+  const {field, preview, apply, storage, writes} = csvPanel([csvFirst, csvSecond], undefined, {navigator});
+  if (change !== "created") storage.set(csvKey, await pendingCsv());
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  const saving = apply();
+  await waitForTestCallback(() => acquire);
+  const next = change === "removed" ? null : await pendingCsv("00000000-0000-4000-8000-000000000072");
+  if (next) storage.set(csvKey, next);
+  else storage.delete(csvKey);
+  acquire();
+  await saving;
+  assert.deepEqual(writes, []);
+  assert.equal(storage.get(csvKey) || null, next);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("input").value, csvBatch);
+  assert.match(field("message").textContent, /prévia/);
+});
+
+test("CSV explicit retry after a matching preview reuses the original pending key", async () => {
+  const {preview, apply, storage, sent, writes} = csvPanel([csvFirst, csvSecond]);
+  const pending = await pendingCsv();
+  storage.set(csvKey, pending);
+  await preview();
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(sent.find(request => request.method === "PUT").url, "/api/manual-csv/" + pending.split(":")[1]);
+  assert.equal(storage.size, 0);
+});
+
+for (const stage of ["preview", "write"]) test("CSV discards a key replaced during the " + stage + " digest before the storage event", async () => {
+  let finish, delay = stage === "preview";
+  const crypto = {subtle: {digest: (...args) => delay
+    ? new Promise(resolve => { finish = () => resolve(webcrypto.subtle.digest(...args)); })
+    : webcrypto.subtle.digest(...args)}};
+  const {field, preview, apply, storage, writes} = csvPanel([csvFirst, csvSecond], undefined, {crypto});
+  storage.set(csvKey, await pendingCsv());
+  if (stage === "write") {
+    await preview();
+    assert.equal(field("apply").disabled, false);
+    delay = true;
+  }
+  const request = stage === "write" ? apply() : preview();
+  await waitForTestCallback(() => finish);
+  const newer = await pendingCsv("00000000-0000-4000-8000-000000000072");
+  storage.set(csvKey, newer);
+  finish();
+  await request;
+  assert.equal(storage.get(csvKey), newer);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /prévia/);
+  assert.deepEqual(writes, []);
+});
+
+for (const [problem, rows] of [
+  ["empty", []], ["truncated", [csvFirst]], ["reordered", [csvSecond, csvFirst]],
+  ["unknown state", [csvFirst, {...csvSecond, state: "OTHER"}]],
+  ["different amount", [csvFirst, {...csvSecond, amountMinor: 99999999998}]],
+  ["different description", [csvFirst, {...csvSecond, description: "Outro"}]],
+  ["different type", [csvFirst, {...csvSecond, kind: "INCOME"}]],
+  ["different date", [csvFirst, {...csvSecond, date: "2026-01-03"}]],
+  ["different id", [csvFirst, {...csvSecond, id: "c"}]]
+]) test("CSV rejects a preview with " + problem + " before displaying any rows", async () => {
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  assert.match(field("message").textContent, /prévia/i);
+  await apply();
+  assert.equal(writes.length, 0);
+});
+
+test("CSV confirms exactly the reviewed body once and keeps conflicts visible but disabled", async () => {
+  const rows = [csvFirst, {...csvSecond, state: "CONFLICT"}];
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  assert.equal(field("list").children.length, 2);
+  assert.match(field("list").children[1].textContent, /conflito/);
+  assert.equal(field("apply").disabled, true);
+  rows[1] = csvSecond;
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  assert.match(field("list").children[0].textContent, /Café <teste>.*R\$ 1,23.*novo/);
+  assert.match(field("list").children[1].textContent, /R\$ 999\.999\.999,99.*já importado/);
+  await Promise.all([apply(), apply()]);
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(field("apply").disabled, true);
+  assert.match(field("message").textContent, /Importação confirmada/);
+});
+
+for (const outcome of ["success", "lost", "logout"]) test("CSV edits while saving preserve the new text after " + outcome, async () => {
+  let finish;
+  const rows = [csvFirst, csvSecond];
+  const {field, enter, preview, apply, app, writes, sent} = csvPanel(rows, () => new Promise((resolve, reject) => {
+    finish = () => outcome === "lost" ? reject(new Error("lost")) : resolve({ok: true, status: 204});
+  }));
+  await preview();
+  const saving = apply();
+  await waitForTestCallback(() => finish);
+  const edited = csvBatch.replace("a,", "c,");
+  enter(edited);
+  rows[0] = {...csvFirst, id: "c"};
+  await preview();
+  assert.equal(sent.filter(request => request.url.endsWith("/preview")).length, 1);
+  if (outcome === "logout") app.logout();
+  finish();
+  await saving;
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(field("input").value, outcome === "logout" ? "" : edited);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  if (outcome === "logout") assert.equal(field("message").textContent, "");
+  else {
+    assert.match(field("message").textContent, /anterior/);
+    assert.match(field("message").textContent, outcome === "lost" ? /não confirmado/ : /confirmado/);
+    await preview();
+    assert.equal(field("apply").disabled, outcome === "lost");
+    assert.match(field("list").children[0].textContent, /^c ·/);
+    if (outcome === "lost") {
+      assert.match(field("message").textContent, /pendente/);
+      enter(csvBatch);
+      rows[0] = csvFirst;
+      await preview();
+      assert.equal(field("apply").disabled, false);
+      assert.deepEqual(writes, [csvBatch]);
+    }
+  }
+});
+
+test("CSV edits during a month refresh do not leave a stale waiting message", async () => {
+  let finish;
+  const {field, preview, apply, enter, writes} = csvPanel([csvFirst, csvSecond], undefined, {
+    monthResponse: () => new Promise(resolve => { finish = () => resolve({ok: false, status: 503}); })
+  });
+  await preview();
+  const saving = apply();
+  await waitForTestCallback(() => finish);
+  assert.match(field("message").textContent, /confirmada/);
+  enter("novo conteúdo");
+  finish();
+  await saving;
+  assert.match(field("message").textContent, /nova prévia/);
+  assert.equal(field("preview").disabled, false);
+  assert.equal(field("apply").disabled, true);
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV shows a confirmed rejection when a 409 is followed by a successful cancellation", async () => {
+  const {field, preview, apply, sent, storage} = csvPanel([csvFirst, csvSecond], async () => ({ok: false, status: 409}));
+  await preview();
+  await apply();
+  assert.equal(sent.filter(request => request.url.endsWith("/cancel")).length, 1);
+  assert.equal(storage.size, 0);
+  assert.match(field("message").textContent, /rejeitad/);
+  assert.doesNotMatch(field("message").textContent, /não confirmado|cancele/);
+  assert.equal(field("input").value, csvBatch);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("preview").disabled, false);
+});
+
 test("CSV preview response cannot confirm edited text or survive logout", async () => {
   const controls = new Map(); let release;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
@@ -2857,6 +3125,7 @@ function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
         return {ok: true, json: async () => ({commitment: "a".repeat(96)})};
       }
       if (url.startsWith("/api/transactions?")) {
+        if (extra.monthResponse) return extra.monthResponse();
         const month = new URL(url, "http://localhost").searchParams.get("month");
         return {ok: true, json: async () => ({month, currency: "BRL", ownerToken: testOwnerToken,
           expensesMinor: 0, incomeMinor: 0, transactions: [], refunds: [], expensesByCategory: [], budgets: []})};
