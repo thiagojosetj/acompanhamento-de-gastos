@@ -15,7 +15,7 @@ jobs:
   verificar:
     name: Portão de qualidade
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            .github/maven-settings.xml
+      - name: Conferir as fontes do Maven em servidores locais
+        run: python3 -B scripts/ci/test_maven.py -v
       - name: Executar o portão com PostgreSQL descartável
+        env:
+          MAVEN_ARGS: -C --settings ${{ github.workspace }}/.github/maven-settings.xml
         run: pwsh -NoProfile -File scripts/verify.ps1
       - name: Conferir os relatórios Java e PIT
         shell: python
