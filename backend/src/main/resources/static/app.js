@@ -160,7 +160,7 @@ function showLogin() {
   clearTransfers("");
   csvPreviewBody = null; csvPreviewVersion++; byId("csv-input").value = ""; byId("csv-list").replaceChildren(); byId("csv-message").textContent = ""; byId("csv-apply").disabled = true;
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
-  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "";
+  invalidateInvoiceDue("", "—");
   invoiceVersion++;
   invoiceOwnerToken = null;
   invoiceWriting = false;
@@ -617,7 +617,7 @@ async function loadMonth() {
   clearRefunds("Carregando estornos…");
   clearTransfers("Carregando vínculos…");
   const month = byId("month").value;
-  invoiceDueVersion++; byId("invoice-due-list").replaceChildren(); byId("invoice-due-status").textContent = "Carregando faturas por vencimento…";
+  invalidateInvoiceDue("Carregando faturas por vencimento…", "Carregando…");
   invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Carregando faturas…";
   installmentVersion++;
   byId("installment-list").replaceChildren();
@@ -725,6 +725,7 @@ async function loadMonth() {
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
       showApp(); markCategoryReportUncertain();
       clearAccountReport("Operação pendente. Confira o resultado antes de consultar os gastos por conta.");
+      invalidateInvoiceDue("Confirme a operação pendente e atualize o mês.");
       if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       const pendingCategory = /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending);
       if (pendingCategory) loadCategoryReservation();
@@ -858,6 +859,9 @@ for (const id of ["evolution-start", "evolution-end"]) {
   byId(id).addEventListener("input", () => clearEvolution("Período alterado. Consulte novamente."));
   byId(id).addEventListener("change", () => clearEvolution("Período alterado. Consulte novamente."));
 }
+byId("month").addEventListener("input", () => {
+  invalidateInvoiceDue("Mês alterado. Atualize a lista.");
+});
 byId("evolution-form").addEventListener("submit", (event) => { event.preventDefault(); return loadEvolution(); });
 
 function selectedRefundOriginal() {
@@ -1468,7 +1472,12 @@ function financeFormPayload(kind) {
 
 async function loadInvoices() {
   const version = ++invoiceVersion, session = sessionVersion;
-  if (invoiceWriting) { byId("invoice-status").textContent = "Dados não confirmados. Aguarde o resultado."; return; }
+  if (invoiceWriting) {
+    byId("invoice-status").textContent = "Dados não confirmados. Aguarde o resultado e atualize a lista.";
+    invalidateInvoiceDue("Faturas por vencimento não confirmadas. Aguarde o resultado e atualize a lista.");
+    return;
+  }
+  invalidateInvoiceDue("Carregando faturas por vencimento…", "Carregando…");
   try {
     const response = await fetchLedger("/api/manual-invoices", {cache: "no-store"});
     if (version !== invoiceVersion || session !== sessionVersion) return;
@@ -1569,18 +1578,36 @@ async function loadInvoices() {
   } catch (error) {
     if (version !== invoiceVersion || session !== sessionVersion) return;
     byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Cartões e faturas indisponíveis. Atualize a lista.";
-    invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.");
+    invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.", "Indisponível");
   }
 }
 
-function invalidateInvoiceDue(message) {
+function invalidateInvoiceDue(message, count = "A confirmar") {
   invoiceDueVersion++;
+  byId("due-count").textContent = count;
+  byId("due-detail").textContent = "";
   byId("invoice-due-list").replaceChildren();
   byId("invoice-due-status").textContent = message;
 }
 
+function renderDueSummary(invoices) {
+  const count = byId("due-count"), detail = byId("due-detail");
+  if (!invoices.length) {
+    count.textContent = "Nenhuma";
+    detail.textContent = "Sem fatura registrada com vencimento no mês.";
+    return;
+  }
+  const first = invoices.reduce((date, invoice) => invoice.dueDate < date ? invoice.dueDate : date, invoices[0].dueDate);
+  const unknown = invoices.filter(invoice => invoice.totalMinor === null).length;
+  count.textContent = invoices.length === 1 ? "1 fatura" : invoices.length + " faturas";
+  const date = first.split("-").reverse().join("/");
+  detail.textContent = (invoices.length === 1 ? "Vencimento em " : "Primeiro vencimento em ") + date
+    + (unknown ? " · " + unknown + " sem valor informado" : "");
+}
+
 async function loadInvoiceDue(month) {
   const version = ++invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
+  const reference = byId("month").value;
   try {
     if (!owner || invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
     const response = await fetchLedger(`/api/manual-invoice-due?month=${encodeURIComponent(month)}`, {cache: "no-store"});
@@ -1589,24 +1616,28 @@ async function loadInvoiceDue(month) {
     if (!response.ok) throw new Error("indisponível");
     const data = await response.json();
     if (version !== invoiceDueVersion || session !== sessionVersion || owner !== invoiceOwnerToken) return;
+    if (reference !== byId("month").value) return invalidateInvoiceDue("Mês alterado. Atualize a lista.");
     if (invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");
     if (data.month !== month || data.currency !== "BRL" || !Array.isArray(data.invoices)) throw new Error("inválido");
+    const ids = new Set();
     const rows = data.invoices.map((invoice) => {
-      if (typeof invoice.id !== "string" || typeof invoice.cardName !== "string" || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd)
+      if (typeof invoice.id !== "string" || !invoice.id.trim() || ids.has(invoice.id) || typeof invoice.cardName !== "string"
+          || !validBalanceDate(invoice.periodStart) || !validBalanceDate(invoice.periodEnd) || invoice.periodStart > invoice.periodEnd
           || !validBalanceDate(invoice.dueDate) || !invoice.dueDate.startsWith(month + "-")
           || (invoice.totalMinor !== null && (!Number.isSafeInteger(invoice.totalMinor) || invoice.totalMinor < 0 || invoice.totalMinor > 99999999999))) throw new Error("inválido");
       const row = document.createElement("li"); row.className = "category-item";
       const label = document.createElement("span");
+      ids.add(invoice.id);
       const amount = invoice.totalMinor === null ? "valor desconhecido" : `valor informado ${formatCents(invoice.totalMinor)}`;
       label.textContent = `${invoice.cardName} · vencimento ${invoice.dueDate.split("-").reverse().join("/")} · período ${invoice.periodStart} a ${invoice.periodEnd} · ${amount}`;
       row.append(label); return row;
     });
     byId("invoice-due-list").replaceChildren(...rows);
+    renderDueSummary(data.invoices);
     byId("invoice-due-status").textContent = rows.length ? "" : "Nenhuma fatura manual com vencimento neste mês.";
   } catch (error) {
     if (version !== invoiceDueVersion || session !== sessionVersion) return;
-    byId("invoice-due-list").replaceChildren();
-    byId("invoice-due-status").textContent = "Faturas por vencimento indisponíveis ou não confirmadas. Atualize a lista.";
+    invalidateInvoiceDue("Faturas por vencimento indisponíveis ou não confirmadas. Atualize a lista.", "Indisponível");
   }
 }
 

@@ -31,6 +31,10 @@ O menu do painel leva diretamente aos lançamentos, à evolução, ao orçamento
 
 “Saldos informados” conta as contas e carteiras com um valor manual, inclusive zero, entre os cadastros consultados. Cada valor se refere à sua própria data. Ao consultar as contas, o painel distingue lista vazia, saldo desconhecido, operação em aberto e falha de leitura.
 
+### Faturas do mês
+
+O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. Zero é um valor conhecido. Uma resposta indisponível, inválida ou pendente retira os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. O painel não presume que uma fatura esteja em atraso ou paga.
+
 ### Conferência do estorno manual
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.

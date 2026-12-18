@@ -1487,6 +1487,32 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void invoicesDueInTheSameMonthKeepPurchasesAndPaymentsSeparate() {
+        UUID card = UUID.randomUUID(), other = UUID.randomUUID(), bill = UUID.randomUUID(), empty = UUID.randomUUID();
+        UUID purchase = UUID.randomUUID(), payment = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'Synthetic A'), (?, ?, 'Synthetic B')",
+                card, alice, other, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) "
+                + "VALUES (?, ?, ?, DATE '2026-11-01', DATE '2026-11-30', DATE '2026-12-06', 100), "
+                + "(?, ?, ?, DATE '2026-11-01', DATE '2026-11-30', DATE '2026-12-06', NULL)",
+                bill, alice, card, empty, alice, other);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) "
+                + "VALUES (?, ?, DATE '2026-11-15', 'Synthetic', 100, 'CARD_PURCHASE'), "
+                + "(?, ?, DATE '2026-12-06', 'Synthetic', 100, 'INVOICE_PAYMENT')", purchase, alice, payment, alice);
+        manualInvoices.item(UUID.randomUUID(), new ManualInvoiceController.ItemInput(bill, purchase, 0L), () -> alice);
+        manualInvoices.payment(UUID.randomUUID(), new ManualInvoiceController.ItemInput(bill, payment, 0L), () -> alice);
+        var invoices = manualInvoices.list(() -> alice).invoices();
+        assertEquals(2, invoices.size());
+        var paid = invoices.stream().filter(i -> i.id().equals(bill)).findFirst().orElseThrow();
+        var unknown = invoices.stream().filter(i -> i.id().equals(empty)).findFirst().orElseThrow();
+        assertEquals(purchase, paid.items().getFirst().transactionId());
+        assertEquals(payment, paid.payments().getFirst().transactionId());
+        org.junit.jupiter.api.Assertions.assertNull(unknown.totalMinor());
+        assertEquals(0, unknown.items().size());
+        assertEquals(0, unknown.payments().size());
+    }
+
+    @Test
     void invoiceListsCivilDatesOfThePeriodPurchaseAndPayment() throws Exception {
         UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), purchase = UUID.randomUUID(), payment = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);

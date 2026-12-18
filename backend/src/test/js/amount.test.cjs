@@ -301,7 +301,8 @@ test("due report distinguishes unknown and zero without summing invoices", async
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
   const invoice = {id: "id", cardName: "Synthetic", periodStart: "2024-01-01", periodEnd: "2024-01-31", dueDate: "2024-02-10", totalMinor: null};
-  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: [invoice, {...invoice, id: "two", totalMinor: 0}]})} : new Promise(() => {});
+  let invoices = [invoice, {...invoice, id: "two", totalMinor: 0, dueDate: "2024-02-04"}];
+  const fetch = async (url) => url.startsWith("/api/manual-invoice-due?") ? {ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices})} : new Promise(() => {});
   const isolated = testContext({document, URLSearchParams, localStorage: {getItem: () => null}, fetch});
   const load = vm.runInContext(sourceWithLedger(testOwnerToken) + "\n;invoiceOwnerToken = 'owner'; loadInvoiceDue", isolated);
   await load("2024-02");
@@ -309,6 +310,70 @@ test("due report distinguishes unknown and zero without summing invoices", async
   assert.equal(rows.length, 2);
   assert.match(rows[0].children[0].textContent, /valor desconhecido/);
   assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00/);
+  const count = document.getElementById("due-count");
+  const detail = document.getElementById("due-detail");
+  assert.equal(count.textContent, "2 faturas");
+  assert.match(detail.textContent, /04\/02\/2024.*1 sem valor informado/);
+  invoices = [invoice, invoice];
+  await load("2024-02");
+  assert.equal(count.textContent, "Indisponível");
+  assert.doesNotMatch(detail.textContent, /04\/02/);
+  invoices = [{...invoice, dueDate:"2024-02-30"}];
+  await load("2024-02");
+  assert.equal(count.textContent, "Indisponível");
+  invoices = [{...invoice, totalMinor:0}];
+  await load("2024-02");
+  assert.equal(count.textContent, "1 fatura");
+  assert.match(detail.textContent, /10\/02\/2024/);
+  assert.doesNotMatch(detail.textContent, /sem valor/);
+});
+
+for (const action of ["month", "refresh"]) test("due report discards obsolete parsed response after " + action, async () => {
+  let finish, started;
+  const parsing = new Promise(resolve => { started = resolve; });
+  const {app, document} = ledgerSessionApp(async url => {
+    if (url === "/api/manual-invoices") return {ok:true, json:async () => ({
+      ownerToken:testOwnerToken, currency:"BRL", cards:[], invoices:[]
+    })};
+    if (url.startsWith("/api/manual-invoice-due?")) return {ok:true, json:() => new Promise(resolve => {
+      finish = resolve;
+      started();
+    })};
+    return new Promise(() => {});
+  });
+  const get = id => document.getElementById(id);
+  await app.invoices();
+  await parsing;
+  const resolveFirst = finish;
+  if (action === "month") {
+    get("month").value = "2027-01";
+    get("month").listeners.input();
+  } else {
+    get("invoice-refresh").listeners.click();
+  }
+  resolveFirst({month:"2026-12", currency:"BRL", invoices:[{id:"old", cardName:"Teste", periodStart:"2026-11-01",
+    periodEnd:"2026-11-30", dueDate:"2026-12-20", totalMinor:300}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("invoice-due-list").children.length, 0);
+  assert.doesNotMatch(get("due-detail").textContent, /20\/12\/2026/);
+});
+
+test("a failed card write during a month change never leaves the due card loading", async () => {
+  let reply, signal;
+  const writing = new Promise(resolve => { signal = resolve; });
+  const {app, document} = ledgerSessionApp(async (url, options) => {
+    if (options.method === "PUT") return new Promise(resolve => { reply = resolve; signal(); });
+    return new Promise(() => {});
+  });
+  app.session(testOwnerToken);
+  const attempt = app.finance("CARD", null, {name:"Teste"});
+  await writing;
+  document.getElementById("month").value = "2027-01";
+  await app.month();
+  reply({ok:false, status:409});
+  await attempt;
+  assert.equal(document.getElementById("due-count").textContent, "A confirmar");
+  assert.match(document.getElementById("invoice-due-status").textContent, /atualize a lista/);
 });
 
 test("lost invoice creation invalidates an earlier due report response", async () => {
@@ -332,6 +397,7 @@ test("lost invoice creation invalidates an earlier due report response", async (
   finishDue({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
   assert.equal(document.getElementById("invoice-due-list").children.length, 0);
   assert.match(document.getElementById("invoice-due-status").textContent, /não confirmadas/);
+  assert.equal(document.getElementById("due-count").textContent, "A confirmar");
 });
 
 test("due report response after logout cannot alter the new session", async () => {
@@ -345,6 +411,7 @@ test("due report response after logout cannot alter the new session", async () =
   app.logout(); document.getElementById("invoice-due-status").textContent = "new session";
   finish({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
   assert.equal(document.getElementById("invoice-due-status").textContent, "new session");
+  assert.equal(document.getElementById("due-count").textContent, "—");
 });
 
 test("late due report cannot replace a newer month", async () => {
@@ -360,6 +427,8 @@ test("late due report cannot replace a newer month", async () => {
   document.getElementById("invoice-due-status").textContent = "March ready";
   resolvers.get("/api/manual-invoice-due?month=2024-02")({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await old;
   assert.equal(document.getElementById("invoice-due-status").textContent, "March ready");
+  assert.equal(document.getElementById("due-count").textContent, "Nenhuma");
+  assert.match(document.getElementById("due-detail").textContent, /registrada/);
 });
 
 test("late payment response after logout preserves the pending receipt", async () => {
