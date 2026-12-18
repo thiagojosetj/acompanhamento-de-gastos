@@ -8,6 +8,8 @@ Os dias de lançamentos, importações CSV, transferências e estornos são data
 
 A correção não altera dados gravados. Sem evidência da data informada, não é possível identificar com segurança um eventual deslocamento anterior. O teste `LedgerIntegrationTest#civilDate*` inclui outubro de 1582 e a passagem para 1995. Para reproduzir o caso de 31/12/1994, execute também esses testes em uma JVM isolada com `-Duser.timezone=Pacific/Kiritimati`.
 
+Saldos manuais mantêm a data de referência informada junto com o valor, ou ambos ausentes. Nas faturas, o início, o fim e o vencimento também são datas civis. A comparação de períodos e reenvios considera os dias exatos. Compras e pagamentos exibem as datas dos lançamentos de origem, independentemente do fuso do servidor.
+
 ## Tabelas e relacionamentos
 - users(id, email_normalizado único, auth_ref, created_at); credenciais delegadas a serviço de identidade selecionado.
 - accounts(id, user_id, instituição, tipo, moeda, estado, created_at, updated_at, deleted_at); cards(id, user_id, account_id opcional, nome, fechamento, vencimento, estado); não guardar número completo.

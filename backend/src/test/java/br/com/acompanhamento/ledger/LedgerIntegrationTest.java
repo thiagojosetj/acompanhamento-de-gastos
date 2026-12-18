@@ -1414,6 +1414,98 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void legacyBalanceKeepsCivilDateAndClearsItWithTheAmount() throws Exception {
+        UUID account = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'ACCOUNT')", account, alice);
+        String path = "/api/accounts/" + account + "/balance";
+        mvc.perform(put(path).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":0,\"date\":\"1582-10-10\",\"revision\":0}"))
+                .andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertEquals(java.time.LocalDate.of(1582, 10, 10), jdbc.queryForObject(
+                "SELECT balance_date FROM manual_accounts WHERE owner_id = ? AND id = ?", java.time.LocalDate.class, alice, account));
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].balanceDate").value("1582-10-10")).andExpect(jsonPath("$[0].balanceMinor").value(0));
+        mvc.perform(put(path).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amountMinor\":null,\"date\":null,\"revision\":1}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].balanceDate").doesNotExist()).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN"));
+    }
+
+    @Test
+    void durableBalanceKeepsCivilDateConsistentWithReceiptOnRetry() throws Exception {
+        UUID account = UUID.randomUUID(), operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'synthetic', 'WALLET')", account, alice);
+        String body = """
+                {"action":"ACCOUNT_BALANCE","accountId":"%s","revision":0,"amountMinor":-1,"date":"1582-10-11"}
+                """.formatted(account);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(put("/api/ledger-operations/" + operation + "/account").with(user(alice)).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals("1582-10-11", jdbc.queryForObject(
+                "SELECT payload->>'date' FROM ledger_operations WHERE owner_id = ? AND id = ?", String.class, alice, operation));
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].balanceDate").value("1582-10-11")).andExpect(jsonPath("$[0].balanceRevision").value(1));
+        String clear = """
+                {"action":"ACCOUNT_BALANCE","accountId":"%s","revision":1,"amountMinor":null,"date":null}
+                """.formatted(account);
+        mvc.perform(put("/api/ledger-operations/" + UUID.randomUUID() + "/account").with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(clear)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/accounts").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].balanceDate").doesNotExist()).andExpect(jsonPath("$[0].balanceStatus").value("UNKNOWN"));
+    }
+
+    @Test
+    void invoiceKeepsCivilDatesDistinctForRetryAndOverlap() throws Exception {
+        UUID card = UUID.randomUUID(), invoice = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        String body = """
+                {"cardId":"%s","periodStart":"1582-10-05","periodEnd":"1582-10-09","dueDate":"1582-10-14","totalMinor":null}
+                """.formatted(card);
+        String path = "/api/manual-invoices/" + invoice;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(put(path).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(put(path).with(user(alice)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("1582-10-14", "1582-10-24"))).andExpect(status().isConflict());
+        mvc.perform(put("/api/manual-invoices/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("1582-10-05", "1582-10-09")))
+                .andExpect(status().isConflict());
+        String later = """
+                {"cardId":"%s","periodStart":"1582-10-15","periodEnd":"1582-10-19","dueDate":"1582-10-24","totalMinor":0}
+                """.formatted(card);
+        mvc.perform(put("/api/manual-invoices/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(later)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/manual-invoice-due").param("month", "1582-10").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invoices.length()").value(2))
+                .andExpect(jsonPath("$.invoices[0].periodStart").value("1582-10-05"))
+                .andExpect(jsonPath("$.invoices[0].periodEnd").value("1582-10-09"))
+                .andExpect(jsonPath("$.invoices[0].dueDate").value("1582-10-14"))
+                .andExpect(jsonPath("$.invoices[1].dueDate").value("1582-10-24"));
+    }
+
+    @Test
+    void invoiceListsCivilDatesOfThePeriodPurchaseAndPayment() throws Exception {
+        UUID card = UUID.randomUUID(), invoice = UUID.randomUUID(), purchase = UUID.randomUUID(), payment = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);
+        jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date) "
+                + "VALUES (?, ?, ?, DATE '1582-10-06', DATE '1582-10-10', DATE '1582-10-13')", invoice, alice, card);
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) "
+                + "VALUES (?, ?, DATE '1582-10-07', 'synthetic', 100, 'CARD_PURCHASE'), "
+                + "(?, ?, DATE '1582-10-12', 'synthetic', 100, 'INVOICE_PAYMENT')", purchase, alice, payment, alice);
+        manualInvoices.item(UUID.randomUUID(), new ManualInvoiceController.ItemInput(invoice, purchase, 0L), () -> alice);
+        manualInvoices.payment(UUID.randomUUID(), new ManualInvoiceController.ItemInput(invoice, payment, 0L), () -> alice);
+        mvc.perform(get("/api/manual-invoices").with(user(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invoices[0].periodStart").value("1582-10-06"))
+                .andExpect(jsonPath("$.invoices[0].periodEnd").value("1582-10-10"))
+                .andExpect(jsonPath("$.invoices[0].dueDate").value("1582-10-13"))
+                .andExpect(jsonPath("$.invoices[0].items[0].date").value("1582-10-07"))
+                .andExpect(jsonPath("$.invoices[0].payments[0].date").value("1582-10-12"));
+    }
+
+    @Test
     void invoiceDueReportUsesOnlyExplicitDueDateAndOwner() throws Exception {
         UUID card = UUID.randomUUID(), secondCard = UUID.randomUUID(), first = UUID.randomUUID(), zero = UUID.randomUUID(), outside = UUID.randomUUID(), known = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_cards (id, owner_id, name) VALUES (?, ?, 'synthetic')", card, alice);

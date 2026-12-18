@@ -33,9 +33,9 @@ public class AccountController {
         return jdbc.query("SELECT id, name, kind, balance_minor, balance_date, balance_revision, metadata_revision FROM manual_accounts WHERE owner_id = ? ORDER BY name, id",
                 (rs, row) -> {
                     Long balance = rs.getObject("balance_minor", Long.class);
-                    java.sql.Date date = rs.getDate("balance_date");
+                    LocalDate date = rs.getObject("balance_date", LocalDate.class);
                     return new Account(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("kind"),
-                            balance == null ? "UNKNOWN" : "MANUAL", balance, date == null ? null : date.toLocalDate(), "BRL", rs.getLong("balance_revision"), rs.getLong("metadata_revision"));
+                            balance == null ? "UNKNOWN" : "MANUAL", balance, date, "BRL", rs.getLong("balance_revision"), rs.getLong("metadata_revision"));
                 },
                 principal.getName());
     }
@@ -88,7 +88,7 @@ public class AccountController {
         }
         int updated = jdbc.update("UPDATE manual_accounts SET balance_minor = ?, balance_date = ?, balance_revision = balance_revision + 1 "
                         + "WHERE id = ? AND owner_id = ? AND balance_revision = ?",
-                input.amountMinor(), input.date() == null ? null : java.sql.Date.valueOf(input.date()), id, principal.getName(), input.revision());
+                input.amountMinor(), input.date(), id, principal.getName(), input.revision());
         if (updated == 0) {
             Long count = jdbc.queryForObject("SELECT count(*) FROM manual_accounts WHERE id = ? AND owner_id = ?", Long.class, id, principal.getName());
             throw new ResponseStatusException(count == 0 ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT);

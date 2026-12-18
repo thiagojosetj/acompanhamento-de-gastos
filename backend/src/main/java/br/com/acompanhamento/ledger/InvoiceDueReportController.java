@@ -1,7 +1,6 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
-import java.sql.Date;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -31,8 +30,9 @@ public class InvoiceDueReportController {
         List<Invoice> invoices = jdbc.query("SELECT i.id, c.name, i.period_start, i.period_end, i.due_date, i.total_minor "
                         + "FROM manual_invoices i JOIN manual_cards c ON c.owner_id = i.owner_id AND c.id = i.card_id "
                         + "WHERE i.owner_id = ? AND i.due_date >= ? AND i.due_date < ? ORDER BY i.due_date, c.name, i.id",
-                (rs, row) -> new Invoice(rs.getObject(1, UUID.class), rs.getString(2), rs.getDate(3).toLocalDate(), rs.getDate(4).toLocalDate(), rs.getDate(5).toLocalDate(), rs.getObject(6, Long.class)),
-                principal.getName(), Date.valueOf(period.atDay(1)), Date.valueOf(period.plusMonths(1).atDay(1)));
+                (rs, row) -> new Invoice(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class),
+                        rs.getObject(4, LocalDate.class), rs.getObject(5, LocalDate.class), rs.getObject(6, Long.class)),
+                principal.getName(), period.atDay(1), period.plusMonths(1).atDay(1));
         return new View(month, "BRL", invoices);
     }
 

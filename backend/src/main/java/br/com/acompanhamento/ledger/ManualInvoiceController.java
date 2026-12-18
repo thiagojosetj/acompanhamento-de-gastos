@@ -1,7 +1,6 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
-import java.sql.Date;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -36,11 +35,17 @@ public class ManualInvoiceController {
     private View loadSnapshot(String owner, UUID token) {
         var cards = jdbc.query("SELECT id, name FROM manual_cards WHERE owner_id = ? ORDER BY name, id", (rs, row) -> new Card(rs.getObject(1, UUID.class), rs.getString(2)), owner);
         var items = jdbc.query("SELECT x.id, x.invoice_id, x.transaction_id, t.description, t.occurred_on, t.amount_minor FROM manual_invoice_items x JOIN manual_transactions t ON t.owner_id = x.owner_id AND t.id = x.transaction_id WHERE x.owner_id = ? AND x.unlinked_at IS NULL AND t.deleted_at IS NULL",
-                (rs, row) -> new Item(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4), rs.getDate(5).toLocalDate(), rs.getLong(6)), owner);
+                (rs, row) -> new Item(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, LocalDate.class), rs.getLong(6)), owner);
         var payments = jdbc.query("SELECT x.id, x.invoice_id, x.transaction_id, t.description, t.occurred_on, t.amount_minor FROM manual_invoice_payments x JOIN manual_transactions t ON t.owner_id = x.owner_id AND t.id = x.transaction_id WHERE x.owner_id = ? AND x.unlinked_at IS NULL AND t.deleted_at IS NULL",
-                (rs, row) -> new Item(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4), rs.getDate(5).toLocalDate(), rs.getLong(6)), owner);
+                (rs, row) -> new Item(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, LocalDate.class), rs.getLong(6)), owner);
         var invoices = jdbc.query("SELECT i.id, i.card_id, c.name, i.period_start, i.period_end, i.due_date, i.total_minor FROM manual_invoices i JOIN manual_cards c ON c.owner_id = i.owner_id AND c.id = i.card_id WHERE i.owner_id = ? ORDER BY i.period_start, i.id",
-                (rs, row) -> { UUID invoiceId = rs.getObject(1, UUID.class); return new Invoice(invoiceId, rs.getObject(2, UUID.class), rs.getString(3), rs.getDate(4).toLocalDate(), rs.getDate(5).toLocalDate(), rs.getDate(6).toLocalDate(), rs.getObject(7, Long.class), items.stream().filter(item -> item.invoiceId().equals(invoiceId)).toList(), payments.stream().filter(item -> item.invoiceId().equals(invoiceId)).toList()); }, owner);
+                (rs, row) -> {
+                    UUID invoiceId = rs.getObject(1, UUID.class);
+                    return new Invoice(invoiceId, rs.getObject(2, UUID.class), rs.getString(3),
+                            rs.getObject(4, LocalDate.class), rs.getObject(5, LocalDate.class), rs.getObject(6, LocalDate.class),
+                            rs.getObject(7, Long.class), items.stream().filter(item -> item.invoiceId().equals(invoiceId)).toList(),
+                            payments.stream().filter(item -> item.invoiceId().equals(invoiceId)).toList());
+                }, owner);
         return new View("BRL", token, cards, invoices);
     }
 
@@ -67,14 +72,14 @@ public class ManualInvoiceController {
         var cards = jdbc.query("SELECT id FROM manual_cards WHERE owner_id = ? AND id = ? FOR UPDATE", (rs, row) -> rs.getObject(1, UUID.class), owner, input.cardId());
         if (cards.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         Boolean overlap = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_invoices WHERE owner_id = ? AND card_id = ? AND id <> ? AND period_start <= ? AND period_end >= ?)", Boolean.class,
-                owner, input.cardId(), id, Date.valueOf(input.periodEnd()), Date.valueOf(input.periodStart()));
+                owner, input.cardId(), id, input.periodEnd(), input.periodStart());
         if (Boolean.TRUE.equals(overlap)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         try {
             jdbc.update("INSERT INTO manual_invoices (id, owner_id, card_id, period_start, period_end, due_date, total_minor) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-                    id, owner, input.cardId(), Date.valueOf(input.periodStart()), Date.valueOf(input.periodEnd()), Date.valueOf(input.dueDate()), input.totalMinor());
+                    id, owner, input.cardId(), input.periodStart(), input.periodEnd(), input.dueDate(), input.totalMinor());
         } catch (DataIntegrityViolationException error) { throw new ResponseStatusException(HttpStatus.CONFLICT); }
         Boolean same = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_invoices WHERE id = ? AND owner_id = ? AND card_id = ? AND period_start = ? AND period_end = ? AND due_date = ? AND total_minor IS NOT DISTINCT FROM ?::bigint)", Boolean.class,
-                id, owner, input.cardId(), Date.valueOf(input.periodStart()), Date.valueOf(input.periodEnd()), Date.valueOf(input.dueDate()), input.totalMinor());
+                id, owner, input.cardId(), input.periodStart(), input.periodEnd(), input.dueDate(), input.totalMinor());
         if (!Boolean.TRUE.equals(same)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         return ResponseEntity.noContent().build();
     }
