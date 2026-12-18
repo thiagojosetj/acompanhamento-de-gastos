@@ -608,6 +608,94 @@ test("invoice operation survives reload and rejects different payload", async ()
   assert.equal(storage.size, 0);
 });
 
+async function installmentSelection({samePlan = false, free = true, missingId = false, storage = new Map(), lost = false} = {}) {
+  const purchase = {id:"00000000-0000-4000-8000-000000000051", amountMinor:100, date:"2026-12-01",
+    description:"Compra fictícia", kind:"CARD_PURCHASE", status:"CONFIRMED", revision:1};
+  const available = {...purchase, id:"00000000-0000-4000-8000-000000000052", revision:19};
+  const transactions = [purchase, {...purchase, id:"outra", amountMinor:101}, {...purchase, id:"direta", kind:"EXPENSE"}];
+  if (free) transactions.push(available);
+  const part = {number:1, amountMinor:100, referenceDate:purchase.date, linkId:null, transactionId:null};
+  const linked = {...part, number:samePlan ? 2 : 1, linkId:"00000000-0000-4000-8000-000000000053",
+    transactionId:missingId ? null : purchase.id, transactionDescription:purchase.description, transactionDate:purchase.date};
+  const plan = {id:"plano", requestId:"pedido", name:"Primeiro", count:samePlan ? 2 : 1, totalMinor:samePlan ? 200 : 100,
+    firstDate:part.referenceDate, active:true, revision:0, parts:samePlan ? [part, linked] : [part]};
+  const plans = samePlan ? [plan] : [plan, {...plan, id:"posterior", requestId:"outro", name:"Segundo", parts:[linked]}];
+  const writes = [];
+  const {app, document} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/installment-plans") return {ok:true, json:async () => ({ownerToken:testOwnerToken, currency:"BRL", plans})};
+    if (url.startsWith("/api/installment-links/") && options.method === "PUT") {
+      writes.push({url, body:JSON.parse(options.body)});
+      if (lost) throw new Error("lost");
+      return {ok:true, status:204};
+    }
+    if (url === "/api/installment-links/" + linked.linkId && options.method === "DELETE") {
+      linked.linkId = linked.transactionId = null;
+      return {ok:true, status:204};
+    }
+    return {ok:false, status:404};
+  }, storage, {monthResponse:async () => ({ok:true, json:async () => ({
+    month:"2026-12", currency:"BRL", ownerToken:testOwnerToken, expensesMinor:free ? 401 : 301, incomeMinor:0,
+    transactions, refunds:[], expensesByCategory:[], budgets:[]
+  })})});
+  const get = name => document.getElementById("installment-" + name);
+  await app.month();
+  await app.installments();
+  const row = (index = 0) => get("list").children[index].children;
+  const options = () => row()[1].children.map(option => option.value);
+  return {get, row, options, writes, storage, purchase, available};
+}
+
+for (const samePlan of [false, true]) {
+  test("installment excludes a purchase linked later in " + (samePlan ? "the same plan" : "another plan"), async () => {
+    const panel = await installmentSelection({samePlan});
+    assert.deepEqual(panel.options(), ["", panel.available.id]);
+    const [, select, link] = panel.row();
+    assert.equal(select.disabled, false);
+    assert.equal(link.disabled, false);
+    select.value = panel.available.id;
+    link.listeners.click();
+    await waitForTestCallback(() => panel.writes.length === 1);
+    assert.deepEqual(panel.writes[0].body, {planId:"plano", partNumber:1,
+      transactionId:panel.available.id, transactionRevision:19});
+  });
+}
+
+test("installment disables an empty choice and offers the purchase after unlinking", async () => {
+  const panel = await installmentSelection({free:false});
+  const [, select, link] = panel.row();
+  assert.deepEqual(panel.options(), [""]);
+  assert.match(select.children[0].textContent, /nenhuma compra livre/i);
+  assert.equal(select.disabled, true);
+  assert.equal(link.disabled, true);
+  await panel.row(1)[1].listeners.click();
+  assert.deepEqual(panel.options(), ["", panel.purchase.id]);
+  assert.equal(panel.row()[1].disabled, false);
+  assert.equal(panel.row()[2].disabled, false);
+  assert.equal(panel.storage.size, 0);
+});
+
+test("installment rejects an occupied part with no transaction identity", async () => {
+  const panel = await installmentSelection({missingId:true});
+  assert.equal(panel.get("list").children.length, 0);
+  assert.match(panel.get("status").textContent, /indisponíveis/);
+});
+
+test("installment retry still offers the free purchase with the original key", async () => {
+  const first = await installmentSelection({lost:true});
+  first.row()[1].value = first.available.id;
+  first.row()[2].listeners.click();
+  await waitForTestCallback(() => first.get("message").textContent.includes("não confirmado"));
+  assert.equal(first.storage.size, 1);
+  const retry = await installmentSelection({storage:first.storage});
+  assert.match(retry.row()[0].textContent, /estado não confirmado/);
+  assert.equal(retry.get("abort").hidden, false);
+  assert.deepEqual(retry.options(), ["", retry.available.id]);
+  retry.row()[1].value = retry.available.id;
+  retry.row()[2].listeners.click();
+  await waitForTestCallback(() => retry.writes.length === 1 && retry.storage.size === 0);
+  assert.deepEqual(retry.writes[0], first.writes[0]);
+});
+
 test("lost installment link reuses opaque operation after reload", async () => {
   const storage = new Map(), paths = []; let first = true;
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }

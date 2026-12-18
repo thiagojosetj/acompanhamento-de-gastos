@@ -31,6 +31,10 @@ Uma criação já confirmada exige alterar os dados antes de registrar outra met
 
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
 
+### Vínculo de compras parceladas
+
+A lista de cada parcela mostra apenas compras de cartão do mês selecionado com o valor exato da parcela e ainda livres em todos os planos. Compras diferentes com o mesmo valor continuam elegíveis. Se a lista estiver vazia, o seletor explica o motivo e o botão de vínculo fica desabilitado. Uma desvinculação confirmada libera a compra na próxima leitura. Uma operação incerta mantém o aviso e as opções de recuperação. Vincular e desvincular não alteram o gasto realizado.
+
 ### Composição do gasto líquido
 
 “Conferir cálculo” abre as parcelas do total mensal. O painel soma despesas e compras no cartão e desconta estornos ativos pela data do estorno, mesmo que o lançamento original pertença a outro mês. Receitas, transferências, investimentos e pagamentos de fatura ficam de fora. Os filtros do diário não alteram o cálculo.
