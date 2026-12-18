@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Leitura de respostas locais em 18/12/2026
+
+O [PR #16](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/16) entrou na `main` em [`c46b693`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/c46b6932978eb595c5496c2e968c5d6287d677ab). Dois agentes revisaram `ecdfc12` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50305341605) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-43 foi concluída no Jira.
+
+A [GAST-44](https://tjprojects.atlassian.net/browse/GAST-44) substitui duas cópias do leitor de respostas por `BoundedResponseBody`. O leitor aceita exatamente 1 MiB, cancela a leitura do primeiro bloco que ultrapassaria o limite e ignora dados tardios após o encerramento. A nova assinatura é cancelada se já existir outra. O cliente de sandbox e o ensaio sintético continuam isolados do diário e sem conexões externas durante os testes.
+
+Quatro dos sete casos iniciais falharam antes da correção. Com a mudança, os oito testes em memória do leitor e os 38 testes locais dos dois clientes passaram. O comando foi `mvn -o -B -f backend/pom.xml -Dtest=BoundedResponseBodyTest,PluggySandboxClientTest,MeuPluggySyntheticClientTest test`. O ensaio não comprova integração com o provedor. Os testes em memória detectaram as 12 mutações do novo leitor. Na GAST-43, os dois leitores anteriores tinham 16 mutações, incluindo duas que excederam o tempo. O novo relatório completo não registrou tempos excedidos.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 230 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura e 0 excederam o tempo.
+
+Para continuar neste chat, confira a GAST-44 e a branch `codex/leitura-respostas-sinteticas`. Verifique a revisão por agentes e a CI da ponta do PR antes de integrar na `main`. Em seguida, valide a preservação de rascunhos de recorrências na GAST-45. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Operações JSON de contas e categorias em 18/12/2026
 
 O [PR #15](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/15) entrou na `main` em [`494ef04`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/494ef044ce5c58e650cf233d4221a60f84935045). Dois agentes revisaram `c406462` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50219021677) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-42 foi concluída no Jira.
