@@ -1,5 +1,6 @@
 package br.com.acompanhamento.ledger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDate;
 import java.util.UUID;
 import br.com.acompanhamento.domain.Transaction;
 import org.junit.jupiter.api.Test;
@@ -1615,6 +1617,81 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void installmentDatesUseTheCivilCalendarForBothPlanAndLinkedPurchase() throws Exception {
+        var day = LocalDate.of(1582, 10, 10);
+        var input = new InstallmentController.Input("Synthetic", 90L, 3L, day, null, null);
+        UUID plan = installments.create(input, UUID.randomUUID(), () -> alice).getBody().id();
+        UUID purchase = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) "
+                + "VALUES (?, ?, DATE '1582-10-12', 'synthetic', 30, 'CARD_PURCHASE')", purchase, alice);
+        installmentLinks.link(UUID.randomUUID(), new InstallmentLinkController.Input(plan, 1L, purchase, 0L), () -> alice);
+        assertEquals(day, jdbc.queryForObject("SELECT first_date FROM installment_plans WHERE owner_id = ? AND id = ?",
+                LocalDate.class, alice, plan));
+        mvc.perform(get("/api/installment-plans").with(user(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plans[0].firstDate").value("1582-10-10"))
+                .andExpect(jsonPath("$.plans[0].parts[0].transactionDate").value("1582-10-12"))
+                .andExpect(jsonPath("$.plans[0].parts[1].referenceDate").value("1582-11-10"));
+    }
+
+    @Test
+    void installmentPlanRejectsAnUnrepresentableLastMonthWithoutSaving() throws Exception {
+        mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Synthetic","totalMinor":2,"count":2,"firstDate":"+999999999-12-31"}
+                        """)).andExpect(status().isBadRequest());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM installment_plans WHERE owner_id = ?", Integer.class, alice));
+    }
+
+    @Test
+    void installmentExtremesKeepEveryCentAndLinkOnlyTheChosenPart() {
+        var minimum = new InstallmentController.Input("Small", 1L, 1L, LocalDate.of(1, 1, 1), null, null);
+        var maximum = new InstallmentController.Input("x".repeat(120), 99_999_999_999L, 120L,
+                LocalDate.of(9989, 1, 31), null, null);
+        UUID small = installments.create(minimum, UUID.randomUUID(), () -> alice).getBody().id();
+        UUID large = installments.create(maximum, UUID.randomUUID(), () -> alice).getBody().id();
+        UUID purchase = UUID.randomUUID(), link = UUID.randomUUID();
+        ledger.insert(purchase, UUID.randomUUID(), alice, LocalDate.of(9998, 12, 31),
+                "Synthetic", 833_333_333L, Transaction.Kind.CARD_PURCHASE);
+        installmentLinks.link(link, new InstallmentLinkController.Input(large, 120L, purchase, 0L), () -> alice);
+        var plans = installments.list(() -> alice).plans();
+        var first = plans.stream().filter(p -> p.id().equals(small)).findFirst().orElseThrow();
+        assertEquals(java.util.List.of(new InstallmentController.Part(1, 1L, minimum.firstDate(), null, null, null, null)),
+                first.parts());
+        var parts = plans.stream().filter(p -> p.id().equals(large)).findFirst().orElseThrow().parts();
+        assertEquals(120, parts.size());
+        assertEquals(99_999_999_999L, parts.stream().mapToLong(InstallmentController.Part::amountMinor).sum());
+        assertEquals(LocalDate.of(9989, 2, 28), parts.get(1).referenceDate());
+        assertEquals(LocalDate.of(9989, 3, 31), parts.get(2).referenceDate());
+        assertEquals(LocalDate.of(9998, 12, 31), parts.getLast().referenceDate());
+        for (int i = 0; i < parts.size(); i++) {
+            var part = parts.get(i);
+            assertEquals(i + 1, part.number());
+            assertEquals(i < 39 ? 833_333_334L : 833_333_333L, part.amountMinor());
+            assertEquals(i == 119 ? link : null, part.linkId());
+        }
+    }
+
+    @Test
+    void installmentUnlinkHoldsThePurchaseUntilCommit() {
+        var date = LocalDate.of(2026, 6, 30);
+        var input = new InstallmentController.Input("Purchase", 100L, 1L, date, null, null);
+        UUID plan = installments.create(input, UUID.randomUUID(), () -> alice).getBody().id();
+        UUID purchase = UUID.randomUUID(), link = UUID.randomUUID();
+        ledger.insert(purchase, UUID.randomUUID(), alice, date, "Synthetic", 100L, Transaction.Kind.CARD_PURCHASE);
+        installmentLinks.link(link, new InstallmentLinkController.Input(plan, 1L, purchase, 0L), () -> alice);
+        var observer = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        observer.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        String query = "SELECT id FROM manual_transactions WHERE owner_id = ? AND id = ? FOR UPDATE SKIP LOCKED";
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            installmentLinks.unlink(link, () -> alice);
+            var available = observer.execute(other -> jdbc.queryForList(query, UUID.class, alice, purchase));
+            assertEquals(java.util.List.of(), available);
+        });
+        assertEquals(java.util.List.of(purchase), jdbc.queryForList(query, UUID.class, alice, purchase));
+    }
+
+    @Test
     void installmentPlansAreProjectedOwnerScopedAndIdempotent() throws Exception {
         String key = UUID.randomUUID().toString();
         String body = "{\"name\":\"Synthetic purchase\",\"totalMinor\":100,\"count\":3,\"firstDate\":\"2024-01-31\"}";
@@ -1641,6 +1718,29 @@ class LedgerIntegrationTest {
         mvc.perform(post("/api/installment-plans").with(user(alice)).with(csrf()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
         org.junit.jupiter.api.Assertions.assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+    }
+
+    @Test
+    void recurrenceExtremesKeepInclusiveDatesAndReturnTheStoredEndMonth() throws Exception {
+        var minimum = new RecurrenceController.RuleInput("y".repeat(120), "INCOME", 1L, 1L, "0001-01", "9998-12", null, null);
+        UUID id = recurrences.create(minimum, UUID.randomUUID(), () -> alice).getBody().id();
+        for (String month : java.util.List.of("0001-01", "9998-12")) {
+            mvc.perform(get("/api/recurrences").param("month", month).with(user(alice)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.rules[0].kind").value("INCOME"))
+                    .andExpect(jsonPath("$.rules[0].amountMinor").value(1))
+                    .andExpect(jsonPath("$.rules[0].startMonth").value("0001-01"))
+                    .andExpect(jsonPath("$.rules[0].endMonth").value("9998-12"))
+                    .andExpect(jsonPath("$.rules[0].forecastDate").value(month + "-01"));
+        }
+        var maximum = new RecurrenceController.RuleInput("Synthetic", "EXPENSE", 99_999_999_999L, 31L,
+                "2025-02", null, true, 0L);
+        recurrences.update(id, maximum, () -> alice);
+        var february = recurrences.list("2025-02", () -> alice).rules().getFirst();
+        assertEquals(99_999_999_999L, february.amountMinor());
+        org.junit.jupiter.api.Assertions.assertNull(february.endMonth());
+        assertEquals(LocalDate.of(2025, 2, 28), february.forecastDate());
+        assertEquals(LocalDate.of(2025, 3, 31), recurrences.list("2025-03", () -> alice).rules().getFirst().forecastDate());
     }
 
     @Test

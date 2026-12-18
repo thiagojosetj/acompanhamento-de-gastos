@@ -81,6 +81,14 @@ Essas tabelas são apenas preparação sintética: não são cofre operacional. 
 
 A migração V9 cria `synthetic_source_bindings`, com chave por proprietário/fonte, unicidade do item por proprietário e chave estrangeira composta para a fonte. Nenhum vínculo é criado automaticamente para fontes existentes. O identificador do item fica em texto claro e a restrição não impede alteração direta no banco; a tabela é exclusivamente para dados sintéticos.
 
+## Recorrências e planos parcelados (V16 a V18)
+
+As recorrências e os planos são previsões em BRL. Cada descrição aceita até 120 caracteres após remover espaços nas pontas. O valor da regra ou o total do plano fica entre 1 e 99.999.999.999 centavos. A recorrência ativa aplica-se do primeiro ao último mês informado, inclusive. Sem mês final, continua nos meses seguintes. O dia escolhido vai de 1 a 31. Em meses curtos, usa-se o último dia daquele mês e preserva-se o dia original para os meses seguintes.
+
+Um plano divide o total em 1 a 120 parcelas pelo quociente inteiro. As primeiras parcelas recebem um centavo adicional até distribuir o resto. Se houver menos centavos do que parcelas, as últimas ficam com zero. Só uma compra de cartão do mesmo dono e valor pode ser vinculada a uma parcela. O vínculo não gera outro lançamento.
+
+O intervalo aceito vai de janeiro de 0001 a dezembro de 9998, incluindo a última parcela. O plano grava e lê a primeira data como `LocalDate` em coluna `DATE`. A consulta também lê assim a data da compra vinculada. Isso preserva datas civis como 10/10/1582 sem ajuste de calendário pelo JDBC. A correção não reescreve datas já gravadas.
+
 ## Importação manual em formato próprio (V23)
 
 A interface aceita texto colado, não lê arquivos automaticamente. Este é um formato próprio; não há compatibilidade afirmada com exportações de instituições nem conciliação automática com lançamentos manuais ou integrações. O dono deve revisar a prévia e confirmar explicitamente. A prévia é uma fotografia consistente, mas pode ficar desatualizada; a confirmação valida novamente. O lote inteiro é aplicado ou rejeitado.

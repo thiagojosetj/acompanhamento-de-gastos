@@ -1,7 +1,6 @@
 package br.com.acompanhamento.ledger;
 
 import java.security.Principal;
-import java.sql.Date;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -34,12 +33,12 @@ public class InstallmentController {
 
     private View loadSnapshot(Principal principal, UUID ownerToken) {
         var links = jdbc.query("SELECT l.plan_id, l.part_number, l.id, l.manual_transaction_id, t.description, t.occurred_on FROM installment_links l JOIN manual_transactions t ON t.owner_id = l.owner_id AND t.id = l.manual_transaction_id WHERE l.owner_id = ? AND l.unlinked_at IS NULL AND t.deleted_at IS NULL",
-                (rs, row) -> new Link(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getString(5), rs.getDate(6).toLocalDate()), principal.getName());
+                (rs, row) -> new Link(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getString(5), rs.getObject(6, LocalDate.class)), principal.getName());
         var plans = jdbc.query("SELECT id, request_id, name, total_minor, part_count, first_date, active, revision FROM installment_plans WHERE owner_id = ? ORDER BY name, id",
                 (rs, row) -> {
                     long total = rs.getLong("total_minor");
                     int count = rs.getInt("part_count");
-                    LocalDate first = rs.getDate("first_date").toLocalDate();
+                    LocalDate first = rs.getObject("first_date", LocalDate.class);
                     UUID planId = rs.getObject("id", UUID.class);
                     var parts = InstallmentSchedule.calculate(total, count, first).stream().map(part -> {
                         var match = links.stream().filter(link -> link.planId().equals(planId) && link.number() == part.number()).findFirst().orElse(null);
@@ -59,7 +58,7 @@ public class InstallmentController {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO installment_plans (id, owner_id, request_id, original_payload, name, total_minor, part_count, first_date) "
                 + "VALUES (?, ?, ?, jsonb_build_object('name', ?::text, 'total', ?::bigint, 'count', ?::bigint, 'first', ?::text), ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) DO NOTHING",
-                id, owner, requestId, plan.name(), plan.total(), plan.count(), plan.first().toString(), plan.name(), plan.total(), plan.count(), Date.valueOf(plan.first()));
+                id, owner, requestId, plan.name(), plan.total(), plan.count(), plan.first().toString(), plan.name(), plan.total(), plan.count(), plan.first());
         UUID existing = jdbc.queryForObject("SELECT id, original_payload = jsonb_build_object('name', ?::text, 'total', ?::bigint, 'count', ?::bigint, 'first', ?::text) AS same FROM installment_plans WHERE owner_id = ? AND request_id = ?",
                 (rs, row) -> {
                     if (!rs.getBoolean("same")) throw new ResponseStatusException(HttpStatus.CONFLICT);
