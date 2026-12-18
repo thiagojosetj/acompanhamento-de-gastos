@@ -1,0 +1,323 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { chromium } = require("playwright");
+
+const { port, password } = JSON.parse(readFileSync(0, "utf8"));
+assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
+assert.ok(typeof password === "string" && password.length > 30);
+const host = "http://127.0.0.1:" + port;
+
+function example() {
+  const guide = readFileSync(join(__dirname, "../../README.md"), "utf8").replace(/\r\n/g, "\n");
+  const csv = guide.match(/^```csv\n([\s\S]+?)\n```$/m);
+  assert.ok(csv);
+  assert.equal(csv[1].split("\n").length, 6);
+  return csv[1];
+}
+
+async function selectMonth(page, value) {
+  await page.locator("#month").evaluate((field, month) => {
+    field.value = month;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+}
+
+async function expectText(page, selector, text) {
+  await page.waitForFunction(([key, expected]) => {
+    const node = document.querySelector(key);
+    return node?.textContent.replace(/\s/g, " ").includes(expected);
+  }, [selector, text]);
+}
+
+async function expectValue(page, selector, expected) {
+  await page.waitForFunction(([key, text]) =>
+    document.querySelector(key)?.textContent.trim().replace(/\s/g, " ") === text, [selector, expected]);
+}
+
+async function checkWidth(page) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function checkAccounts(page, expected) {
+  const amounts = await page.locator("#account-report-list > li").evaluateAll(items =>
+    items.map(row => [row.querySelector("span").textContent, row.querySelector("strong").textContent]));
+  assert.equal(amounts.length, Object.keys(expected).length);
+  assert.deepEqual(Object.fromEntries(amounts), expected);
+}
+
+async function checkFilters(page) {
+  const rows = page.locator("#transaction-list > li");
+  await selectMonth(page, "2025-12");
+  await expectValue(page, "#expenses", "R$ 75,00");
+  await expectValue(page, "#income", "R$ 100,00");
+  await checkAccounts(page, {
+    "Conta · Principal fictícia": "R$ 45,00",
+    "Carteira · Dinheiro fictício": "R$ 20,00",
+    "Sem conta informada": "R$ 10,00",
+  });
+  await expectText(page, "#balance-coverage", "1 de 2");
+  await expectText(page, "#due-count", "2 faturas");
+  await expectText(page, "#due-detail", "06/12/2025");
+  await expectText(page, "#due-detail", "1 sem valor");
+  await expectText(page, "#budget-list", "Acima do limite em R$ 5,00");
+  await page.waitForFunction(() => document.querySelector("#filter-category").options.length === 8);
+  const labels = await page.locator("#filter-category option").allTextContents();
+  assert.equal(labels.length, new Set(labels).size);
+  assert.ok(labels.includes('Subcategoria · "Materiais" em "Casa / Obras"'));
+  assert.ok(labels.includes('Subcategoria · "Obras / Materiais" em "Casa"'));
+  assert.equal(await rows.count(), 5);
+  assert.doesNotMatch(await page.locator("#transaction-list").innerText(), /Invisível/);
+  await checkWidth(page);
+  await page.focus("#previous-month");
+  await page.keyboard.press("Tab");
+  const visible = await page.locator("#month").evaluate(field => {
+    const style = getComputedStyle(field);
+    return document.activeElement === field && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+  });
+  assert.ok(visible);
+
+  await page.selectOption("#filter-kind", "EXPENSE");
+  assert.equal(await rows.count(), 2);
+  await page.selectOption("#filter-category", "20000000-0000-0000-0000-000000000001");
+  assert.equal(await rows.count(), 1);
+  await page.click("#clear-filters");
+  await page.selectOption("#filter-category", "none");
+  assert.equal(await rows.count(), 4);
+  await page.click("#clear-filters");
+  await page.selectOption("#filter-account", "10000000-0000-0000-0000-000000000002");
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /Bilhete/);
+  await page.click("#clear-filters");
+  await page.fill("#search-transactions", "cafe");
+  assert.equal(await rows.count(), 1);
+  await page.selectOption("#filter-kind", "EXPENSE");
+  await page.selectOption("#filter-account", "10000000-0000-0000-0000-000000000001");
+  await page.selectOption("#filter-category", "20000000-0000-0000-0000-000000000001");
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /Café/);
+  await expectValue(page, "#expenses", "R$ 75,00");
+  await page.click("#clear-filters");
+  assert.equal(await rows.count(), 5);
+  await page.selectOption("#filter-account", "none");
+  await page.selectOption("#filter-category", "none");
+  assert.equal(await rows.count(), 3);
+}
+
+async function checkTransition(page) {
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route(host + "/api/accounts", async route => {
+    await hold;
+    await route.continue();
+  }, { times: 1 });
+  const account = page.locator("#transaction-list > li select").nth(1);
+  try {
+    await page.click("#next-month");
+    await expectValue(page, "#expenses", "- R$ 29,00");
+    assert.ok(await page.isDisabled("#filter-account"));
+    assert.ok(await account.isDisabled());
+  } finally {
+    release();
+  }
+  await page.waitForFunction(() => !document.querySelector("#filter-account").disabled);
+  assert.ok(await account.isEnabled());
+  await checkAccounts(page, {
+    "Conta · Principal fictícia": "- R$ 30,00",
+    "Sem conta informada": "R$ 1,00",
+  });
+  assert.equal(await page.inputValue("#filter-account"), "");
+  assert.equal(await page.locator("#transaction-list > li").count(), 1);
+  await expectText(page, "#due-count", "Nenhuma");
+  await page.click("#evolution-3");
+  await expectValue(page, "#evolution-expenses", "R$ 46,00");
+  await expectValue(page, "#evolution-income", "R$ 100,00");
+  assert.equal(await page.locator("#evolution-list > li").count(), 3);
+  assert.equal(await page.locator("#evolution-list .evolution-absent").count(), 1);
+  await checkWidth(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await checkWidth(page);
+}
+
+async function checkBudgetRejection(page, uncertain) {
+  const operations = host + "/api/ledger-operations/*/";
+  const reject = route => route.fulfill({ status: 409 });
+  await page.route(operations + "budget", reject, { times: 1 });
+  if (uncertain) await page.route(operations + "cancel", reject, { times: 1 });
+  await page.click("#budget-filter-above");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Remover orçamento de Lazer fictício" }).click();
+  if (uncertain) {
+    await expectText(page, "#budget-status", "Resultado não confirmado");
+    assert.equal(await page.locator("#budget-list > li").count(), 0);
+    await page.click("#ledger-cancel-pending");
+    await expectText(page, "#form-message", "Operação cancelada.");
+  } else {
+    await expectText(page, "#budget-status", "Alteração do limite rejeitada.");
+  }
+  await expectValue(page, "#expenses", "R$ 75,00");
+  await expectValue(page, "#budget-count-above", "1");
+  assert.equal(await page.locator("#budget-list > li").count(), 6);
+  assert.ok(await page.isHidden("#ledger-cancel-pending"));
+}
+
+async function checkBreakdown(page) {
+  await page.keyboard.press("Tab");
+  await page.focus("#composition-link");
+  const focus = await page.locator("#composition-link").evaluate(link => {
+    const style = getComputedStyle(link);
+    return link.matches(":focus-visible") && style.outlineStyle !== "none" && style.outlineColor === "rgb(255, 255, 255)";
+  });
+  assert.ok(focus);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#expense-composition").open);
+  await expectValue(page, "#composition-direct", "R$ 1,00");
+  await expectValue(page, "#composition-refunds", "- R$ 30,00");
+  await expectValue(page, "#composition-net", "- R$ 29,00");
+  assert.match(await page.locator("#composition-net").innerText(), /[-−]/);
+  await page.click("#previous-month");
+  await expectValue(page, "#expenses", "R$ 75,00");
+  await expectValue(page, "#composition-direct", "R$ 55,00");
+  await expectValue(page, "#composition-card", "R$ 20,00");
+  await expectValue(page, "#composition-refunds", "R$ 0,00");
+  await expectValue(page, "#composition-net", "R$ 75,00");
+  await expectValue(page, "#budget-count-all", "6");
+  await expectValue(page, "#budget-count-above", "1");
+  await expectValue(page, "#budget-count-unset", "5");
+  await page.click("#budget-filter-above");
+  assert.equal(await page.locator("#budget-filter-above").getAttribute("aria-pressed"), "true");
+  await expectText(page, "#budget-list", "Lazer fictício");
+  assert.equal(await page.locator("#budget-list > li").count(), 1);
+  await page.click("#budget-filter-at");
+  await expectText(page, "#budget-results", "Nenhuma categoria");
+  await page.click("#budget-filter-unset");
+  await expectText(page, "#budget-list", "Sem limite");
+  await checkBudgetRejection(page, false);
+  await checkBudgetRejection(page, true);
+  await page.click("#next-month");
+  await expectValue(page, "#expenses", "- R$ 29,00");
+  assert.equal(await page.locator("#budget-filter-all").getAttribute("aria-pressed"), "true");
+  await expectValue(page, "#budget-count-unset", "6");
+}
+
+async function checkCsv(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+  await page.locator('section[aria-labelledby="csv-heading"] details, #csv-heading ~ details')
+    .first().locator("summary").click();
+  await checkWidth(page);
+  const header = "id,date,description,amount_minor,kind\n";
+  const first = header + "a1,2026-01-15,Café sintético,350,EXPENSE";
+  const next = header + "b1,2026-01-16,Bilhete sintético,650,CARD_PURCHASE";
+  let release, writes = 0;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route(host + "/api/manual-csv/*", async route => {
+    if (route.request().method() !== "PUT" || ++writes !== 1) return route.fallback();
+    const response = await route.fetch({ maxRedirects: 0 });
+    await hold;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.fill("#csv-input", first);
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", "novo");
+    await Promise.all([
+      page.waitForRequest(request => request.method() === "PUT" && request.url().startsWith(host + "/api/manual-csv/")),
+      page.click("#csv-apply"),
+    ]);
+    await page.fill("#csv-input", next);
+    assert.ok(await page.isDisabled("#csv-preview"));
+    assert.ok(await page.isDisabled("#csv-apply"));
+  } finally {
+    release();
+  }
+  await expectText(page, "#csv-message", "Lote anterior confirmado");
+  await expectValue(page, "#expenses", "- R$ 25,50");
+  assert.equal(await page.inputValue("#csv-input"), next);
+  assert.ok(await page.isDisabled("#csv-apply"));
+  assert.equal(writes, 1);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "novo");
+  await page.click("#csv-apply");
+  await expectText(page, "#csv-message", "Importação confirmada");
+  await expectValue(page, "#expenses", "- R$ 19,00");
+  assert.equal(writes, 2);
+  await page.fill("#csv-input", first);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "já importado");
+  await page.fill("#csv-input", first.replace("350,", "351,"));
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "conflito");
+  assert.ok(await page.isDisabled("#csv-apply"));
+  assert.equal(writes, 2);
+  await checkWidth(page);
+}
+
+async function checkGuide(page) {
+  await selectMonth(page, "2026-06");
+  await expectValue(page, "#expenses", "R$ 0,00");
+  await page.fill("#csv-input", example());
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "novo");
+  const rows = page.locator("#csv-list > li");
+  assert.equal(await rows.filter({ hasText: "novo" }).count(), 5);
+  await page.click("#csv-apply");
+  await expectText(page, "#csv-message", "Importação confirmada");
+  await expectValue(page, "#expenses", "R$ 47,50");
+  await expectValue(page, "#income", "R$ 200,00");
+  await expectValue(page, "#composition-card", "R$ 12,50");
+  await expectValue(page, "#composition-direct", "R$ 35,00");
+  await expectValue(page, "#composition-net", "R$ 47,50");
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "já importado");
+  assert.equal(await rows.filter({ hasText: "já importado" }).count(), 5);
+  assert.equal(await page.locator("#transaction-list > li").count(), 5);
+}
+
+async function run() {
+  const engine = process.platform === "win32" ? { channel: "msedge" } : {};
+  const browser = await chromium.launch({ ...engine, headless: true });
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 360, height: 850 }, locale: "pt-BR", serviceWorkers: "block",
+    });
+    const errors = [];
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", error => errors.push(error.name));
+    page.on("response", response => {
+      if (response.status() >= 500) errors.push(response.status());
+    });
+    await context.route("**/*", route => {
+      if (new URL(route.request().url()).origin === host) return route.continue();
+      errors.push("external");
+      return route.abort();
+    });
+    await page.goto(host);
+    await page.fill("#username", "qa-ui");
+    await page.fill("#password", password);
+    await page.press("#password", "Enter");
+    await page.waitForSelector("#month");
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkCsv, checkGuide]) {
+      console.log("Executando " + check.name);
+      await check(page);
+    }
+    await page.click("#logout");
+    await page.waitForSelector("#username");
+    for (const id of ["transaction-list", "account-report-list", "evolution-list", "csv-list"]) {
+      assert.equal(await page.locator("#" + id + " > li").count(), 0);
+    }
+    assert.equal(await page.inputValue("#csv-input"), "");
+    assert.deepEqual(errors, []);
+    console.log("Painel e saída conferidos em sessão descartável.");
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => {
+  console.error("Falha no navegador. " + error.name);
+  process.exitCode = 1;
+});

@@ -1,0 +1,41 @@
+# Conferência do painel no navegador
+
+O [ensaio local](../scripts/panel/verify.py) usa o JAR de produção gerado por [`scripts/verify.ps1`](../scripts/verify.ps1). É uma verificação adicional. O portão dos PRs continua independente do Playwright.
+
+## Como executar
+
+1. Na raiz da cópia de desenvolvimento, execute `pwsh -NoProfile -File scripts/verify.ps1` para montar o JAR e ter a imagem `postgres:17-alpine` no Docker local.
+2. Disponibilize o módulo Node.js `playwright` para os scripts. No Windows, o ensaio usa o Microsoft Edge instalado. Em outros sistemas, usa o Chromium do Playwright. A verificação desta versão foi feita no Windows com Edge.
+3. Na mesma janela, execute `python scripts/panel/verify.py`. A saída informa em qual etapa a execução parou. O sucesso retorna código zero após a confirmação da limpeza.
+
+Se precisar do módulo no Windows, este exemplo em PowerShell prepara uma pasta separada do repositório. A instalação requer npm e acesso à rede. O ensaio só precisa da instalação local.
+
+```powershell
+$pasta = Join-Path ([IO.Path]::GetTempPath()) ("gastos-navegador-" + [guid]::NewGuid().ToString("N"))
+npm install --prefix $pasta --no-audit --no-fund --ignore-scripts playwright@1.62.1
+if ($LASTEXITCODE -ne 0) { throw "Falha ao preparar o Playwright." }
+$anterior = $env:NODE_PATH
+try {
+    $env:NODE_PATH = Join-Path $pasta "node_modules"
+    python scripts/panel/verify.py
+    if ($LASTEXITCODE -ne 0) { throw "O ensaio do painel falhou." }
+} finally {
+    $env:NODE_PATH = $anterior
+}
+```
+
+A pasta temporária de módulos pode ser reutilizada. O programa não solicita nome, endereço de serviço, senha, arquivo financeiro ou conexão de banco.
+
+## O que é conferido
+
+- Em 360 px, dois titulares fictícios ficam separados. A navegação por teclado exibe o foco no mês. O teste usa filtros individuais e combinados de texto, tipo, conta e categoria, inclusive nomes com barras e lançamentos sem vínculo.
+- A mudança de dezembro para janeiro atrasa a resposta da lista de contas. As atribuições aguardam o catálogo atual. O estorno de janeiro reduz o gasto da conta da compra de dezembro.
+- Em 360 e 1.280 px, o relatório de três meses distingue o mês sem registros. A tela separa saldo informado, vencimentos sem total, composição dos gastos e limites por categoria. O teste verifica o foco claro sobre o cartão escuro e simula um conflito ao remover um limite. Confere a recarga após rejeição definitiva e a recuperação manual se a resposta de cancelamento também falhar.
+- Em 320 px, o teste edita o CSV enquanto a confirmação anterior está em andamento. Confere reimportação, conflito e o [exemplo do README](../README.md#exemplo-de-um-mês), inclusive os valores exatos do mês.
+- Ao sair, verifica a limpeza do diário, dos relatórios e do CSV.
+
+## Isolamento e limites
+
+O script cria um contêiner PostgreSQL com nome aleatório. Banco e aplicação usam portas temporárias em `127.0.0.1`. As credenciais duram apenas pelo ensaio. O navegador usa um perfil descartável, com requisições restritas à origem de teste. A [carga fictícia](../scripts/panel/seed.sql) é aplicada pelo identificador do contêiner criado para esta execução. O programa encerra a aplicação e remove o banco, inclusive se uma asserção falhar. Se houver corte de energia ou encerramento forçado, confira no Docker local se restou algum contêiner de teste com o prefixo `codex-gastos-panel-`.
+
+A largura simulada não comprova a navegação em um aparelho real. A restauração pessoal e o acesso por HTTPS privado no celular continuam com o titular.
