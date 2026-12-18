@@ -21,6 +21,12 @@ Layout responsivo, acessível, navegação simples, busca e filtros, revisão r�
 
 O mês de referência conserva o contorno de foco ao navegar pelo teclado. Sobre o cartão escuro, o link “Conferir cálculo” usa contorno branco. Em telas estreitas, o campo reserva espaço para o ano e o calendário. Os textos auxiliares, as datas da lista e o rótulo do mês usam tons mais escuros sobre fundos claros. A conferência em navegador mede o contraste nas telas de teste e a largura do painel. Avaliações com leitores de tela e aparelhos reais continuam pendentes.
 
+### Edição de metas manuais
+
+Se a pessoa continuar digitando enquanto salva, a confirmação preserva o rascunho, inclusive campos incompletos. Isso inclui o prazo, a data do progresso, um espaço no fim do nome e os centavos enquanto ainda estão sendo preenchidos. A edição seguinte usa a revisão que acabou de ser confirmada. Se outra aba já mudou a mesma meta, a pessoa pode conferir a lista atual e o rascunho antes de decidir como prosseguir. Uma rejeição só é definitiva após a confirmação do cancelamento. Se houver dúvida, a pessoa pode atualizar o mês para consultar o recibo.
+
+Uma criação já confirmada exige alterar os dados antes de registrar outra meta. Mudar só a apresentação dos centavos ou incluir espaços no fim do nome mantém a proteção contra duplicatas. Os dados novos digitados durante o envio já contam como alteração. Se outra aba concluir mais operações nesse intervalo, o painel também confere o recibo da tentativa local antes de liberar outro envio. O rascunho fica apenas na aba atual até limpar o formulário ou sair.
+
 ### Filtros mensais do diário
 
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.

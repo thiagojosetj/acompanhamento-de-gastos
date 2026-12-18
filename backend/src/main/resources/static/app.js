@@ -23,6 +23,7 @@ let authenticated = false;
 let pendingSubmission = null;
 let ledgerOwnerToken = null;
 let ledgerExternalResolved = null;
+let pendingLedgerForm = null;
 let ledgerRefreshRequired = false;
 let editingEntry = null;
 let submissionInProgress = false;
@@ -143,6 +144,9 @@ function formatBigCents(cents) {
 }
 
 let goalVersion = 0, editingGoal = null, goalCreateReady = true;
+let goalNotice = "";
+let confirmedGoalCreation = null;
+const goalFields = ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"];
 let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
 let transferVersion = 0;
 let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundCandidateOwner = null;
@@ -157,7 +161,8 @@ function showLogin() {
   categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
   byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
   clearGoals(""); editingGoal = null; goalCreateReady = true;
-  for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) byId(id).value = "";
+  pendingLedgerForm = null; goalNotice = ""; confirmedGoalCreation = null;
+  for (const id of goalFields) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
   clearEvolution(""); selectEvolutionSpan(1);
   byId("evolution-start").value = ""; byId("evolution-end").value = "";
@@ -706,9 +711,11 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
   clearBudgets("Confirmando orçamento…");
   let ok, rejected = false;
   try {
-    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision}, () => {
-      rejected = true;
-      byId("form-message").textContent = "Alteração do limite rejeitada.";
+    ok = await writeLedgerOperation("BUDGET_SET", {month, categoryId, amountMinor, revision}, {
+      onRejected() {
+        rejected = true;
+        byId("form-message").textContent = "Alteração do limite rejeitada.";
+      }
     });
   } catch (error) {
     if (session === sessionVersion) clearBudgets(error.message || "Orçamento não confirmado.");
@@ -794,6 +801,12 @@ function clearMonth(message, dueCount = "A confirmar") {
   clearBudgets(message ?? "Carregando orçamento…");
 }
 
+// Another tab may settle more than one operation before this tab refreshes.
+// Check the shared operation first and still reconcile this form's own receipt.
+function pendingLedgerOperation(key) {
+  return localStorage.getItem(key) || ledgerExternalResolved || pendingLedgerForm?.operation;
+}
+
 async function loadMonth() {
   const month = byId("month").value;
   if (monthIndex(month) === null) {
@@ -820,7 +833,7 @@ async function loadMonth() {
     }
     ledgerOwnerToken = data.ownerToken;
     const ledgerKey = `gastos-ledger-operation:${ledgerOwnerToken}`;
-    const pending = localStorage.getItem(ledgerKey) || ledgerExternalResolved;
+    const pending = pendingLedgerOperation(ledgerKey);
     if (pending && !/^(?:(?:CREATE|EDIT|DELETE|CATEGORY|ACCOUNT|IMPORT|TRANSFER_LINK|TRANSFER_UNLINK):[0-9a-f-]{36}:[0-9a-f]{64}|(?:ACCOUNT_CREATE|ACCOUNT_EDIT|ACCOUNT_DELETE|ACCOUNT_BALANCE|REFUND_CREATE|REFUND_DELETE|GOAL_CREATE|GOAL_UPDATE|CATEGORY_CREATE|CATEGORY_RENAME|CATEGORY_DELETE|CATEGORY_PARENT):[0-9a-f-]{36}:[0-9a-f]{96}|BUDGET_SET:[0-9a-f-]{36}:[0-9a-f]{96}:[0-9]{4}-[0-9]{2}:[0-9a-f-]{36}:(?:n|[0-9]+))$/.test(pending)) throw new Error("Não foi possível verificar a operação pendente.");
     byId("ledger-cancel-pending").hidden = !pending;
     byId("category-recovery").hidden = !(pending && /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending));
@@ -839,11 +852,10 @@ async function loadMonth() {
         if (result.status === "APPLIED" && result.action !== pending.split(":")[0]) {
           let cleared = false;
           await navigator.locks.request("gastos-ledger-operation", async () => {
-            const stored = localStorage.getItem(ledgerKey);
-            if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
-            if (stored === pending) localStorage.removeItem(ledgerKey);
+            if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
+            if (localStorage.getItem(ledgerKey) === pending) localStorage.removeItem(ledgerKey);
             if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
-            resolveCsvAttempt(pending, "MISMATCH");
+            resolvePendingForms(pending, "MISMATCH");
             cleared = true;
           });
           if (version !== requestVersion) return;
@@ -864,16 +876,14 @@ async function loadMonth() {
           }
         }
         if (result.status === "APPLIED" && result.action === "CATEGORY_CREATE") { categoryCreateReady = false; byId("category-message").textContent = "Categoria anterior confirmada. Altere os dados antes de criar outra."; }
-        if (result.status === "APPLIED" && result.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta anterior confirmada. Altere os dados antes de registrar outra."; }
         if (result.status === "APPLIED" && result.action === "REFUND_CREATE") { refundAmountTouched = false; refundConfirmedNotice = true; }
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
-          const stored = localStorage.getItem(ledgerKey);
-          if (version !== requestVersion || (stored !== pending && !(stored === null && ledgerExternalResolved === pending))) return;
+          if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
           if (sameForm) { try { if (result.action === "CREATE" && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) { entryForm.reset(); byId("date").value = localDate(); } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) byId("account-name").value = ""; } catch (error) { /* Preserve changed input. */ } }
-          if (stored === pending) localStorage.removeItem(ledgerKey);
+          if (localStorage.getItem(ledgerKey) === pending) localStorage.removeItem(ledgerKey);
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
-          resolveCsvAttempt(pending, result.status);
+          resolvePendingForms(pending, result.status);
           cleared = true;
         });
         if (version !== requestVersion) return;
@@ -883,7 +893,11 @@ async function loadMonth() {
         return;
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
-      if ((localStorage.getItem(ledgerKey) || ledgerExternalResolved) !== pending) return loadMonth();
+      if (pendingLedgerOperation(ledgerKey) !== pending) return loadMonth();
+      if (localStorage.getItem(ledgerKey) !== pending) {
+        byId("ledger-cancel-pending").hidden = true;
+        throw new Error("Recibo ainda indisponível. Atualize o mês para tentar novamente.");
+      }
       showApp();
       hideLedgerUntilResolved();
       clearEvolution("Evolução indisponível até confirmar a operação e atualizar o mês.");
@@ -2486,7 +2500,7 @@ async function sendLedger(url, method, body, extraHeaders, session, owner) {
   return fetchLedger(url, {method, headers, body, cache: "no-store"});
 }
 
-async function writeLedgerOperation(action, payload, onRejected, validatePending) {
+async function writeLedgerOperation(action, payload, {onRejected, validatePending, onApplied} = {}) {
   if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
   if (ledgerRefreshRequired) throw new Error("Atualize o mês para conferir a operação realizada em outra aba.");
   const session = sessionVersion, owner = ledgerOwnerToken;
@@ -2497,6 +2511,9 @@ async function writeLedgerOperation(action, payload, onRejected, validatePending
     const storageKey = `gastos-ledger-operation:${owner}`;
     let previous;
     try { previous = localStorage.getItem(storageKey); } catch (error) { throw new Error("Não foi possível acessar a chave de segurança."); }
+    if (pendingLedgerForm && pendingLedgerForm.operation !== previous) {
+      throw new Error("Atualize o mês para conferir a operação anterior.");
+    }
     validatePending?.(previous);
     if (previous && !previous.startsWith(`${action}:`)) throw new Error("Resolva a operação anterior antes de continuar.");
     const id = previous ? previous.split(":")[1] : crypto.randomUUID();
@@ -2510,6 +2527,7 @@ async function writeLedgerOperation(action, payload, onRejected, validatePending
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
+    pendingLedgerForm = onApplied ? {operation, onApplied} : null;
     if (action !== "IMPORT") invalidateCsvAttempt("Outra operação iniciada. Confira uma nova prévia antes de importar.");
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();
@@ -2544,6 +2562,7 @@ async function writeLedgerOperation(action, payload, onRejected, validatePending
             if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
             byId("ledger-cancel-pending").hidden = true;
             byId("form-message").textContent = "Operação rejeitada. Confira os dados e atualize o mês.";
+            settleLedgerForm(operation, "CANCELED");
             onRejected?.();
           } else byId("form-message").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
         } else byId("form-message").textContent = "Operação anterior não confirmada. Repita os mesmos dados ou cancele a tentativa.";
@@ -2553,6 +2572,7 @@ async function writeLedgerOperation(action, payload, onRejected, validatePending
       byId("ledger-cancel-pending").hidden = true;
       byId("form-message").textContent = "";
       success = true;
+      settleLedgerForm(operation, "APPLIED");
     } catch (error) {
       if (session === sessionVersion) byId("form-message").textContent = "Resultado não confirmado. Repita os mesmos dados ou cancele a operação pendente.";
     }
@@ -2580,7 +2600,7 @@ byId("ledger-cancel-pending").addEventListener("click", async () => {
       if (response.ok) {
         if (localStorage.getItem(key) === pending) {
           localStorage.removeItem(key);
-          resolveCsvAttempt(pending, "CANCELED");
+          resolvePendingForms(pending, "CANCELED");
         }
         byId("form-message").textContent = "Operação cancelada.";
         refresh = true;
@@ -2622,7 +2642,7 @@ entryForm.addEventListener("submit", async (event) => {
     const date = byId("date").value;
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
     const operation = submittedEdit ? {action: "EDIT", targetId: submittedEdit.id, revision: submittedEdit.revision, ...payload} : payload;
-    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation, () => { refreshMonth = true; });
+    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation, {onRejected() { refreshMonth = true; }});
     if (session !== sessionVersion) return;
     if (success) {
       resetEdit();
@@ -2688,7 +2708,20 @@ function invalidateCsvAttempt(message) {
   if (byId("csv-input").value || byId("csv-message").textContent) clearCsvPreview(message);
 }
 
-function resolveCsvAttempt(pending, status) {
+// Only this tab knows the submitted form. Both a direct response and its receipt
+// must settle the same attempt, and only once.
+function settleLedgerForm(operation, status) {
+  const attempt = pendingLedgerForm;
+  if (attempt?.operation === operation) {
+    pendingLedgerForm = null;
+    if (status === "APPLIED") attempt.onApplied();
+  } else if (status === "APPLIED" && operation.startsWith("GOAL_CREATE:")) {
+    goalCreateReady = false;
+  }
+}
+
+function resolvePendingForms(pending, status) {
+  settleLedgerForm(pending, status);
   const result = !pending.startsWith("IMPORT:") ? "" : status === "APPLIED" ? "Importação anterior confirmada. "
     : status === "CANCELED" ? "Importação anterior cancelada. " : "Identificador usado por outra operação. ";
   invalidateCsvAttempt(result + "Confira uma nova prévia antes de importar.");
@@ -2771,7 +2804,7 @@ byId("csv-apply").addEventListener("click", async () => {
   };
   let success = false, rejected = false;
   try {
-    success = await writeLedgerOperation("IMPORT", body, () => { rejected = true; }, validatePending);
+    success = await writeLedgerOperation("IMPORT", body, {onRejected() { rejected = true; }, validatePending});
     if (session !== sessionVersion || attempt !== csvAttemptVersion) return;
     const edited = version !== csvPreviewVersion || body !== byId("csv-input").value;
     if (success) message.textContent = edited ? "Lote anterior confirmado. Confira a prévia do novo conteúdo."
@@ -2837,9 +2870,13 @@ function goalValue(value) { const n = BigInt(value); return `${n / 100n},${Strin
 function goalPayload(action, archived) {
   const name = byId("goal-name").value.trim(), targetMinor = goalCents(byId("goal-target").value, false);
   if (!name || name.length > 120) throw new Error("Informe o nome da meta.");
-  const raw = byId("goal-progress").value.trim(), date = byId("goal-progress-date").value;
+  const deadline = byId("goal-deadline"), progressDate = byId("goal-progress-date");
+  if (deadline.validity?.badInput || progressDate.validity?.badInput) {
+    throw new Error("Complete as datas da meta ou deixe os campos opcionais vazios.");
+  }
+  const raw = byId("goal-progress").value.trim(), date = progressDate.value;
   if (!!raw !== !!date) throw new Error("Informe valor e data do progresso, ou deixe ambos vazios.");
-  const body = {action, name, targetMinor, deadline: byId("goal-deadline").value || null, progressMinor: raw ? goalCents(raw, true) : null, progressDate: date || null, archived};
+  const body = {action, name, targetMinor, deadline: deadline.value || null, progressMinor: raw ? goalCents(raw, true) : null, progressDate: date || null, archived};
   if (action === "GOAL_UPDATE") { body.goalId = editingGoal.id; body.revision = editingGoal.revision; }
   return body;
 }
@@ -2861,40 +2898,91 @@ async function loadGoals(recovery = false) {
       const row = document.createElement("li"), label = document.createElement("span"), edit = document.createElement("button");
       label.textContent = `${g.name} · alvo ${formatBigCents(BigInt(g.targetMinor))} · ${g.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(g.progressMinor))} em ${g.progressDate}`} · ${g.deadline ? `prazo ${g.deadline}` : "sem prazo"} · ${g.archived ? "arquivada" : "ativa"}`;
       edit.type = "button"; edit.textContent = "Editar"; edit.setAttribute("aria-label", `Editar meta ${g.name}`);
-      edit.addEventListener("click", () => { if (editingGoal || ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"].some(id => byId(id).value.trim())) { byId("goal-status").textContent = "Conclua a edição em andamento ou limpe o formulário antes de editar outra meta."; return; } editingGoal = g; byId("goal-name").value = g.name; byId("goal-target").value = goalValue(g.targetMinor); byId("goal-deadline").value = g.deadline || ""; byId("goal-progress").value = g.progressMinor === null ? "" : goalValue(g.progressMinor); byId("goal-progress-date").value = g.progressDate || ""; byId("goal-submit").textContent = "Salvar meta"; byId("goal-cancel-edit").hidden = false; byId("goal-name").focus(); });
+      edit.addEventListener("click", () => { if (editingGoal || goalFields.some(id => byId(id).value.trim() || byId(id).validity?.badInput)) { byId("goal-status").textContent = "Conclua a edição em andamento ou limpe o formulário antes de editar outra meta."; return; } editingGoal = g; byId("goal-name").value = g.name; byId("goal-target").value = goalValue(g.targetMinor); byId("goal-deadline").value = g.deadline || ""; byId("goal-progress").value = g.progressMinor === null ? "" : goalValue(g.progressMinor); byId("goal-progress-date").value = g.progressDate || ""; byId("goal-submit").textContent = "Salvar meta"; byId("goal-cancel-edit").hidden = false; byId("goal-name").focus(); });
       const archive = document.createElement("button"); archive.type = "button"; archive.textContent = g.archived ? "Reativar" : "Arquivar"; archive.setAttribute("aria-label", `${archive.textContent} meta ${g.name}`);
       archive.addEventListener("click", () => { if (editingGoal) { byId("goal-status").textContent = "Conclua ou cancele a edição em andamento."; return; } return saveGoal({action:"GOAL_UPDATE", goalId:g.id, revision:g.revision, name:g.name, targetMinor:g.targetMinor, deadline:g.deadline, progressMinor:g.progressMinor, progressDate:g.progressDate, archived:!g.archived}); });
       const history = document.createElement("button"); history.type = "button"; history.textContent = "Ver histórico"; history.setAttribute("aria-label", `Ver histórico da meta ${g.name}`);
       history.addEventListener("click", () => { if (goalHistoryBlocked()) { byId("goal-status").textContent = "Histórico indisponível enquanto houver operação não confirmada detectada neste navegador."; return; } goalHistoryId = g.id; goalHistoryCursors = []; goalHistoryBefore = null; loadGoalHistory(); });
       row.append(label, edit, archive, history); return row;
     });
-    byId("goal-list").replaceChildren(...rows); byId("goal-status").textContent = pending ? "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores; ou cancele a operação pendente." : !goalCreateReady ? "Meta anterior confirmada. Altere os dados antes de registrar outra." : goals.length ? "Valores informados manualmente." : "Nenhuma meta manual cadastrada.";
+    byId("goal-list").replaceChildren(...rows);
+    const status = byId("goal-status");
+    if (pending) status.textContent = "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores ou cancele a operação pendente.";
+    else if (goalNotice) status.textContent = goalNotice;
+    else if (!goalCreateReady) status.textContent = "Meta anterior confirmada. Altere os dados antes de registrar outra.";
+    else status.textContent = goals.length ? "Valores informados manualmente." : "Nenhuma meta manual cadastrada.";
   } catch (error) { if (version === goalVersion && session === sessionVersion) clearGoals(error.message || "Metas indisponíveis."); }
 }
-async function saveGoal(payload) {
-  const session = sessionVersion, snapshot = JSON.stringify(payload); clearGoals("Confirmando meta…");
+function applyGoalConfirmation(edit, payload, fields) {
+  if (edit !== editingGoal) return;
+  const creating = payload.action === "GOAL_CREATE";
+  if (!creating && (!edit || edit.id !== payload.goalId || edit.revision !== payload.revision)) return;
+  let unchanged = false;
   try {
-    const success = await writeLedgerOperation(payload.action, payload);
-    if (session !== sessionVersion) return;
-    if (!success) { byId("goal-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente."; return; }
-    if (payload.action === "GOAL_CREATE") { goalCreateReady = false; byId("goal-status").textContent = "Meta registrada. Altere o nome antes de adicionar outra."; }
-    else if (editingGoal) {
-      let unchanged = false;
-      try { unchanged = JSON.stringify(goalPayload("GOAL_UPDATE", editingGoal.archived)) === snapshot; } catch (error) { /* Preserve incomplete edits. */ }
-      if (unchanged) { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; }
+    unchanged = JSON.stringify(goalPayload(payload.action, payload.archived)) === JSON.stringify(payload);
+  } catch {
+    // An incomplete field also belongs to the next draft.
+  }
+  if (creating) {
+    confirmedGoalCreation = JSON.stringify(payload);
+    goalCreateReady = !unchanged;
+  } else if (unchanged && fields === inputSnapshot(goalFields)) {
+    clearGoalForm();
+  } else {
+    // The confirmed update increments exactly once. Never adopt a later edit from the list.
+    editingGoal = {...edit, revision: String(BigInt(payload.revision) + 1n)};
+  }
+}
+
+function clearGoalForm() {
+  editingGoal = null;
+  goalNotice = "";
+  byId("goal-form").reset();
+  byId("goal-submit").textContent = "Adicionar meta";
+}
+
+async function saveGoal(payload) {
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  const edit = editingGoal;
+  const fields = inputSnapshot(goalFields);
+  let rejected = false;
+  goalNotice = "";
+  clearGoals("Confirmando meta…");
+  try {
+    const success = await writeLedgerOperation(payload.action, payload, {
+      onApplied() { applyGoalConfirmation(edit, payload, fields); },
+      onRejected() { rejected = true; }
+    });
+    if (session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!success && !rejected) {
+      byId("goal-status").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
+      return;
+    }
+    if (rejected) {
+      goalNotice = "Alteração rejeitada. O formulário foi mantido. Confira os dados atuais antes de tentar novamente.";
+      byId("goal-status").textContent = goalNotice;
     }
     await loadMonth();
-  } catch (error) { if (session === sessionVersion) byId("goal-status").textContent = error.message || "Meta não confirmada."; }
+  } catch (error) {
+    if (session === sessionVersion && owner === ledgerOwnerToken) {
+      byId("goal-status").textContent = error.message || "Meta não confirmada.";
+    }
+  }
 }
-for (const id of ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"]) {
-  byId(id).addEventListener("input", () => { goalCreateReady = true; });
-  byId(id).addEventListener("change", () => { goalCreateReady = true; });
+for (const id of goalFields) {
+  byId(id).addEventListener("input", () => { goalCreateReady = true; goalNotice = ""; });
+  byId(id).addEventListener("change", () => { goalCreateReady = true; goalNotice = ""; });
 }
-byId("goal-cancel-edit").addEventListener("click", () => { editingGoal = null; byId("goal-form").reset(); byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false; });
+byId("goal-cancel-edit").addEventListener("click", clearGoalForm);
 byId("goal-form").addEventListener("submit", async event => {
   event.preventDefault();
-  try { if (!editingGoal && !goalCreateReady) throw new Error("Altere os dados antes de adicionar outra meta."); await saveGoal(goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false)); }
-  catch (error) { byId("goal-status").textContent = error.message; }
+  try {
+    const payload = goalPayload(editingGoal ? "GOAL_UPDATE" : "GOAL_CREATE", editingGoal ? editingGoal.archived : false);
+    if (!editingGoal && (!goalCreateReady || JSON.stringify(payload) === confirmedGoalCreation)) {
+      throw new Error("Altere os dados antes de adicionar outra meta.");
+    }
+    await saveGoal(payload);
+  } catch (error) { byId("goal-status").textContent = error.message; }
 });
 
 function clearGoalHistory() {
