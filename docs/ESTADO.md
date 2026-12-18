@@ -1,5 +1,21 @@
 # Estado vivo
 
+## Navegação, faturas e evolução do diário em 17/12/2026
+
+O [PR #12](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/12) entrou na `main` em [`54774f5`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/54774f51984bd5da5eb4243f3b389fdd8f22ce59). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50193935619) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `42558cf`.
+
+A [GAST-27](https://tjprojects.atlassian.net/browse/GAST-27) adiciona atalhos de teclado e navegação por seções. O painel mostra quantas contas e carteiras têm saldo informado e lembra que cada saldo tem data própria.
+
+A [GAST-29](https://tjprojects.atlassian.net/browse/GAST-29) mostra a quantidade de faturas, o primeiro vencimento e quantos totais ainda são desconhecidos. O teste com dois cartões e o mesmo vencimento verifica que compras e pagamentos aparecem apenas na fatura vinculada.
+
+A [GAST-28](https://tjprojects.atlassian.net/browse/GAST-28) permite comparar 3, 6 ou 12 meses e escolher um intervalo de até 12 meses. Os totais e as barras usam centavos inteiros. A apresentação distingue meses sem registros, resultado zero e estornos que superam as despesas.
+
+A [GAST-30](https://tjprojects.atlassian.net/browse/GAST-30) retira valores antigos enquanto a referência é editada. Consultas atrasadas não substituem o mês escolhido. O painel também permite voltar ao mês atual e repetir a consulta.
+
+O teste de faturas distintas detectou as duas mutações que tinham sobrevivido na consulta de itens e pagamentos do PR #12. O ensaio no Edge com o JAR de produção e PostgreSQL 17 descartável verificou a troca de ano com resposta atrasada, o estorno de outro mês e a evolução de três meses com um intervalo sem dados. Também conferiu o resumo, os filtros e a limpeza ao sair. O banco foi removido.
+
+O portão local `pwsh -NoProfile -File scripts/verify.ps1` passou com 451 testes Java e 190 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 408 entradas e exclui a demonstração. Das 2.021 mutações do PIT, 1.819 foram detectadas, 158 sobreviveram, 41 ficaram sem cobertura e 3 excederam o tempo.
+
 ## Datas civis e prova do limite de tempo do backup em 17/12/2026
 
 O [PR #11](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/11) entrou na `main` em [`dd1157b`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/dd1157bd021aab2546f9ca449e8eac8ead8d35f8). Duas revisões independentes e o [portão hospedado](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50188101604) passaram. Os pais do merge conferem e a árvore é idêntica à da ponta revisada `6e96838`.

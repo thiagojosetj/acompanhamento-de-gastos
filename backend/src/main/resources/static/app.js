@@ -15,6 +15,7 @@ const kinds = {
   INVESTMENT_MOVEMENT: "Movimento de investimento"
 };
 let requestVersion = 0;
+let monthChoiceVersion = 0;
 let evolutionVersion = 0;
 let evolutionSpan = 1; // A null span keeps the manually selected dates when the panel changes month.
 const evolutionShortcuts = [3, 6, 12];
@@ -27,7 +28,7 @@ let editingEntry = null;
 let submissionInProgress = false;
 let categories = null;
 let accounts = null;
-let accountVersion = 0;
+let accountVersion = 0, loadingAccountVersion = null;
 const uncertainAccounts = new Set();
 const pendingAccountAssignments = new Set();
 const pendingAccountMutations = new Set();
@@ -64,22 +65,23 @@ function localDate() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+const invalidMonth = "Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.";
+
+function monthIndex(month) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  if (!match || +match[1] < 1 || +match[1] > 9998) return null;
+  return (+match[1] - 1) * 12 + +match[2] - 1;
+}
+
 function moveMonth(offset) {
   const input = byId("month");
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(input.value);
-  if (!match || Number(match[1]) < 1 || Number(match[1]) > 9998) {
-    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
+  const index = monthIndex(input.value);
+  if (index === null || index + offset < 0 || index + offset >= 9998 * 12) {
+    showError(invalidMonth);
     return;
   }
-  const index = Number(match[1]) * 12 + Number(match[2]) - 1 + offset;
-  if (index < 12 || index > 9998 * 12 + 11) {
-    showError("Selecione um mês válido entre janeiro de 0001 e dezembro de 9998.");
-    return;
-  }
-  const year = Math.floor(index / 12);
-  const month = index % 12 + 1;
-  input.value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
-  loadMonth();
+  input.value = monthFromIndex(index + offset);
+  return loadSelectedMonth();
 }
 
 // Parse text directly into centavos; never round a floating-point monetary value.
@@ -613,32 +615,36 @@ function showLedgerSessionChanged() {
   byId("login-message").textContent = "A sessão mudou. Entre novamente para conferir seus lançamentos.";
 }
 
-async function loadMonth() {
-  const version = ++requestVersion;
-  clearEvolution("Carregando evolução…");
-  clearAccountReport("Carregando resumo…");
-  const evolutionAtStart = evolutionVersion;
-  clearRefunds("Carregando estornos…");
-  clearTransfers("Carregando vínculos…");
+// Invalidate immediately on input, even if the user returns to the same value before change.
+function clearMonth(message, dueCount = "A confirmar") {
+  requestVersion++;
   const month = byId("month").value;
-  invalidateInvoiceDue("Carregando faturas por vencimento…", "Carregando…");
-  invoiceVersion++; byId("invoice-list").replaceChildren(); byId("invoice-status").textContent = "Carregando faturas…";
+  clearEvolution(message ?? "Carregando evolução…");
+  clearAccountReport(message ?? "Carregando resumo…");
+  clearRefunds(message ?? "Carregando estornos…");
+  clearTransfers(message ?? "Carregando vínculos…");
+  invalidateInvoiceDue(message ?? "Carregando faturas por vencimento…", message ? dueCount : "Carregando…");
+  invoiceVersion++;
+  byId("invoice-list").replaceChildren();
+  byId("invoice-status").textContent = message ?? "Carregando faturas…";
   installmentVersion++;
   byId("installment-list").replaceChildren();
-  byId("installment-status").textContent = "Carregando parcelas…";
+  byId("installment-status").textContent = message ?? "Carregando parcelas…";
   recurrenceVersion++;
   byId("recurrence-list").replaceChildren();
-  byId("recurrence-status").textContent = "Carregando previsões…";
+  byId("recurrence-status").textContent = message ?? "Carregando previsões…";
   monthTransactions = null;
   if (filterMonth !== month) {
     filterMonth = month;
     clearTransactionFilters();
   }
+  // Balances have their own dates. Keep confirmed accounts when a refresh is interrupted.
+  if (loadingAccountVersion === accountVersion) renderBalanceCoverage();
   accountVersion++;
   categoryVersion++;
   suspendAssignmentFilters();
   globalMessage.hidden = true;
-  byId("loading").hidden = false;
+  byId("loading").hidden = !!message;
   byId("empty").hidden = true;
   byId("no-matches").hidden = true;
   byId("transaction-list").replaceChildren();
@@ -647,10 +653,21 @@ async function loadMonth() {
   byId("count").textContent = "—";
   byId("category-report-list").replaceChildren();
   byId("category-report-empty").hidden = true;
-  byId("category-report-status").textContent = "Carregando resumo…";
+  byId("category-report-status").textContent = message ?? "Carregando resumo…";
   byId("budget-list").replaceChildren();
   byId("budget-empty").hidden = true;
-  byId("budget-status").textContent = "Carregando orçamento…";
+  byId("budget-status").textContent = message ?? "Carregando orçamento…";
+}
+
+async function loadMonth() {
+  const month = byId("month").value;
+  if (monthIndex(month) === null) {
+    clearMonth(invalidMonth, "—");
+    showError(invalidMonth);
+    return;
+  }
+  clearMonth();
+  const version = requestVersion, evolutionAtStart = evolutionVersion;
   try {
     // Only the first month may establish the ledger context.
     const load = ledgerOwnerToken ? fetchLedger : fetch;
@@ -693,10 +710,9 @@ async function loadMonth() {
             if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
             cleared = true;
           });
-          if (cleared && version === requestVersion) {
-            byId("form-message").textContent = "Identificador já usado por outra operação. Confira os dados e envie novamente.";
-            await loadMonth();
-          }
+          if (version !== requestVersion) return;
+          if (cleared) byId("form-message").textContent = "Identificador já usado por outra operação. Confira os dados e envie novamente.";
+          await loadMonth();
           return;
         }
         let sameForm = false, formSnapshot = null;
@@ -723,13 +739,16 @@ async function loadMonth() {
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
           cleared = true;
         });
-        if (cleared && version === requestVersion) { byId("form-message").textContent = result.status === "CANCELED" ? "Operação anterior cancelada." : "Operação anterior confirmada. Confira os lançamentos."; await loadMonth(); return; }
+        if (version !== requestVersion) return;
+        if (cleared) byId("form-message").textContent = result.status === "CANCELED" ? "Operação anterior cancelada." : "Operação anterior confirmada. Confira os lançamentos.";
+        // A different receipt may have replaced this one while we waited for the lock.
+        await loadMonth();
         return;
       }
       if (receipt.status !== 404) throw new Error("Não foi possível verificar a operação pendente.");
-      showApp(); markCategoryReportUncertain();
-      clearAccountReport("Operação pendente. Confira o resultado antes de consultar os gastos por conta.");
-      invalidateInvoiceDue("Confirme a operação pendente e atualize o mês.");
+      if ((localStorage.getItem(ledgerKey) || ledgerExternalResolved) !== pending) return loadMonth();
+      showApp();
+      hideLedgerUntilResolved();
       clearEvolution("Evolução indisponível até confirmar a operação e atualizar o mês.");
       if (pending.startsWith("BUDGET_SET:")) loadBudgetReservation();
       const pendingCategory = /^CATEGORY_(CREATE|RENAME|DELETE|PARENT):/.test(pending);
@@ -783,17 +802,7 @@ async function loadMonth() {
     loadInvoices();
   } catch (error) {
     if (version === requestVersion) {
-      monthTransactions = null;
-      clearAccountReport("Resumo por conta indisponível. Atualize o mês.");
-      clearEvolution("Evolução indisponível. Atualize o mês para tentar novamente.");
-      byId("category-report-list").replaceChildren();
-      byId("category-report-empty").hidden = true;
-      byId("category-report-status").textContent = "";
-      byId("budget-list").replaceChildren();
-      byId("budget-empty").hidden = true;
-      byId("budget-status").textContent = "";
-      byId("recurrence-status").textContent = "Previsões indisponíveis.";
-      invalidateInvoiceDue("Faturas por vencimento indisponíveis. Atualize a lista.", "Indisponível");
+      clearMonth("Dados indisponíveis. Atualize o mês para tentar novamente.", "Indisponível");
       if (authenticated) showError(error.message || "Falha ao carregar os dados.");
       else { showLogin(); byId("login-message").textContent = error.message || "Falha ao carregar os dados."; }
     }
@@ -811,20 +820,15 @@ function clearEvolution(message) {
   byId("evolution-status").textContent = message;
 }
 
-function evolutionIndex(month) {
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
-  if (!match || +match[1] < 1 || +match[1] > 9998) throw new Error("Informe meses válidos entre 0001 e 9998.");
-  return (+match[1] - 1) * 12 + +match[2] - 1;
-}
-
-function evolutionMonth(index) {
+function monthFromIndex(index) {
   return `${String(Math.floor(index / 12) + 1).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
 }
 
 function evolutionMonths(start, end) {
-  const first = evolutionIndex(start), last = evolutionIndex(end);
+  const first = monthIndex(start), last = monthIndex(end);
+  if (first === null || last === null) throw new Error(invalidMonth);
   if (last < first || last - first > 11) throw new Error("Escolha um período em ordem de até 12 meses.");
-  return Array.from({length: last - first + 1}, (_, i) => evolutionMonth(first + i));
+  return Array.from({length: last - first + 1}, (_, i) => monthFromIndex(first + i));
 }
 
 function selectEvolutionSpan(size) {
@@ -836,9 +840,11 @@ function refreshEvolution() {
   if (evolutionSpan !== null) {
     const end = byId("month").value;
     try {
-      const first = evolutionIndex(end) - evolutionSpan + 1;
+      const last = monthIndex(end);
+      if (last === null) throw new Error(invalidMonth);
+      const first = last - evolutionSpan + 1;
       if (first < 0) throw new Error("Esse período começa antes de janeiro de 0001. Escolha um intervalo menor.");
-      byId("evolution-start").value = evolutionMonth(first);
+      byId("evolution-start").value = monthFromIndex(first);
       byId("evolution-end").value = end;
     } catch (error) {
       byId("evolution-start").value = "";
@@ -962,10 +968,6 @@ for (const id of ["evolution-start", "evolution-end"]) {
   byId(id).addEventListener("input", edit);
   byId(id).addEventListener("change", edit);
 }
-byId("month").addEventListener("input", () => {
-  clearEvolution("Mês alterado. Atualize o painel.");
-  invalidateInvoiceDue("Mês alterado. Atualize a lista.");
-});
 byId("evolution-form").addEventListener("submit", (event) => { event.preventDefault(); return loadEvolution(); });
 
 function selectedRefundOriginal() {
@@ -1204,6 +1206,11 @@ for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true
 async function loadRecurrences(month) {
   const version = ++recurrenceVersion;
   const session = sessionVersion;
+  if (monthIndex(month) === null) {
+    byId("recurrence-list").replaceChildren();
+    byId("recurrence-status").textContent = invalidMonth;
+    return;
+  }
   if (recurrenceWriting) {
     byId("recurrence-status").textContent = "Previsões não confirmadas. Aguarde o resultado.";
     return;
@@ -1710,6 +1717,7 @@ function renderDueSummary(invoices) {
 }
 
 async function loadInvoiceDue(month) {
+  if (monthIndex(month) === null) return invalidateInvoiceDue(invalidMonth, "—");
   const version = ++invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
   const reference = byId("month").value;
   try {
@@ -1941,6 +1949,7 @@ async function loadAccounts() {
   const version = ++accountVersion;
   const session = sessionVersion;
   if (pendingAccountMutations.size || ledgerHasPendingOperation()) return;
+  loadingAccountVersion = version;
   byId("balance-coverage").textContent = "Carregando…";
   try {
     const response = await fetchLedger("/api/accounts", {cache: "no-store"});
@@ -1969,12 +1978,22 @@ async function loadAccounts() {
     byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
     byId("account-list").replaceChildren();
     refreshAccountFilter();
+  } finally {
+    if (loadingAccountVersion === version) loadingAccountVersion = null;
   }
 }
 
-function renderAccounts() {
+function renderBalanceCoverage() {
+  if (accounts === null) {
+    byId("balance-coverage").textContent = "Indisponível";
+    return;
+  }
   const known = accounts.filter(account => account.balanceStatus === "MANUAL").length;
   byId("balance-coverage").textContent = accounts.length ? known + " de " + accounts.length : "Sem contas";
+}
+
+function renderAccounts() {
+  renderBalanceCoverage();
   const rows = accounts.map((account) => {
     const row = document.createElement("li"); row.className = "category-item";
     const label = document.createElement("span");
@@ -2257,19 +2276,11 @@ function ledgerHasPendingOperation() {
 }
 
 function hideLedgerUntilResolved() {
+  clearMonth("Dados não confirmados. Resolva a operação pendente e atualize o mês.");
   byId("balance-coverage").textContent = "A confirmar";
-  requestVersion++;
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
-  clearAccountReport("Gastos por conta não confirmados. Resolva a operação pendente e atualize o mês.");
-  monthTransactions = null;
-  suspendAssignmentFilters();
-  byId("transaction-list").replaceChildren();
-  clearRefunds("Estornos não confirmados. Atualize o mês após resolver a operação.");
   clearGoals("Metas não confirmadas; resolva a operação pendente.");
-  accountVersion++; accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
-  clearTransfers("Vínculos não confirmados. Atualize o mês após resolver a operação.");
-  byId("expenses").textContent = "—"; byId("income").textContent = "—"; byId("count").textContent = "—";
-  byId("empty").hidden = true; byId("no-matches").hidden = true; byId("loading").hidden = true;
+  accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
   markCategoryReportUncertain();
 }
 
@@ -2302,7 +2313,7 @@ async function sendLedger(url, method, body, extraHeaders, session, owner) {
   return fetchLedger(url, {method, headers, body, cache: "no-store"});
 }
 
-async function writeLedgerOperation(action, payload) {
+async function writeLedgerOperation(action, payload, onRejected) {
   if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
   if (ledgerRefreshRequired) throw new Error("Atualize o mês para conferir a operação realizada em outra aba.");
   const session = sessionVersion, owner = ledgerOwnerToken;
@@ -2357,12 +2368,15 @@ async function writeLedgerOperation(action, payload) {
             if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
             byId("ledger-cancel-pending").hidden = true;
             byId("form-message").textContent = "Operação rejeitada. Confira os dados e atualize o mês.";
+            onRejected?.();
           } else byId("form-message").textContent = "Resultado não confirmado. Atualize o mês ou cancele a operação pendente.";
         } else byId("form-message").textContent = "Operação anterior não confirmada. Repita os mesmos dados ou cancele a tentativa.";
         return;
       }
       if (localStorage.getItem(storageKey) === operation) localStorage.removeItem(storageKey);
-      byId("ledger-cancel-pending").hidden = true; success = true;
+      byId("ledger-cancel-pending").hidden = true;
+      byId("form-message").textContent = "";
+      success = true;
     } catch (error) {
       if (session === sessionVersion) byId("form-message").textContent = "Resultado não confirmado. Repita os mesmos dados ou cancele a operação pendente.";
     }
@@ -2415,6 +2429,7 @@ entryForm.addEventListener("submit", async (event) => {
   fields.forEach((field) => { field.disabled = true; });
   let refreshMonth = false;
   const submittedEdit = editingEntry;
+  const submittedChoice = monthChoiceVersion;
   const session = sessionVersion;
   try {
     const description = byId("description").value.trim();
@@ -2422,9 +2437,15 @@ entryForm.addEventListener("submit", async (event) => {
     const date = byId("date").value;
     const payload = {date, description, amountMinor: parseCents(byId("amount").value), kind: byId("kind").value};
     const operation = submittedEdit ? {action: "EDIT", targetId: submittedEdit.id, revision: submittedEdit.revision, ...payload} : payload;
-    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation);
+    const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation, () => { refreshMonth = true; });
     if (session !== sessionVersion) return;
-    if (success) { resetEdit(); entryForm.reset(); byId("date").value = localDate(); byId("month").value = date.slice(0, 7); refreshMonth = true; }
+    if (success) {
+      resetEdit();
+      entryForm.reset();
+      byId("date").value = localDate();
+      if (monthChoiceVersion === submittedChoice) byId("month").value = date.slice(0, 7);
+      refreshMonth = true;
+    }
   } catch (error) {
     if (session !== sessionVersion) return;
     message.textContent = error.message || "Não foi possível preparar o lançamento.";
@@ -2518,7 +2539,20 @@ byId("more-sections").addEventListener("keydown", event => {
     byId("section-toggle").focus();
   }
 });
-byId("month").addEventListener("change", loadMonth);
+function loadSelectedMonth() {
+  monthChoiceVersion++;
+  return loadMonth();
+}
+byId("month").addEventListener("input", () => {
+  monthChoiceVersion++;
+  clearMonth("Mês alterado. Confirme a seleção ou escolha “Atualizar mês”.");
+});
+byId("month").addEventListener("change", loadSelectedMonth);
+byId("refresh-month").addEventListener("click", loadSelectedMonth);
+byId("current-month").addEventListener("click", () => {
+  byId("month").value = localDate().slice(0, 7);
+  return loadSelectedMonth();
+});
 byId("previous-month").addEventListener("click", () => moveMonth(-1));
 byId("next-month").addEventListener("click", () => moveMonth(1));
 byId("search-transactions").addEventListener("input", applyTransactionFilters);

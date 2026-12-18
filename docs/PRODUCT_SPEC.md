@@ -29,7 +29,13 @@ O painel mostra quanto cada conta ou carteira contribui para o gasto líquido me
 
 O menu do painel leva diretamente aos lançamentos, à evolução, ao orçamento e às faturas. As demais seções ficam em “Mais seções”. Escape fecha essa lista e devolve o foco ao controle. O rodapé permite voltar aos atalhos.
 
+Ao editar o mês de referência, o painel retira imediatamente os totais, lançamentos, relatórios, previsões e ações do mês anterior. Respostas atrasadas não podem repor esses dados. A consulta começa ao confirmar um mês válido entre janeiro de 0001 e dezembro de 9998. “Atualizar mês” repete a consulta sem trocar a referência nem reenviar alterações. “Mês atual” volta ao mês do calendário local, inclusive se o campo estiver incompleto. Se uma gravação terminar durante a navegação, o painel respeita a última escolha explícita, mesmo que a pessoa tenha voltado ao mês inicial. Uma rejeição confirmada mantém o rascunho e consulta o período novamente. Se faltar o mês, houver falha ou uma operação ainda não estiver confirmada, o painel explica como continuar e encerra os indicadores de carregamento.
+
+Os rascunhos e as opções de recuperação são preservados. Ao confirmar um lançamento, o painel acompanha o mês do registro, exceto quando a pessoa já escolheu outro mês durante o envio. A recuperação de um orçamento pendente continua vinculada ao mês original.
+
 “Saldos informados” conta as contas e carteiras com um valor manual, inclusive zero, entre os cadastros consultados. Cada valor se refere à sua própria data. Ao consultar as contas, o painel distingue lista vazia, saldo desconhecido, operação em aberto e falha de leitura.
+
+Se a troca de mês interromper uma consulta de saldos, permanece a última contagem confirmada. Sem leitura anterior, a contagem fica indisponível. Uma operação pendente mantém os saldos a confirmar.
 
 ### Faturas do mês
 

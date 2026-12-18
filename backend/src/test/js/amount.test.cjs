@@ -1259,6 +1259,324 @@ test("month navigation crosses years and refuses unsupported boundaries", () => 
   assert.equal(month.value, "");
 });
 
+function monthPanel(reply = () => null) {
+  const urls = [];
+  const {app, document} = refundSelectionApp(() => ({ok:true, json:async () => ({candidates:[], more:false})}), {
+    fetch: async url => {
+      urls.push(url);
+      const month = new URL(url, "http://localhost").searchParams.get("month");
+      const response = reply(url, month);
+      if (response) return response;
+      if (url.startsWith("/api/transactions?")) return {ok:true, json:async () => ({
+        month, ownerToken:testOwnerToken, currency:"BRL", expensesMinor:125, incomeMinor:535, refunds:[],
+        transactions:[
+          {id:"A", kind:"EXPENSE", description:"Almoço", date:month + "-02", amountMinor:125, accountId:"a", categoryId:"c", status:"CONFIRMED", revision:0},
+          {id:"B", kind:"INCOME", description:"Venda", date:month + "-03", amountMinor:535, accountId:null, categoryId:null, status:"CONFIRMED", revision:0}
+        ],
+        expensesByCategory:[{categoryId:"c", categoryName:"Comida", parentId:null, parentName:null, amountMinor:125}],
+        expensesByAccount:[{accountId:"a", accountName:"Banco", accountKind:"ACCOUNT", amountMinor:125}],
+        budgets:[{categoryId:"c", categoryName:"Comida", parentId:null, parentName:null, amountMinor:300, revision:0}]
+      })};
+      if (url === "/api/accounts") return {ok:true, json:async () => [{id:"a", kind:"ACCOUNT", name:"Banco",
+        balanceStatus:"MANUAL", balanceDate:"2026-05-01", balanceMinor:0, currency:"BRL", balanceRevision:0, metadataRevision:0}]};
+      if (url.startsWith("/api/recurrences?")) return {ok:true, json:async () => ({month, currency:"BRL", rules:[{
+        id:"r", requestId:"req", name:"Aluguel", kind:"EXPENSE", amountMinor:900, day:8, startMonth:"2026-01",
+        endMonth:null, active:true, revision:0, forecastDate:month + "-08"
+      }]})};
+      if (url === "/api/manual-invoices") return {ok:true, json:async () => ({ownerToken:testOwnerToken, currency:"BRL", cards:[], invoices:[]})};
+      return {ok:false, status:503};
+    }
+  });
+  const get = id => document.getElementById(id);
+  const month = get("month");
+  month.value = "2026-12";
+  const change = async () => { await month.listeners.change(); await new Promise(resolve => setImmediate(resolve)); };
+  return {app, get, month, urls, change};
+}
+
+function assertMonthStopped(get) {
+  assert.equal(get("loading").hidden, true);
+  for (const id of ["expenses", "income", "count"]) assert.equal(get(id).textContent, "—", id);
+  for (const id of ["transaction", "budget", "category-report", "account-report", "recurrence", "refund",
+    "transfer", "installment", "invoice", "invoice-due", "evolution"]) {
+    assert.equal(get(id + "-list").children.length, 0, id);
+    if (id !== "transaction") assert.doesNotMatch(get(id + "-status").textContent, /Carregando/, id);
+  }
+  assert.doesNotMatch(get("due-count").textContent, /Carregando/);
+}
+
+test("editing the month immediately removes previous figures and actions, keeping drafts and dated account balances", async () => {
+  const {get, month, urls, change} = monthPanel();
+  await change();
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+  assert.equal(get("income").textContent, "R$ 5,35");
+  for (const id of ["transaction", "budget", "category-report", "account-report", "recurrence"]) {
+    assert.ok(get(id + "-list").children.length, id);
+  }
+  get("description").value = "Rascunho";
+  get("recurrence-name").value = "Outra previsão";
+  get("search-transactions").value = "Almoço";
+  get("search-transactions").listeners.input();
+  const count = urls.length;
+  month.value = "2027-01";
+  month.listeners.input();
+  assertMonthStopped(get);
+  assert.equal(urls.length, count);
+  assert.equal(get("balance-coverage").textContent, "1 de 1");
+  assert.equal(get("description").value, "Rascunho");
+  assert.equal(get("recurrence-name").value, "Outra previsão");
+  assert.equal(get("search-transactions").value, "");
+  get("clear-filters").listeners.click();
+  assert.equal(get("transaction-list").children.length, 0);
+  await change();
+  assert.equal(get("count").textContent, "2 itens");
+  assert.match(get("recurrence-list").children[0].children[0].textContent, /08\/01\/2027/);
+});
+
+test("an unfinished month response cannot repopulate the panel after input, even when returning to the same month", async () => {
+  let finish;
+  const {get, month, urls, change} = monthPanel((url, reference) => {
+    if (url.startsWith("/api/transactions?")) return {ok:true, json:() => new Promise(resolve => {
+      finish = () => resolve({month:reference, ownerToken:testOwnerToken, currency:"BRL", expensesMinor:0, incomeMinor:300,
+        transactions:[], refunds:[], expensesByCategory:[], expensesByAccount:[], budgets:[]});
+    })};
+  });
+  const old = change();
+  await waitForTestCallback(() => finish);
+  for (const value of ["2027-01", "2026-12"]) { month.value = value; month.listeners.input(); }
+  finish();
+  await old;
+  assertMonthStopped(get);
+  assert.deepEqual(urls, ["/api/transactions?month=2026-12"]);
+});
+
+test("current month returns to the local calendar even from an incomplete reference", async () => {
+  const {get, month, urls} = monthPanel();
+  month.value = "";
+  month.listeners.input();
+  const now = new Date();
+  await get("current-month").listeners.click();
+  const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  assert.equal(month.value, local);
+  assert.deepEqual(urls.filter(url => url.startsWith("/api/transactions?")), ["/api/transactions?month=" + local]);
+});
+
+test("explicit refresh retries a failed month in place and respects the current month field", async () => {
+  let unavailable = true;
+  const {get, month, urls, change} = monthPanel(url =>
+    unavailable && url.startsWith("/api/transactions?") ? {ok:false, status:503} : null);
+  get("description").value = "Aguardando registro";
+  await change();
+  assertMonthStopped(get);
+  unavailable = false;
+  await get("refresh-month").listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+  assert.equal(get("description").value, "Aguardando registro");
+  assert.deepEqual(urls.filter(url => url.startsWith("/api/transactions?")), Array(2).fill("/api/transactions?month=2026-12"));
+  month.value = "";
+  month.listeners.input();
+  const before = urls.length;
+  await get("refresh-month").listeners.click();
+  assert.equal(urls.length, before);
+  assertMonthStopped(get);
+  assert.match(get("global-message").textContent, /mês válido/);
+});
+
+test("an invalid month never reaches the journal, forecast or due report and a corrected month recovers", async () => {
+  const {get, month, urls, change} = monthPanel();
+  for (const value of ["", "0000-12", "9999-01", "2026-13", "2026-1"]) {
+    month.value = value;
+    await change();
+    assertMonthStopped(get);
+    assert.equal(get("global-message").hidden, false);
+    assert.match(get("global-message").textContent, /mês válido/);
+    await get("recurrence-refresh").listeners.click();
+    await get("invoice-refresh").listeners.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!urls.some(url => url.includes("?month=")));
+  }
+  month.value = "2027-01";
+  await change();
+  assert.equal(get("global-message").hidden, true);
+  assert.equal(get("expenses").textContent, "R$ 1,25");
+});
+
+test("a failed month closes dependent loading states and cannot revive an interrupted account read", async () => {
+  let finish;
+  const {get, month, change} = monthPanel((url, reference) => {
+    if (url === "/api/accounts") return {ok:true, json:() => new Promise(resolve => { finish = resolve; })};
+    if (reference === "2027-01") return {ok:false, status:503};
+  });
+  await change();
+  assert.match(get("balance-coverage").textContent, /Carregando/);
+  month.value = "2027-01";
+  await change();
+  finish([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  assertMonthStopped(get);
+  assert.equal(get("global-message").hidden, false);
+});
+
+test("an unresolved operation interrupts a month read without leaving spinners or erasing recovery fields", async () => {
+  const pending = "BUDGET_SET:" + testOwnerToken + ":" + "a".repeat(96) + ":2026-12:" + testOwnerToken + ":n";
+  const storage = new Map([["gastos-ledger-operation:" + testOwnerToken, pending]]);
+  const {app, document} = ledgerSessionApp(async () => ({ok:false, status:404}), storage);
+  const get = id => document.getElementById(id);
+  get("budget-recovery-amount").value = "15,70";
+  get("month").value = "2027-01";
+  await app.month();
+  assertMonthStopped(get);
+  assert.equal(get("balance-coverage").textContent, "A confirmar");
+  assert.equal(get("budget-recovery").hidden, false);
+  assert.match(get("budget-recovery-context").textContent, /2026-12/);
+  assert.equal(get("budget-recovery-amount").value, "15,70");
+  assert.equal(storage.get("gastos-ledger-operation:" + testOwnerToken), pending);
+});
+
+test("editing cancels earlier forecasts and preserves the last confirmed coverage during an account refresh", async () => {
+  let delay = false, finishAccounts, finishForecast;
+  const {get, month, change} = monthPanel((url, reference) => {
+    if (!delay) return;
+    if (url === "/api/accounts") return {ok:true, json:() => new Promise(resolve => { finishAccounts = resolve; })};
+    if (url.startsWith("/api/recurrences?")) return {ok:true, json:() => new Promise(resolve => {
+      finishForecast = () => resolve({month:reference, currency:"BRL", rules:[]});
+    })};
+  });
+  await change();
+  delay = true;
+  await change();
+  assert.match(get("balance-coverage").textContent, /Carregando/);
+  month.value = "2027-01";
+  month.listeners.input();
+  const message = get("recurrence-status").textContent;
+  assert.match(message, /Mês alterado/);
+  finishAccounts([]);
+  finishForecast();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("balance-coverage").textContent, "1 de 1");
+  assert.equal(get("account-list").children.length, 1);
+  assert.equal(get("recurrence-status").textContent, message);
+});
+
+function submitNovemberEntry(get) {
+  get("date").value = "2026-11-05";
+  get("description").value = "Almoço";
+  get("kind").value = "EXPENSE";
+  get("amount").value = "1,23";
+  return get("transaction-form").listeners.submit({preventDefault() {}});
+}
+
+async function delayedEntry() {
+  let finish;
+  const {document, sent, storage} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/transactions" && options.method === "POST") return new Promise(resolve => { finish = resolve; });
+    return {ok:false, status:404};
+  });
+  const get = id => document.getElementById(id);
+  const saving = submitNovemberEntry(get);
+  await waitForTestCallback(() => finish);
+  const confirm = () => { finish({ok:true, status:201}); return saving; };
+  const choose = async value => {
+    get("month").value = value;
+    get("month").listeners.input();
+    await get("month").listeners.change();
+  };
+  return {get, sent, storage, choose, confirm};
+}
+
+test("a saved entry cannot replace a different month explicitly chosen during submission", async () => {
+  const {get, sent, storage, choose, confirm} = await delayedEntry();
+  await choose("2027-01");
+  assert.match(get("form-message").textContent, /não confirmada/);
+  await confirm();
+  assert.doesNotMatch(get("form-message").textContent, /não confirmada|repita|cancele/i);
+  assert.equal(get("month").value, "2027-01");
+  assert.equal(sent.filter(r => r.url.startsWith("/api/transactions?")).at(-1).url, "/api/transactions?month=2027-01");
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+  assert.equal(storage.size, 0);
+  assert.equal(get("ledger-cancel-pending").hidden, true);
+});
+
+test("a final save clears an earlier pending receipt warning and respects a round trip to the same month", async () => {
+  const {get, sent, storage, choose, confirm} = await delayedEntry();
+  await choose("2027-01");
+  await choose("2026-12");
+  await confirm();
+  assert.doesNotMatch(get("form-message").textContent, /não confirmada|repita|cancele/i);
+  assert.equal(get("month").value, "2026-12");
+  assert.equal(storage.size, 0);
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+});
+
+test("navigating away and back with arrows during a save keeps the selected reference", async () => {
+  const {get, confirm} = await delayedEntry();
+  get("next-month").listeners.click();
+  get("previous-month").listeners.click();
+  await confirm();
+  assert.equal(get("month").value, "2026-12");
+});
+
+test("a save follows the entry date only if no reference was chosen during submission", async () => {
+  const {get, confirm} = await delayedEntry();
+  await confirm();
+  assert.equal(get("month").value, "2026-11");
+});
+
+test("a superseded 404 rechecks the pending key before showing recovery actions", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "DELETE:" + testOwnerToken + ":" + "a".repeat(64);
+  const replacement = "00000000-0000-4000-8000-000000000045";
+  const newer = "BUDGET_SET:" + replacement + ":" + "b".repeat(96) + ":2026-12:" + testOwnerToken + ":n";
+  const storage = new Map([[key, pending]]);
+  const {app, document, sent} = ledgerSessionApp(async url => {
+    if (url.endsWith("/" + testOwnerToken)) storage.set(key, newer);
+    return {ok:false, status:404};
+  }, storage);
+  await app.month();
+  assert.equal(storage.get(key), newer);
+  assert.equal(document.getElementById("budget-recovery").hidden, false);
+  assert.ok(sent.some(request => request.url.endsWith("/" + replacement)));
+  assertMonthStopped(id => document.getElementById(id));
+});
+
+test("confirmed rejection reloads the journal without losing the draft or inviting cancellation", async () => {
+  const {document, storage, sent} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/transactions" && options.method === "POST") return {ok:false, status:409};
+    if (url.endsWith("/cancel")) return {ok:true, status:204};
+    return {ok:false, status:404};
+  });
+  const get = id => document.getElementById(id);
+  await submitNovemberEntry(get);
+  assert.equal(storage.size, 0);
+  assert.equal(get("description").value, "Almoço");
+  assert.equal(get("month").value, "2026-12");
+  assert.equal(get("expenses").textContent, "R$ 0,00");
+  assert.equal(get("ledger-cancel-pending").hidden, true);
+  assert.match(get("form-message").textContent, /rejeitada/);
+  assert.doesNotMatch(get("budget-status").textContent, /pendente/);
+  assert.equal(sent.filter(request => request.method === "POST").length, 1);
+});
+
+test("a receipt superseded by a new pending key closes the month without clearing that key", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const pending = "DELETE:" + testOwnerToken + ":" + "a".repeat(64);
+  const newer = "DELETE:00000000-0000-4000-8000-000000000045:" + "b".repeat(64);
+  const storage = new Map([[key, pending]]);
+  const {app, document} = ledgerSessionApp(async url => {
+    if (url.endsWith("/" + testOwnerToken)) return {ok:true, json:async () => {
+      storage.set(key, newer);
+      return {status:"APPLIED", action:"DELETE"};
+    }};
+    return {ok:false, status:404};
+  }, storage);
+  await app.month();
+  assert.equal(storage.get(key), newer);
+  assertMonthStopped(id => document.getElementById(id));
+  assert.equal(document.getElementById("ledger-cancel-pending").hidden, false);
+});
+
 test("rejects zero, ambiguous formatting and amounts above server limit", () => {
   for (const value of ["0", "-1", "1,234", "1.234,56", "1e3", "1000000000,00", ""]) {
     assert.throws(() => parseCents(value));
