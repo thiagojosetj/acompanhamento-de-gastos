@@ -51,6 +51,12 @@ pwsh -NoProfile -File scripts/verify.ps1
 
 O [script](scripts/verify.ps1) cria um PostgreSQL 17 descartável, executa os testes, o PMD e o build, confere o JAR, verifica a prontidão do acesso remoto e testa o backup com dados fictícios. Os relatórios Java ficam em `backend/target/surefire-reports` e os de mutação em `backend/target/pit-reports`. A [CI](.github/workflows/ci.yml) verifica PRs destinados a `main` e `docs/fundacao`.
 
+Para conferir a resolução de dependências, execute `python -B scripts/ci/test_maven.py -v`. Esse teste usa um projeto fictício e dois repositórios simulados em um servidor temporário em `127.0.0.1`. Simula a limitação de downloads (HTTP 429), a falta de um artefato e um checksum incorreto. Ele também verifica o reaproveitamento local do POM pai.
+
+No GitHub, o `setup-java` guarda o repositório Maven com uma chave que considera `backend/pom.xml` e [a configuração da CI](.github/maven-settings.xml). O [cache criado em um PR](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache) pode atender novas execuções daquele PR. Cada PR novo precisa funcionar mesmo com cache vazio.
+
+Só na etapa do portão hospedado, o Maven procura as versões publicadas de dependências e plugins primeiro na [cópia pública do Maven Central mantida pelo Google](https://docs.cloud.google.com/docs/buildpacks/java#hosted_maven_central_mirror). Se faltar um arquivo, o Maven também consulta o Central. A opção `-C` exige a verificação de checksums nos downloads. Falhas de resolução, testes ou relatórios continuam interrompendo a CI. O comando local acima mantém as fontes de dependências da máquina.
+
 Depois do portão, o [ensaio opcional no navegador](docs/ENSAIO_PAINEL.md) executa o exemplo deste guia com o JAR de produção e uma base descartável. Também confere filtros, mudança de mês, composição dos gastos e saída da sessão.
 
 ## Limites de uso
