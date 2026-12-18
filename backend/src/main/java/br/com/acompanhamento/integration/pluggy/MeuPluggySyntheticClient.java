@@ -4,11 +4,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.io.ByteArrayOutputStream;
-import java.nio.ByteBuffer;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +19,6 @@ import java.util.UUID;
 
 /** Synthetic personal contract, restricted to literal loopback and fixed fictitious credentials. */
 final class MeuPluggySyntheticClient {
-    private static final int MAX_BYTES = 1_048_576;
     private static final int MAX_PAGES = 100;
     private static final int MAX_ITEMS = 10000;
     private static final int MAX_REQUESTS = 500;
@@ -190,7 +184,7 @@ final class MeuPluggySyntheticClient {
         if (budget.expires != null && !clock.instant().isBefore(budget.expires)) {
             throw new PluggyException("Personal authorization unavailable");
         }
-        var pending = http.sendAsync(request, ignored -> new BoundedBody());
+        var pending = http.sendAsync(request, ignored -> new BoundedResponseBody());
         final HttpResponse<byte[]> response;
         try {
             response = pending.get(requestTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -225,33 +219,6 @@ final class MeuPluggySyntheticClient {
         }
         void item() { if (++items > itemLimit) throw new PluggyException("Item limit exceeded"); }
         void request() { if (++requests > requestLimit) throw new PluggyException("Request limit exceeded"); }
-    }
-
-    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
-        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
-
-        @Override public CompletionStage<byte[]> getBody() { return result; }
-        @Override public void onSubscribe(Flow.Subscription value) {
-            subscription = value;
-            value.request(1);
-        }
-        @Override public void onNext(List<ByteBuffer> buffers) {
-            for (ByteBuffer part : buffers) {
-                if (part.remaining() > MAX_BYTES - buffer.size()) {
-                    subscription.cancel();
-                    result.completeExceptionally(new IOException("Provider response too large"));
-                    return;
-                }
-                byte[] bytes = new byte[part.remaining()];
-                part.get(bytes);
-                buffer.writeBytes(bytes);
-            }
-            subscription.request(1);
-        }
-        @Override public void onError(Throwable error) { result.completeExceptionally(error); }
-        @Override public void onComplete() { result.complete(buffer.toByteArray()); }
     }
 
     private static Iterable<JsonNode> requiredArray(JsonNode node, String field) {
