@@ -145,6 +145,8 @@ let interruptedCategoryParent = "";
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  byId("balance-coverage").textContent = "—";
+  byId("more-sections").open = false;
   recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
   categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
   byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
@@ -1804,6 +1806,7 @@ async function loadAccounts() {
   const version = ++accountVersion;
   const session = sessionVersion;
   if (pendingAccountMutations.size || ledgerHasPendingOperation()) return;
+  byId("balance-coverage").textContent = "Carregando…";
   try {
     const response = await fetchLedger("/api/accounts", {cache: "no-store"});
     if (version !== accountVersion || session !== sessionVersion) return;
@@ -1811,11 +1814,12 @@ async function loadAccounts() {
     if (!response.ok) throw new Error("Contas indisponíveis");
     const loaded = await response.json();
     if (version !== accountVersion || session !== sessionVersion) return;
-    if (!Array.isArray(loaded) || loaded.some((item) => typeof item.id !== "string" || typeof item.name !== "string"
+    if (!Array.isArray(loaded) || new Set(loaded.map(item => item.id)).size !== loaded.length
+        || loaded.some((item) => typeof item.id !== "string" || !item.id.trim() || typeof item.name !== "string"
         || !["ACCOUNT", "WALLET"].includes(item.kind) || item.currency !== "BRL"
         || !Number.isSafeInteger(item.balanceRevision) || item.balanceRevision < 0 || !Number.isSafeInteger(item.metadataRevision) || item.metadataRevision < 0
         || (item.balanceStatus === "UNKNOWN" && (item.balanceMinor !== null || item.balanceDate !== null))
-        || (item.balanceStatus === "MANUAL" && (!Number.isSafeInteger(item.balanceMinor) || Math.abs(item.balanceMinor) > 99999999999 || typeof item.balanceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.balanceDate)))
+        || (item.balanceStatus === "MANUAL" && (!Number.isSafeInteger(item.balanceMinor) || Math.abs(item.balanceMinor) > 99999999999 || typeof item.balanceDate !== "string" || !validBalanceDate(item.balanceDate)))
         || !["UNKNOWN", "MANUAL"].includes(item.balanceStatus))) {
       throw new Error("Resposta de contas inválida");
     }
@@ -1826,6 +1830,7 @@ async function loadAccounts() {
   } catch (error) {
     if (version !== accountVersion || session !== sessionVersion) return;
     accounts = null;
+    byId("balance-coverage").textContent = "Indisponível";
     byId("accounts-status").textContent = "Contas indisponíveis. Atualize a página para tentar novamente.";
     byId("account-list").replaceChildren();
     refreshAccountFilter();
@@ -1833,6 +1838,8 @@ async function loadAccounts() {
 }
 
 function renderAccounts() {
+  const known = accounts.filter(account => account.balanceStatus === "MANUAL").length;
+  byId("balance-coverage").textContent = accounts.length ? known + " de " + accounts.length : "Sem contas";
   const rows = accounts.map((account) => {
     const row = document.createElement("li"); row.className = "category-item";
     const label = document.createElement("span");
@@ -1896,6 +1903,7 @@ async function changeAccount(action, payload) {
   byId("form-message").textContent = "";
   accountVersion++;
   accounts = null;
+  byId("balance-coverage").textContent = "A confirmar";
   byId("accounts-status").textContent = "Confirmando contas. Atualize a lista se necessário.";
   byId("account-list").replaceChildren();
   applyTransactionFilters();
@@ -1915,6 +1923,7 @@ async function changeAccount(action, payload) {
       pendingAccountMutations.delete(operation);
       accountVersion++;
       accounts = null;
+      byId("balance-coverage").textContent = "Indisponível";
       byId("account-list").replaceChildren();
       refreshAccountFilter();
       message.textContent = error.message || "Não foi possível confirmar a alteração da conta. Atualize o mês.";
@@ -2113,6 +2122,7 @@ function ledgerHasPendingOperation() {
 }
 
 function hideLedgerUntilResolved() {
+  byId("balance-coverage").textContent = "A confirmar";
   requestVersion++;
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
   clearAccountReport("Gastos por conta não confirmados. Resolva a operação pendente e atualize o mês.");
@@ -2364,6 +2374,15 @@ byId("csv-apply").addEventListener("click", async () => {
 
 byId("month").value = localDate().slice(0, 7);
 byId("date").value = localDate();
+byId("more-sections").addEventListener("click", event => {
+  if (event.target.closest("a")) byId("more-sections").open = false;
+});
+byId("more-sections").addEventListener("keydown", event => {
+  if (event.key === "Escape" && byId("more-sections").open) {
+    byId("more-sections").open = false;
+    byId("section-toggle").focus();
+  }
+});
 byId("month").addEventListener("change", loadMonth);
 byId("previous-month").addEventListener("click", () => moveMonth(-1));
 byId("next-month").addEventListener("click", () => moveMonth(1));

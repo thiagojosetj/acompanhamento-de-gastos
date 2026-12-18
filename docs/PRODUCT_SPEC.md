@@ -25,6 +25,12 @@ Na lista de lançamentos, a busca por descrição ignora diferenças de maiúscu
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.
 
+### Navegação e saldos
+
+O menu do painel leva diretamente aos lançamentos, à evolução, ao orçamento e às faturas. As demais seções ficam em “Mais seções”. Escape fecha essa lista e devolve o foco ao controle. O rodapé permite voltar aos atalhos.
+
+“Saldos informados” conta as contas e carteiras com um valor manual, inclusive zero, entre os cadastros consultados. Cada valor se refere à sua própria data. Ao consultar as contas, o painel distingue lista vazia, saldo desconhecido, operação em aberto e falha de leitura.
+
 ### Conferência do estorno manual
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.

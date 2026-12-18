@@ -59,6 +59,47 @@
   text-decoration: none;
 }
 
+#panel-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 20px;
+  border-block: 1px solid #dbe5de;
+  padding-block: 6px;
+}
+#panel-nav a, #section-toggle, .back-to-sections {
+  padding: 12px 10px;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 650;
+  color: #285c44;
+  text-decoration: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#section-toggle:focus-visible, #panel-nav:focus-visible { outline: 3px solid #356d52; outline-offset: 2px; }
+#panel-nav a:hover, #section-toggle:hover, .back-to-sections:hover { text-decoration: underline; }
+#more-sections { margin-left: auto; }
+#more-sections[open] { width: 100%; }
+#more-sections > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+#section-toggle { background: #e7efe8; }
+.app-shell :is(h2, #panel-nav, #description) { scroll-margin-top: 16px; }
+.summary-card { min-width: 0; }
+.summary-card strong { overflow-wrap: anywhere; }
+.summary-card:not(.main-card) :is(p, .card-top, .card-foot) { color: #526b5e; }
+.summary-card .card-top { gap: 4px; }
+.summary-card .soft-icon { flex-shrink: 0; }
+#account-list .category-item span { flex: 1 0 100%; }
+#account-list button { min-height: 40px; }
+@media (max-width: 700px) {
+  #panel-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  #more-sections { margin-left: 0; grid-column: 1 / -1; }
+  #more-sections > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #panel-nav a { overflow-wrap: anywhere; }
+  .summary-card .soft-icon, .summary-card .card-icon { display: none; }
+  .summary-card strong.unavailable { font-size: 16px; }
+}
 .refund-reference { margin-top: 5px; font-size: 12px; color: #4a6756; }
 #refund-selection-reference { font-variant-numeric: tabular-nums; }
 #refund-list { padding: 0; margin: 12px 0 0; list-style: none; }

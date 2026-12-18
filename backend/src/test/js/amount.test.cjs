@@ -1052,6 +1052,80 @@ test("a lost category rename keeps the report unavailable until a fresh month re
   assert.match(fakeDocument.getElementById("category-report-status").textContent, /não confirmada/);
 });
 
+test("dashboard shortcuts point to focusable sections and all static control references have a unique destination", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../../main/resources/static/index.html"), "utf8");
+  const ids = new Map();
+  for (const [tag, id] of html.matchAll(/<[^>]*\sid="([^"]+)"[^>]*>/g)) {
+    assert.ok(!ids.has(id), "Duplicate id: " + id);
+    ids.set(id, tag);
+  }
+  for (const [, target] of html.matchAll(/\s(?:href="#|(?:for|aria-labelledby|aria-controls|aria-describedby)=")([^"]+)"/g)) {
+    for (const id of target.split(/\s+/)) assert.ok(ids.has(id), "Missing control: " + id);
+  }
+  for (const [, id] of source.matchAll(/\bbyId\("([^"]+)"\)/g)) {
+    assert.ok(ids.has(id), "Missing JavaScript target: " + id);
+  }
+  const menu = html.match(/<nav\b[^>]*id="panel-nav"[^>]*>([\s\S]+?)<\/nav>/);
+  assert.ok(menu);
+  const shortcuts = Array.from(menu[1].matchAll(/href="#([^"]+)"/g), match => match[1]);
+  assert.ok(shortcuts.includes("account-report-heading") && shortcuts.includes("transactions-heading"));
+  for (const target of shortcuts) assert.match(ids.get(target), /\stabindex="-1"/, target);
+});
+
+test("Escape returns focus to the extra sections button and an ordinary click only closes the menu on a link", () => {
+  const {document} = refundSelectionApp(() => new Promise(() => {}));
+  const menu = document.getElementById("more-sections");
+  let focused = false;
+  document.getElementById("section-toggle").focus = () => { focused = true; };
+  menu.open = true;
+  menu.listeners.click({target:{closest:() => null}});
+  menu.listeners.keydown({key:"Tab"});
+  assert.equal(menu.open, true);
+  menu.listeners.keydown({key:"Escape"});
+  assert.equal(menu.open, false);
+  assert.equal(focused, true);
+  menu.open = true;
+  focused = false;
+  menu.listeners.click({target:{closest:selector => selector === "a" ? {} : null}});
+  assert.equal(menu.open, false);
+  assert.equal(focused, false);
+});
+
+test("balance coverage distinguishes manual zero, unknown, unavailable, empty and pending accounts", async () => {
+  const wallet = {id:"wallet", kind:"WALLET", name:"Carteira", balanceStatus:"UNKNOWN", balanceMinor:null,
+    balanceDate:null, currency:"BRL", balanceRevision:0, metadataRevision:0};
+  const bank = {...wallet, id:"bank", kind:"ACCOUNT", name:"Conta", balanceStatus:"MANUAL",
+    balanceMinor:0, balanceDate:"2024-02-29"};
+  let records = [wallet, bank];
+  const {app, document} = ledgerSessionApp(async url => url === "/api/accounts"
+    ? {ok:true, json:async () => records} : {ok:false, status:503});
+  const get = id => document.getElementById(id);
+  const load = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
+  await load();
+  assert.equal(get("balance-coverage").textContent, "1 de 2");
+  assert.match(get("account-list").children[0].children[0].textContent, /desconhecido/);
+  assert.match(get("account-list").children[1].children[0].textContent, /manualmente em 29\/02\/2024.*R\$ 0,00/);
+  records = [wallet];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "0 de 1");
+  records = [bank, bank];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  records = [{...bank, balanceDate:"2025-02-29"}];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Indisponível");
+  assert.equal(get("account-list").children.length, 0);
+  records = [];
+  await load();
+  assert.equal(get("balance-coverage").textContent, "Sem contas");
+  records = [bank];
+  await load();
+  app.pending();
+  assert.equal(get("balance-coverage").textContent, "A confirmar");
+  app.logout();
+  assert.equal(get("balance-coverage").textContent, "—");
+});
+
 test("informing a manual balance sends signed cents, date and revision", async () => {
   const controls = new Map();
   const requests = [];
