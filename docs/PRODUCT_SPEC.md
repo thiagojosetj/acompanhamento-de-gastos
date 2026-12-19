@@ -45,6 +45,10 @@ Sem eventos aplicáveis, a tela indica que não há registros. Uma compensação
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.
 
+### Criação de categorias
+
+A confirmação direta ou pelo recibo preserva o que foi digitado na mesma aba depois do envio, inclusive espaços. Para enviar outro rascunho, altere o nome ou a categoria principal e escolha “Adicionar categoria”. O formulário confere o nome sem espaços nas pontas e a categoria principal na lista atual. Se a combinação já existir, não há novo envio. O servidor também exige nomes únicos entre categorias principais diferentes. Se recusar um nome, os campos ficam disponíveis para correção após atualizar o mês. Sem confirmação da operação anterior, confira a situação antes de prosseguir.
+
 ### Situação dos orçamentos
 
 Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima, no limite, abaixo ou sem limite. “Todas” volta à lista completa. As contagens sempre consideram o mês inteiro e cada categoria aparece uma vez. Filtrar só muda as linhas visíveis. Os botões de definir e remover continuam associados à categoria e ao mês da linha.

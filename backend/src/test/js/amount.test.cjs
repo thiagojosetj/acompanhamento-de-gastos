@@ -4840,6 +4840,206 @@ test("rejected category operation reports a conclusive rejection", async () => {
   assert.match(document.getElementById("category-message").textContent,/rejeitada/);
 });
 
+async function categoryDraftPanel({rejectSecond = false} = {}) {
+  const reads = [];
+  const roots = [1, 2].map(i => ({id:"00000000-0000-4000-8000-00000000004" + i,
+    name:"Grupo " + i, parentId:null, revision:0}));
+  const writes = [];
+  let finish, status = "APPLIED", registered = false;
+  const {document, app, storage} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/categories") {
+      const child = {id:"00000000-0000-4000-8000-000000000043", name:"Transporte", parentId:roots[0].id, revision:0};
+      return {ok:true, json:async () => registered ? [...roots, child] : roots};
+    }
+    if (url.includes("/category-commitment?")) {
+      const digest = createHmac("sha256", "synthetic-key").update(options.body).digest("hex");
+      return {ok:true, json:async () => ({commitment:"0".repeat(32) + digest})};
+    }
+    if (url.endsWith("/category-reservation")) {
+      if (options.method === "PUT") return {ok:true, status:204};
+      return {ok:true, json:async () => writes[0]};
+    }
+    if (url.endsWith("/category")) {
+      writes.push(JSON.parse(options.body));
+      if (writes.length === 1) return new Promise((resolve, reject) => { finish = {resolve, reject}; });
+      if (rejectSecond && writes.length === 2) return {ok:false, status:409};
+      return {ok:true, status:204};
+    }
+    if (url.endsWith("/cancel")) return {ok:true, status:204};
+    if (url.startsWith("/api/ledger-operations/") && status) {
+      reads.push(url);
+      if (status === "RESERVED") return {ok:false, status:404};
+      registered = status === "APPLIED";
+      return {ok:true, json:async () => ({status, action:status === "APPLIED" ? "CATEGORY_CREATE" : null})};
+    }
+    return {ok:false, status:503};
+  });
+  const get = field => document.getElementById("category-" + field);
+  const change = (field, value) => {
+    get(field).value = value;
+    get(field).listeners.change();
+  };
+  const submit = () => get("form").listeners.submit({preventDefault() {}});
+  await app.categories();
+  change("name", "Transporte");
+  change("parent", roots[0].id);
+  const done = submit();
+  await waitForTestCallback(() => finish);
+  const recover = async (result = "APPLIED", cleared = false) => {
+    finish.reject(new Error("lost reply"));
+    await done;
+    assert.equal(storage.size, 1);
+    assert.doesNotMatch([...storage.values()].join(""), /Transporte|Lazer/);
+    status = result;
+    if (cleared) storage.clear();
+    await app.month();
+    if (status === "RESERVED") await waitForTestCallback(() => get("recovery-details").textContent.includes("Transporte"));
+    else if (status) await ready();
+  };
+  const ready = () => waitForTestCallback(() => get("list").children.length === roots.length + Number(registered));
+  const refresh = async () => {
+    await app.month();
+    await ready();
+  };
+  return {get, change, submit, writes, roots, reads, recover, storage, refresh, logout:app.logout,
+    removeSaved: () => { registered = false; },
+    confirm: async () => {
+      registered = true;
+      finish.resolve({ok:true, status:204});
+      await done;
+      if (app.owner()) await ready();
+    }};
+}
+
+for (const name of ["Transporte", "Transporte ", "Lazer"]) {
+  test("category receipt retries the reservation without adopting the draft " + JSON.stringify(name), async () => {
+    const panel = await categoryDraftPanel();
+    panel.change("name", name);
+    await panel.recover("RESERVED");
+    assert.equal(panel.writes.length, 1);
+    assert.equal(panel.get("recovery-retry").disabled, false);
+    await panel.get("recovery-retry").listeners.click();
+    assert.equal(panel.writes.length, 2);
+    assert.deepEqual(panel.writes[1], panel.writes[0]);
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.get("name").value, name === "Transporte" ? "" : name);
+  });
+}
+
+for (const confirmation of ["confirm", "recover"]) {
+  test("category " + confirmation + " compares the submitted pair after undoing a change", async () => {
+    const panel = await categoryDraftPanel();
+    panel.change("name", "Lazer");
+    await panel[confirmation]();
+    panel.change("name", " Transporte ");
+    await panel.submit();
+    assert.equal(panel.writes.length, 1);
+    assert.match(panel.get("message").textContent, /Altere/);
+    panel.change("name", "Lazer");
+    await panel.submit();
+    assert.equal(panel.writes.length, 2);
+  });
+
+  test("category " + confirmation + " keeps a space typed while waiting for the result", async () => {
+    const panel = await categoryDraftPanel();
+    panel.change("name", "Transporte ");
+    await panel[confirmation]();
+    assert.equal(panel.get("name").value, "Transporte ");
+    panel.change("name", "Transporte ");
+    await panel.submit();
+    assert.equal(panel.writes.length, 1);
+    panel.change("name", "Transporte local");
+    await panel.submit();
+    assert.equal(panel.writes.length, 2);
+  });
+}
+
+test("category receipt allows recreating a deleted category after the catalog refresh", async () => {
+  const panel = await categoryDraftPanel();
+  await panel.recover();
+  panel.removeSaved();
+  await panel.refresh();
+  panel.change("name", "Transporte");
+  await panel.submit();
+  assert.equal(panel.writes.length, 2);
+});
+
+test("category receipt still checks the local operation after another tab clears storage", async () => {
+  const panel = await categoryDraftPanel();
+  panel.change("name", "Lazer");
+  await panel.recover("APPLIED", true);
+  assert.equal(panel.reads.length, 1);
+  assert.equal(panel.get("name").value, "Lazer");
+  await panel.submit();
+  assert.equal(panel.writes.length, 2);
+});
+
+test("category receipt allows correcting a rejected duplicate under a different parent", async () => {
+  const panel = await categoryDraftPanel({rejectSecond:true});
+  const secondParent = panel.roots[1].id;
+  panel.change("parent", secondParent);
+  await panel.recover();
+  await panel.submit();
+  assert.equal(panel.writes.length, 2);
+  assert.equal(panel.storage.size, 0);
+  assert.match(panel.get("message").textContent, /rejeitada/);
+  await panel.refresh();
+  assert.equal(panel.get("parent").value, secondParent);
+  assert.equal(panel.get("name").value, "Transporte");
+  panel.change("name", "Lazer");
+  await panel.submit();
+  assert.equal(panel.writes.length, 3);
+  assert.equal(panel.writes[2].parentId, secondParent);
+  assert.equal(panel.writes[2].name, "Lazer");
+});
+
+for (const field of ["name", "parent"]) {
+  test("category receipt accepts the next draft after changing only " + field, async () => {
+    const panel = await categoryDraftPanel();
+    const value = field === "name" ? "Lazer" : panel.roots[1].id;
+    panel.change(field, value);
+    await panel.recover();
+    assert.equal(panel.get(field).value, value);
+    assert.equal(panel.writes.length, 1);
+    assert.equal(panel.storage.size, 0);
+    await panel.submit();
+    assert.equal(panel.writes.length, 2);
+    assert.equal(panel.writes[1].name, field === "name" ? "Lazer" : "Transporte");
+    assert.equal(panel.writes[1].parentId, field === "parent" ? value : panel.roots[0].id);
+  });
+}
+
+test("category receipt still protects against repeating the same trimmed data", async () => {
+  const panel = await categoryDraftPanel();
+  panel.change("name", " Transporte ");
+  await panel.recover();
+  await panel.submit();
+  assert.equal(panel.writes.length, 1);
+  assert.match(panel.get("message").textContent, /Altere/);
+});
+
+test("category receipt does not confirm a canceled or uncertain creation", async () => {
+  for (const status of ["CANCELED", null]) {
+    const panel = await categoryDraftPanel();
+    panel.change("name", "Lazer");
+    await panel.recover(status);
+    assert.equal(panel.get("name").value, "Lazer");
+    assert.equal(panel.storage.size, status ? 0 : 1);
+    await panel.submit();
+    assert.equal(panel.writes.length, status ? 2 : 1);
+  }
+});
+
+test("category receipt cannot restore a form after logout", async () => {
+  const panel = await categoryDraftPanel();
+  panel.change("name", "Lazer");
+  panel.logout();
+  await panel.confirm();
+  assert.equal(panel.get("name").value, "");
+  assert.equal(panel.get("parent").value, "");
+  assert.equal(panel.get("list").children.length, 0);
+});
+
 test("category creation confirmation preserves fields edited during submission", async () => {
   const controls=new Map();let finish;
   function el(){return {value:"",hidden:false,textContent:"",children:[],listeners:{},addEventListener(t,h){this.listeners[t]=h;},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},setAttribute(){},focus(){},reset(){},querySelector(){return {disabled:false};}};}

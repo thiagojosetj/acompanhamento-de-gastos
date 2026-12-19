@@ -107,6 +107,38 @@ async function checkFilters(page) {
   assert.equal(await rows.count(), 3);
 }
 
+async function checkCategoryReceipt(page) {
+  const submit = page.getByRole("button", { name: "Adicionar categoria", exact: true });
+  let stored;
+  await page.route(host + "/api/ledger-operations/*/category", async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    stored = response.status();
+    await route.abort();
+  }, { times: 1 });
+  await page.fill("#category-name", "Passagens fictícias");
+  await submit.click();
+  await expectText(page, "#category-message", "Resultado não confirmado");
+  assert.equal(stored, 204);
+  await page.fill("#category-name", "Livros fictícios");
+  await page.click("#refresh-month");
+  await expectText(page, "#category-list", "Passagens fictícias");
+  await expectText(page, "#category-message", "rascunho");
+  assert.equal(await page.inputValue("#category-name"), "Livros fictícios");
+  assert.ok(await page.isHidden("#ledger-cancel-pending"));
+  await page.fill("#category-name", "Passagens fictícias ");
+  await submit.click();
+  await expectText(page, "#category-message", "já cadastrada");
+  assert.equal(await page.inputValue("#category-name"), "Passagens fictícias ");
+  await page.fill("#category-name", "Livros fictícios");
+  await submit.click();
+  await expectText(page, "#category-list", "Livros fictícios");
+  assert.equal(await page.inputValue("#category-name"), "");
+  for (const name of ["Passagens fictícias", "Livros fictícios"]) {
+    assert.equal(await page.locator("#category-list > li").locator("span").filter({ hasText: name }).count(), 1);
+  }
+  await checkWidth(page);
+}
+
 async function checkTransition(page) {
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -430,7 +462,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }
