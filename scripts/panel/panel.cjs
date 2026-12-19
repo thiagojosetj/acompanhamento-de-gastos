@@ -174,6 +174,35 @@ async function checkTransition(page) {
   await checkWidth(page);
 }
 
+async function checkEntryReceipt(page) {
+  const edit = name => page.getByRole("button", { name: "Editar " + name, exact: true });
+  let stored;
+  await edit("Feira").click();
+  await page.fill("#description", "Feira semanal");
+  await page.route(host + "/api/ledger-operations/*", async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    stored = response.status();
+    await route.abort();
+  }, { times: 1 });
+  await page.click("#submit-entry");
+  await expectText(page, "#form-message", "Resultado não confirmado");
+  assert.equal(stored, 204);
+  await page.fill("#description", "Feira de sábado");
+  await page.click("#refresh-month");
+  await edit("Feira semanal").waitFor();
+  assert.equal(await page.inputValue("#description"), "Feira de sábado");
+  await edit("Feira semanal").click();
+  await expectText(page, "#form-message", "cancele a edição");
+  assert.equal(await page.inputValue("#description"), "Feira de sábado");
+  await page.click("#submit-entry");
+  await edit("Feira de sábado").waitFor();
+  assert.equal(await page.inputValue("#description"), "");
+  assert.ok(await page.isHidden("#cancel-edit"));
+  assert.equal(await page.locator("#transaction-list > li").count(), 5);
+  await expectValue(page, "#expenses", "R$ 47,50");
+  await checkWidth(page);
+}
+
 async function checkBudgetRejection(page, uncertain) {
   const operations = host + "/api/ledger-operations/*/";
   const reject = route => route.fulfill({ status: 409 });
@@ -462,7 +491,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }

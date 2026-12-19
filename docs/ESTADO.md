@@ -1,5 +1,19 @@
 # Estado vivo
 
+## Edição de lançamentos após perda da resposta em 19/12/2026
+
+O [PR #22](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/22) entrou na `main` em [`acba01e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/acba01e41431f33fc76898a7bffce0342df8c1eb). Dois agentes revisaram `a8857c9` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50513849224/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-48 no Jira.
+
+A [GAST-49](https://tjprojects.atlassian.net/browse/GAST-49) trata de edição de lançamentos após perda da resposta. O diário associa a confirmação à edição enviada. Se a pessoa continuou digitando, mantém os campos e usa a revisão produzida por aquela gravação. Se o formulário não mudou, o painel volta ao modo de criação. A pessoa pode encerrar uma edição explicitamente e o recibo tardio não substitui a próxima.
+
+O painel podia usar uma revisão antiga, aceitar a mais recente de outra aba ou perder o texto de uma edição não concluída. Os testes cobrem campo incompleto, espaços, centavos, cancelamento e alteração simultânea. Na revisão, um recibo de criação em outra aba também limpou uma edição com os mesmos dados. A conferência da criação agora respeita a edição ativa, inclusive depois de obter a trava. Ao repetir o envio da mesma edição, o painel usa o formulário da primeira tentativa para preservar o espaço e os centavos em edição. Se a edição foi reaberta, a confirmação acompanha a nova tentativa.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 304 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Nenhuma mutação excedeu o tempo.
+
+O comando `python scripts/panel/verify.py` passou no Edge com PostgreSQL descartável, saída confirmada e remoção do banco.
+
+Para continuar neste chat, confira a GAST-49 e a branch `codex/recibo-de-edicao-do-lancamento`. Antes de integrar, confirme a revisão por agentes e a CI da ponta do PR. Valide o descarte explícito de um lançamento novo na GAST-50. A GAST-3 e a GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Categoria seguinte após recuperação por recibo em 19/12/2026
 
 O [PR #21](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/21) da GAST-52 entrou na `main` em [`2e2941c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/2e2941c4f77f03143a3ab0c8401808ded93ae49e). A [primeira execução](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50375144080/attempts/1) gravou o cache do Maven e a [segunda](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50375144080/attempts/2) o restaurou.
