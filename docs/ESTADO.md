@@ -1,5 +1,17 @@
 # Estado vivo
 
+## Compras livres para parcelas em 18/12/2026
+
+O [PR #19](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/19) entrou na `main` em [`698277f`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/698277f3928b4e915b0f7109093717c44027e082). Dois agentes revisaram `6323f9d` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50343144353) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-46 foi concluída no Jira.
+
+A [GAST-47](https://tjprojects.atlassian.net/browse/GAST-47) usa os vínculos de todos os planos para oferecer apenas compras de cartão livres com o valor exato da parcela. Sem opções, a lista explica o motivo e o botão fica desativado. A compra volta a aparecer após a desvinculação confirmada. A operação incerta mantém o aviso e a possibilidade de recuperação.
+
+Os cinco novos casos falharam antes da correção. Conferem vínculos em outra parcela ou plano, compras de igual valor, revisão, ausência de opções, desvinculação, dados incompletos e repetição com a mesma chave. O navegador vincula uma compra fictícia à segunda parcela e confirma que ela só volta à primeira depois de desfazer o vínculo. O gasto realizado permanece igual. As repetições isoladas deram o mesmo resultado da base para os dois casos que excederam o tempo. A mutação em `CategoryController.assign` foi detectada e a de `SyntheticBoundBatch` na linha 73 sobreviveu. Na repetição desta última classe, outra condição em `incomplete` excedeu o tempo. Ela foi detectada no portão completo. As contagens das execuções são independentes. O comando `python scripts/panel/verify.py` passou com Edge e PostgreSQL descartável. O ensaio confirmou a saída e a remoção do banco local.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 276 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.851 foram detectadas, 130 sobreviveram, 34 ficaram sem cobertura. 2 mutações excederam o tempo.
+
+Para continuar neste chat, confira a GAST-47 e a branch `codex/compras-livres-por-parcela`. Verifique a revisão por agentes e a CI da ponta do PR antes de integrar na `main`. Depois, valide a criação de outra categoria após recuperação por recibo na GAST-48. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Confirmação de metas em 18/12/2026
 
 O [PR #18](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/18) entrou na `main` em [`1623ce9`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/1623ce9e1bdec3183dafddac9a7ba6e59877d10c). Dois agentes revisaram `f2d856b` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50331002534) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-45 foi concluída no Jira.
