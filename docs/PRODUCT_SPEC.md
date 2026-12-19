@@ -77,6 +77,10 @@ Os rascunhos e as opções de recuperação são preservados. Ao confirmar um la
 
 Se a troca de mês interromper uma consulta de saldos, permanece a última contagem confirmada. Sem leitura anterior, a contagem fica indisponível. Uma operação pendente mantém os saldos a confirmar.
 
+### Recuperação de uma edição do diário
+
+Se a confirmação da edição chegar ao atualizar o mês, um formulário inalterado volta ao modo de criação. Os dados digitados após a perda da resposta permanecem na edição, inclusive um espaço ao final da descrição, a edição dos centavos ou um campo de valor ou data ainda em branco. O próximo envio explícito usa a revisão que corresponde à alteração confirmada, sem assumir a versão mais recente de outra aba. Abrir uma linha durante a edição mantém o rascunho até a pessoa salvar ou cancelar. A confirmação de um lançamento novo em outra aba não limpa uma edição em andamento, mesmo se os campos coincidirem.
+
 ### Faturas do mês
 
 O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. Zero é um valor conhecido. Uma resposta indisponível, inválida ou pendente retira os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. O painel não presume que uma fatura esteja em atraso ou paga.
