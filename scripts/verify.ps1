@@ -19,8 +19,10 @@ try {
         Start-Sleep -Seconds 1
     }
     if (-not $ready) { throw 'Test database did not become ready.' }
+    $javaStart = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') clean verify
     if ($LASTEXITCODE -ne 0) { throw 'Maven verification failed.' }
+    $javaEnd = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $jars = @(Get-ChildItem -LiteralPath (Join-Path $repo 'backend/target') -File -Filter 'gastos-*.jar')
     if ($jars.Count -ne 1) { throw 'Expected one application JAR.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($jars[0].FullName)
@@ -44,8 +46,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Remote readiness tests failed.' }
     & python (Join-Path $repo 'scripts/backup/test_backup.py')
     if ($LASTEXITCODE -ne 0) { throw 'Backup tests failed.' }
+    & python -B (Join-Path $repo 'scripts/quality/test_check_reports.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Report checks failed.' }
+    $pitStart = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') org.pitest:pitest-maven:mutationCoverage
     if ($LASTEXITCODE -ne 0) { throw 'Mutation analysis failed.' }
+    $pitEnd = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $target = Join-Path $repo 'backend/target'
+    $summary = & python -B (Join-Path $repo 'scripts/quality/check_reports.py') $target $javaStart $javaEnd $pitStart $pitEnd
+    $pattern = '^Verified reports Java=[1-9][0-9]* KILLED=[0-9]+ SURVIVED=[0-9]+ NO_COVERAGE=[0-9]+ TIMED_OUT=[0-9]+$'
+    if ($LASTEXITCODE -ne 0 -or $summary -isnot [string] -or $summary -notmatch $pattern) {
+        throw 'Java or PIT report verification failed.'
+    }
+    Write-Output $summary
 } finally {
     docker rm -f -v $name 2>$null | Out-Null
 }

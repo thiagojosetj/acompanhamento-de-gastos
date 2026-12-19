@@ -57,6 +57,8 @@ No GitHub, o `setup-java` guarda o repositório Maven com uma chave que consider
 
 Só na etapa do portão hospedado, o Maven procura as versões publicadas de dependências e plugins primeiro na [cópia pública do Maven Central mantida pelo Google](https://docs.cloud.google.com/docs/buildpacks/java#hosted_maven_central_mirror). Se faltar um arquivo, o Maven também consulta o Central. A opção `-C` exige a verificação de checksums nos downloads. Falhas de resolução, testes ou relatórios continuam interrompendo a CI. O comando local acima mantém as fontes de dependências da máquina.
 
+Ao final, o [verificador de relatórios](scripts/quality/check_reports.py) confere se os arquivos XML foram gravados durante as respectivas etapas do Maven e do PIT. Cada suíte precisa ter pelo menos um teste Java, com os casos identificados e sem erros, falhas ou omissões. O PIT precisa registrar pelo menos uma mutação e produzir resultados coerentes com os testes executados. O resumo separa mutações detectadas, sobreviventes, sem cobertura e com tempo excedido. Se o comando for interrompido ou faltar o resumo, execute o portão novamente antes de publicar.
+
 Depois do portão, o [ensaio opcional no navegador](docs/ENSAIO_PAINEL.md) executa o exemplo deste guia com o JAR de produção e uma base descartável. Também confere filtros, mudança de mês, composição dos gastos e saída da sessão.
 
 ## Limites de uso

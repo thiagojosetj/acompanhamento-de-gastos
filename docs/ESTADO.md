@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Pausa da GAST-51 em 19/12/2026
+
+A [GAST-51](https://tjprojects.atlassian.net/browse/GAST-51) está salva localmente em `codex/conferencia-de-relatorios`. Os onze testes da prévia passaram. O ensaio do verificador aceitou um cenário e recusou dez, com limpeza em todos. A conferência recusou o XML de uma execução sintética com RUN_ERROR. Esta branch parte de `61f8a5f`, merge do [PR #23](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/23), revalidado após a integração. A GAST-49 está concluída. A GAST-51 ainda precisa da validação completa na base de publicação.
+
+Para continuar neste chat, confirme o Git, o Jira e as diferenças com a main. Atualize a base depois das integrações anteriores e valide esta versão antes de abrir o PR. Revise a ponta com agentes, confira a CI e revalide o merge. Mantenha a fila e a agenda desativadas. Os aceites das GAST-3 e GAST-5 seguem com o titular.
+
 ## Edição de lançamentos após perda da resposta em 19/12/2026
 
 O [PR #22](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/22) entrou na `main` em [`acba01e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/acba01e41431f33fc76898a7bffce0342df8c1eb). Dois agentes revisaram `a8857c9` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50513849224/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-48 no Jira.
