@@ -2558,8 +2558,10 @@ async function writeLedgerOperation(action, payload, {onRejected, validatePendin
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
-    // A retry confirms the original submission, even when the current fields normalize to the same data.
-    if (onApplied && !pendingLedgerForm) pendingLedgerForm = {operation, onApplied};
+    // Retrying a category reservation must keep the input from its first submission.
+    if (action !== "CATEGORY_CREATE" || !pendingLedgerForm) {
+      pendingLedgerForm = onApplied ? {operation, onApplied} : null;
+    }
     if (action !== "IMPORT") invalidateCsvAttempt("Outra operação iniciada. Confira uma nova prévia antes de importar.");
     byId("ledger-cancel-pending").hidden = false;
     hideLedgerUntilResolved();

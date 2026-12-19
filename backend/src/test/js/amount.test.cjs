@@ -4447,6 +4447,34 @@ for (const status of ["CANCELED", "APPLIED"]) {
   });
 }
 
+test("a retried goal update confirms the reopened edit after a missing receipt", async () => {
+  const panel = await goalDraftPanel("7");
+  panel.edit();
+  panel.type("name", "Segunda");
+  const first = await panel.begin();
+  const pending = [...panel.storage.values()][0];
+  first.lose();
+  await first.done;
+  panel.receipt({missing:true});
+  panel.server("Original", "7");
+  await panel.refresh();
+  panel.get("cancel-edit").listeners.click();
+  panel.edit();
+  panel.type("name", "Segunda");
+  const retry = await panel.begin();
+  assert.equal([...panel.storage.values()][0], pending);
+  panel.type("name", "Terceira");
+  panel.server("Segunda", "8");
+  retry.confirm();
+  await retry.done;
+  assert.equal(panel.get("name").value, "Terceira");
+  const next = await panel.begin();
+  assert.deepEqual(panel.writes.map(item => item.revision), ["7", "7", "8"]);
+  assert.equal(panel.writes[2].name, "Terceira");
+  next.confirm();
+  await next.done;
+});
+
 test("a goal draft does not silently adopt a later revision saved in another tab", async () => {
   const panel = await goalDraftPanel();
   panel.edit();
