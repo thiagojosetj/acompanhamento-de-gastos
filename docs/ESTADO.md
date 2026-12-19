@@ -1,5 +1,23 @@
 # Estado vivo
 
+## Categoria seguinte após recuperação por recibo em 19/12/2026
+
+O [PR #21](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/21) da GAST-52 entrou na `main` em [`2e2941c`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/2e2941c4f77f03143a3ab0c8401808ded93ae49e). A [primeira execução](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50375144080/attempts/1) gravou o cache do Maven e a [segunda](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50375144080/attempts/2) o restaurou.
+
+O [PR #20](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/20) entrou na `main` em [`cf40733`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/cf4073397cad260d808c7b29579ceec0cc4dded3). Dois agentes revisaram `37a98bc` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50500597088/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. A atualização do PR #20 incorporou a configuração da GAST-52 sem alterar o diff das parcelas. A validação local do merge passou e a GAST-47 foi concluída no Jira.
+
+A [GAST-48](https://tjprojects.atlassian.net/browse/GAST-48) trata de categoria seguinte após recuperação por recibo. A confirmação direta ou por recibo passa a considerar o nome como foi digitado e a categoria principal escolhida. É possível enviar o próximo rascunho explicitamente. O formulário bloqueia o reenvio do mesmo par cadastrado. Uma recusa do servidor por nome repetido sob outra categoria permite corrigir os dados após atualizar o mês.
+
+Uma confirmação por recibo bloqueava também o rascunho seguinte. Quatro testes reproduziram o segundo envio idêntico ou a perda de um espaço digitado. Outro caso de revisão reproduziu a perda do espaço ao retomar uma reserva sem recibo. A repetição conserva os campos da primeira tentativa, e o catálogo atualizado permite cadastrar de novo uma categoria que foi excluída. A revisão do PR mostrou que manter a tentativa original em outras operações podia deixar uma meta reaberta com a revisão antiga. A regra agora se limita à criação de categorias. O teste confirma as revisões 7, 7 e 8 da meta.
+
+Em uma validação anterior, o PIT local perdeu a conexão com um processo. O XML registrou uma mutação com `RUN_ERROR` e nenhum teste executado para ela. Descartei essa execução e conferi os relatórios das validações seguintes. O resultado abaixo corresponde à correção da revisão do PR.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 292 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Nenhuma mutação excedeu o tempo.
+
+O comando `python scripts/panel/verify.py` passou no Edge com PostgreSQL descartável, saída confirmada e remoção do banco.
+
+Para continuar neste chat, confira a GAST-48 e a branch `codex/recibo-de-categoria`. Antes de integrar, confirme a revisão por agentes e a CI da ponta do PR. Confira o recibo de edição de lançamento na GAST-49. A GAST-3 e a GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Compras livres para parcelas em 18/12/2026
 
 O [PR #19](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/19) entrou na `main` em [`698277f`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/698277f3928b4e915b0f7109093717c44027e082). Dois agentes revisaram `6323f9d` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50343144353) passou. Os dois pais do merge conferem e a árvore é idêntica à da versão revisada. A GAST-46 foi concluída no Jira.
