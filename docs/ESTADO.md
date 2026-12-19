@@ -26,7 +26,23 @@ O comando `python scripts/panel/verify.py` passou novamente com Edge e PostgreSQ
 
 O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 271 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Nenhuma mutação excedeu o tempo.
 
-Para continuar neste chat, confira a GAST-46 e a branch `codex/rascunhos-de-metas`. Verifique a revisão por agentes e a CI da ponta do PR antes de integrar na `main`. Depois, confira as compras disponíveis para parcelas na GAST-47. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+O [PR #19](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/19) entrou na `main` em [`698277f`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/698277f3928b4e915b0f7109093717c44027e082) após a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50343144353) e duas revisões de `6323f9d`. Os dois pais do merge e a árvore foram conferidos. A GAST-46 foi concluída no Jira.
+
+## Estabilidade da CI dos PRs em 18/12/2026
+
+A [GAST-52](https://tjprojects.atlassian.net/browse/GAST-52) investigou as 25 execuções concluídas até o [PR #20](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/20). Dessas, 23 passaram na primeira tentativa. Em 05/12 no [PR #2](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/47524867119/attempts/1) e em 18/12 no [PR #18](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50331002534/attempts/1), o Maven Central devolveu HTTP 429 ao resolver `spring-boot-starter-parent:3.5.16`, antes dos testes. Ambas passaram na segunda tentativa sem mudança de commit.
+
+O [workflow](../.github/workflows/ci.yml) mantém o gatilho de PR para `main` e `docs/fundacao`, a permissão de leitura e as validações do projeto. O cache do `setup-java` usa o POM e a configuração de repositórios. Com cache vazio, o [perfil da CI](../.github/maven-settings.xml) prioriza a cópia pública do Maven Central mantida pelo Google para dependências e plugins, com o Central como segunda fonte e verificação estrita dos checksums. A maior duração observada foi de 27 min 57 s. O limite do job passou de 30 para 35 minutos para acomodar a verificação adicional.
+
+O Maven reproduziu a falha com um POM fictício e HTTP 429 local. Após a mudança, os cinco testes de `python -B scripts/ci/test_maven.py -v` passaram. Cobrem repositório vazio e reuso local, arquivo ausente na primeira fonte, HTTP 429 nessa fonte, ausência nas duas e checksum incorreto. O actionlint 1.7.12 aprovou o workflow.
+
+Os 938 arquivos obtidos da cópia pública coincidiram por SHA-256 com os arquivos locais de mesma versão que o Maven havia baixado do Central. A conferência de relatórios do workflow aceitou a amostra válida e recusou sete amostras inválidas.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 271 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Nenhuma mutação excedeu o tempo.
+
+A repetição completa com o Maven em modo offline (`-o`) reutilizou o repositório isolado. O log registrou zero downloads. Os totais dos testes e o resultado individual das 2.017 mutações coincidiram com a execução anterior.
+
+Para continuar neste chat, confira a GAST-52 e a branch `codex/ci-dependencias-maven`. Confirme a CI, a gravação e a restauração do cache e a revisão do PR pelos agentes antes do merge. A [CI de `912cf22`](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50355212783) passou na primeira tentativa. Confira a base e o estado do PR #20 antes de retomar as funcionalidades. GAST-3 e GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha fila e agenda desativadas.
 
 ## Rascunhos de recorrências em 18/12/2026
 
