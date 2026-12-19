@@ -17,6 +17,10 @@ Prioridade de pesquisa: Open Finance para uso pessoal, importação de arquivo e
 ## Experiência e limites
 Layout responsivo, acessível, navegação simples, busca e filtros, revisão rápida. Offline parcial: consultar dados previamente disponibilizados e, se viável de forma segura, guardar alterações em fila com estados explícitos; nunca prometer sincronização ou privacidade offline antes de testes. Senha e opções de biometria onde suportadas; 2FA opcional, não obrigatório. Não armazenar credenciais bancárias no produto. Português e reais primeiro; acessibilidade, moedas e outras plataformas evoluem por fases.
 
+### Rascunho de um lançamento novo
+
+Ao escolher “Editar” em outra linha, o formulário preserva qualquer campo de criação já alterado, inclusive um valor incompleto, a data em branco ou apenas a escolha do tipo. “Descartar rascunho” volta ao formulário inicial sem gravar nada. Se uma criação ainda estiver pendente, atualize o mês ou use a opção de cancelar a operação antes de descartar os campos. O botão de descarte aguarda a conferência do recibo, mesmo quando outra aba encerra a criação. Se você começar a digitar depois do aviso de outra aba, a confirmação dela conserva o seu rascunho, mesmo quando os dados coincidem. Depois da confirmação ou do cancelamento, o painel atualiza os botões mesmo que não consiga consultar o mês. Ao sair, o rascunho é limpo.
+
 ### Legibilidade e teclado
 
 O mês de referência conserva o contorno de foco ao navegar pelo teclado. Sobre o cartão escuro, o link “Conferir cálculo” usa contorno branco. Em telas estreitas, o campo reserva espaço para o ano e o calendário. Os textos auxiliares, as datas da lista e o rótulo do mês usam tons mais escuros sobre fundos claros. A conferência em navegador mede o contraste nas telas de teste e a largura do painel. Avaliações com leitores de tela e aparelhos reais continuam pendentes.

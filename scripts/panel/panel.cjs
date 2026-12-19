@@ -42,6 +42,32 @@ async function checkWidth(page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function checkNewEntryDraft(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const edit = page.getByRole("button", { name: "Editar Caderno", exact: true });
+  const draft = { description: "Rascunho fictício", amount: "12,", kind: "INCOME", date: "2026-06-23" };
+  for (const [id, value] of Object.entries(draft)) {
+    if (id === "kind") await page.selectOption("#kind", value);
+    else await page.fill("#" + id, value);
+  }
+  await edit.click();
+  await expectText(page, "#form-message", "rascunho");
+  for (const [id, value] of Object.entries(draft)) assert.equal(await page.inputValue("#" + id), value);
+  await expectValue(page, "#cancel-edit", "Descartar rascunho");
+  await checkWidth(page);
+  await page.click("#cancel-edit");
+  assert.ok(await page.isHidden("#cancel-edit"));
+  assert.equal(await page.inputValue("#description"), "");
+  assert.equal(await page.inputValue("#amount"), "");
+  assert.equal(await page.inputValue("#kind"), "EXPENSE");
+  await edit.click();
+  assert.equal(await page.inputValue("#description"), "Caderno");
+  await expectValue(page, "#cancel-edit", "Cancelar edição");
+  await page.click("#cancel-edit");
+  assert.equal(await page.locator("#transaction-list > li").count(), 5);
+  await expectValue(page, "#expenses", "R$ 47,50");
+}
+
 async function checkAccounts(page, expected) {
   const amounts = await page.locator("#account-report-list > li").evaluateAll(items =>
     items.map(row => [row.querySelector("span").textContent, row.querySelector("strong").textContent]));
@@ -491,7 +517,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }

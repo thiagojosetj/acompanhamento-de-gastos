@@ -1,5 +1,21 @@
 # Estado vivo
 
+## Rascunho de lançamento novo em 19/12/2026
+
+O [PR #23](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/23) entrou na `main` em [`61f8a5f`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/61f8a5ffd4f74a48e3be02a2da85c31859110880). Dois agentes revisaram `afb3ee3` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50516643452/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-49 no Jira.
+
+A [GAST-50](https://tjprojects.atlassian.net/browse/GAST-50) trata de rascunho de lançamento novo. Ao tentar abrir uma linha, o painel conserva o novo lançamento em andamento e oferece “Descartar rascunho”. Um formulário inicial continua permitindo editar diretamente. O botão de descarte aguarda a resolução de uma criação pendente.
+
+A escolha de uma linha apagava o texto e o valor em edição. Os testes incluem um único campo parcial, data apagada, tipo alterado, cancelamento, falha ao atualizar o mês e saída. A revisão reproduziu dois estados incorretos do botão quando outra aba iniciava uma criação ou removia uma chave antes da conferência do recibo local. A repetição de um lançamento com a mesma chave também conserva os valores em edição até a consulta ao recibo. Se a pessoa digita depois do aviso de outra aba, a confirmação da operação daquela aba conserva o que foi digitado, mesmo que o conteúdo seja igual.
+
+O ensaio em 320 px verificou a tentativa de edição com os quatro campos de criação alterados, o descarte e o cancelamento da edição seguinte. A quantidade de lançamentos e o total do mês permaneceram iguais. Os testes JS distinguem a digitação posterior ao aviso de outra aba de uma simples perda de foco. O tempo excedido no PIT ocorreu no construtor de `ManualInvoiceController` e foi contado separadamente.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 328 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.851 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Uma mutação excedeu o tempo.
+
+O comando `python scripts/panel/verify.py` passou no Edge com PostgreSQL descartável, saída confirmada e remoção do banco.
+
+Para continuar neste chat, confira a GAST-50 e a branch `codex/rascunho-de-lancamento`. Antes de integrar, confirme a revisão por agentes e a CI da ponta do PR. Confira os relatórios Java e PIT do portão na GAST-51. A GAST-3 e a GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Edição de lançamentos após perda da resposta em 19/12/2026
 
 O [PR #22](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/22) entrou na `main` em [`acba01e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/acba01e41431f33fc76898a7bffce0342df8c1eb). Dois agentes revisaram `a8857c9` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50513849224/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-48 no Jira.

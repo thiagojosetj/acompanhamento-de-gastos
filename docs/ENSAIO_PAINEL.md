@@ -39,6 +39,8 @@ A pasta temporária de módulos pode ser reutilizada. O programa não solicita n
 - Em 320 px, cria uma regra fictícia e preenche os seis campos de outra. Confere que o rascunho sobrevive à tentativa de edição e às ações de desativar e reativar a primeira regra. Depois descarta o rascunho e cancela a edição.
 - Ao sair, verifica a limpeza do diário, dos relatórios, do CSV e do rascunho de recorrência.
 
+Para conferir também a criação de lançamentos, o ensaio em 320 px preenche um rascunho com um valor parcial, tenta editar uma linha, descarta o rascunho e cancela a edição. A quantidade de lançamentos e o total do mês devem continuar iguais.
+
 ## Isolamento e limites
 
 O script cria um contêiner PostgreSQL com nome aleatório. Banco e aplicação usam portas temporárias em `127.0.0.1`. As credenciais duram apenas pelo ensaio. O navegador usa um perfil descartável, com requisições restritas à origem de teste. A [carga fictícia](../scripts/panel/seed.sql) é aplicada pelo identificador do contêiner criado para esta execução. O programa encerra a aplicação e remove o banco, inclusive se uma asserção falhar. Se houver corte de energia ou encerramento forçado, confira no Docker local se restou algum contêiner de teste com o prefixo `codex-gastos-panel-`.
