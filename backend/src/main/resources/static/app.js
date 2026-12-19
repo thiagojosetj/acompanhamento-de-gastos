@@ -294,7 +294,11 @@ function updateEntryCancel() {
   button.disabled = submissionInProgress;
 }
 
-entryForm.addEventListener("input", updateEntryCancel);
+entryForm.addEventListener("input", () => {
+  // A blur can emit change for text entered before the notice. Track fresh input separately.
+  if (externalEntryNotice) externalEntryNotice.typed = true;
+  updateEntryCancel();
+});
 entryForm.addEventListener("change", updateEntryCancel);
 
 function resetEdit() {
@@ -923,7 +927,8 @@ async function loadMonth() {
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
           if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
-          const changedAfterNotice = externalEntryNotice?.operation === pending && externalEntryNotice.fields !== formSnapshot;
+          const changedAfterNotice = externalEntryNotice?.operation === pending
+            && (externalEntryNotice.typed || externalEntryNotice.fields !== formSnapshot);
           if (sameForm && result.action === "CREATE" && !editingEntry && !changedAfterNotice
               && inputSnapshot(entryFields) === formSnapshot) {
             clearEntryForm();
@@ -2700,7 +2705,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
   const operation = event.newValue || event.oldValue;
   if (operation?.startsWith("CREATE:") && externalEntryNotice?.operation !== operation) {
-    externalEntryNotice = {operation, fields:inputSnapshot(entryFields)};
+    externalEntryNotice = {operation, fields:inputSnapshot(entryFields), typed:false};
   }
   if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
   ledgerRefreshRequired = true;

@@ -2075,7 +2075,7 @@ test("new entry draft waits for the original receipt when another tab clears sto
   assert.equal(panel.creates(), 1);
 });
 
-test("a change event without new input still clears the matching entry on another tab's receipt", async () => {
+async function entryWithMatchingNotice() {
   const first = await newEntryDraftPanel({lose:true});
   const second = await newEntryDraftPanel();
   for (const panel of [first, second]) {
@@ -2085,6 +2085,11 @@ test("a change event without new input still clears the matching entry on anothe
   }
   await first.submit();
   second.otherTab([...first.storage.values()][0]);
+  return second;
+}
+
+test("a change event without new input still clears the matching entry on another tab's receipt", async () => {
+  const second = await entryWithMatchingNotice();
   second.otherTab(null);
   second.get("transaction-form").listeners.change({target:second.get("amount")});
   await second.app.month();
@@ -2093,6 +2098,22 @@ test("a change event without new input still clears the matching entry on anothe
   assert.equal(second.get("cancel-edit").hidden, true);
   assert.equal(second.creates(), 0);
 });
+
+for (const [field, partial, restored] of [["description", "", "Primeira"], ["amount", "1,0", "1,00"]]) {
+  test("a receipt keeps the matching " + field + " retyped after another tab's notice", async () => {
+    const second = await entryWithMatchingNotice();
+    second.type(field, partial);
+    second.type(field, restored);
+    second.otherTab(null);
+    second.get("transaction-form").listeners.change({target:second.get(field)});
+    await second.app.month();
+    assert.equal(second.get("description").value, "Primeira");
+    assert.equal(second.get("amount").value, "1,00");
+    assert.equal(second.get("date").value, "2026-12-04");
+    assert.equal(second.get("cancel-edit").hidden, false);
+    assert.equal(second.creates(), 0);
+  });
+}
 
 for (const timing of ["pending", "settled"]) {
   for (const [description, amount] of [["Primeira ", "1,00"], ["Primeira", "1,0"], ["Primeira", "1,00"]]) {
