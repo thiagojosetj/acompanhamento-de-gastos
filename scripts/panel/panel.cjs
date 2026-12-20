@@ -42,6 +42,84 @@ async function checkWidth(page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function checkRetypedEntry(page) {
+  const other = await page.context().newPage();
+  const errors = [];
+  other.setDefaultTimeout(15000);
+  other.on("pageerror", error => errors.push(error.name));
+  other.on("response", response => { if (response.status() >= 500) errors.push(response.status()); });
+  const endpoint = host + "/api/transactions";
+  let submissions = 0, stored, key;
+  const count = request => {
+    if (request.method() === "POST" && request.url() === endpoint) submissions++;
+  };
+  page.context().on("request", count);
+  try {
+    await page.route(endpoint, async route => {
+      key = await route.request().headerValue("Idempotency-Key");
+      const response = await route.fetch({ maxRedirects: 0 });
+      stored = response.status();
+      await route.abort();
+    }, { times: 1 });
+    const description = "Marcador de ensaio";
+    await page.fill("#date", "2026-11-14");
+    await page.fill("#description", description);
+    await page.fill("#amount", "1,00");
+    await page.click("#submit-entry");
+    await expectText(page, "#form-message", "Resultado não confirmado");
+    assert.equal(stored, 201);
+    assert.ok(key);
+    const receipt = host + "/api/ledger-operations/" + key;
+    const [observed] = await Promise.all([other.waitForResponse(receipt), other.goto(host)]);
+    assert.equal(observed.status(), 200);
+    await expectText(page, "#form-message", "outra aba");
+    await page.fill("#amount", "1,0");
+    await page.fill("#amount", "1,00");
+    const [confirmed] = await Promise.all([page.waitForResponse(receipt), page.click("#refresh-month")]);
+    assert.equal(confirmed.status(), 200);
+    await expectText(page, "#form-message", "Operação anterior confirmada");
+    await expectValue(page, "#expenses", "R$ 47,50");
+    assert.equal(await page.inputValue("#description"), description);
+    assert.equal(await page.inputValue("#amount"), "1,00");
+    assert.equal(await page.inputValue("#date"), "2026-11-14");
+    await expectValue(page, "#cancel-edit", "Descartar rascunho");
+    await page.click("#cancel-edit");
+    assert.equal(await page.inputValue("#amount"), "");
+    assert.equal(submissions, 1);
+    assert.deepEqual(errors, []);
+    await checkWidth(page);
+  } finally {
+    page.context().off("request", count);
+    await other.close();
+  }
+}
+
+async function checkNewEntryDraft(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const edit = page.getByRole("button", { name: "Editar Caderno", exact: true });
+  const draft = { description: "Rascunho fictício", amount: "12,", kind: "INCOME", date: "2026-06-23" };
+  for (const [id, value] of Object.entries(draft)) {
+    if (id === "kind") await page.selectOption("#kind", value);
+    else await page.fill("#" + id, value);
+  }
+  await edit.click();
+  await expectText(page, "#form-message", "rascunho");
+  for (const [id, value] of Object.entries(draft)) assert.equal(await page.inputValue("#" + id), value);
+  await expectValue(page, "#cancel-edit", "Descartar rascunho");
+  await checkWidth(page);
+  await page.click("#cancel-edit");
+  assert.ok(await page.isHidden("#cancel-edit"));
+  assert.equal(await page.inputValue("#description"), "");
+  assert.equal(await page.inputValue("#amount"), "");
+  assert.equal(await page.inputValue("#kind"), "EXPENSE");
+  await edit.click();
+  assert.equal(await page.inputValue("#description"), "Caderno");
+  await expectValue(page, "#cancel-edit", "Cancelar edição");
+  await page.click("#cancel-edit");
+  assert.equal(await page.locator("#transaction-list > li").count(), 5);
+  await expectValue(page, "#expenses", "R$ 47,50");
+}
+
 async function checkAccounts(page, expected) {
   const amounts = await page.locator("#account-report-list > li").evaluateAll(items =>
     items.map(row => [row.querySelector("span").textContent, row.querySelector("strong").textContent]));
@@ -491,7 +569,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft]) {
       console.log("Executando " + check.name);
       await check(page);
     }
