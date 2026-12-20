@@ -30,10 +30,16 @@ def read_root(path, tag, started_ms, finished_ms):
 def check_suite(suite):
     tests = number(suite.get("tests"))
     cases = suite.findall("testcase")
-    if not tests or tests != len(cases) or any(number(suite.get(key)) for key in ("errors", "failures", "skipped")):
+    unsuccessful = any(number(suite.get(key)) for key in ("errors", "failures", "skipped"))
+    if not tests or tests != len(cases) or unsuccessful or number(suite.get("flakes", "0")):
         raise ValueError("Incomplete or unsuccessful Java tests.")
     if any(child.tag not in ("properties", "testcase", "system-out", "system-err") for child in suite):
         raise ValueError("Unknown Java report entry.")
+    for properties in suite.findall("properties"):
+        if any(prop.tag != "property" or len(prop) for prop in properties):
+            raise ValueError("Invalid Java properties.")
+    if any(len(node) for tag in ("system-out", "system-err") for node in suite.iter(tag)):
+        raise ValueError("Invalid Java console output.")
     for case in cases:
         if not case.get("name", "").strip() or not case.get("classname", "").strip():
             raise ValueError("Missing Java test identity.")
@@ -47,8 +53,12 @@ def mutation_status(row):
     if row.tag != "mutation" or state not in PIT_STATES:
         raise ValueError("Unknown or unfinished mutation.")
     fields = ("mutatedClass", "mutatedMethod", "mutator", "lineNumber", "killingTest")
-    if row.find(".//mutation") is not None or any(len(row.findall(key)) != 1 for key in fields):
-        raise ValueError("Invalid mutation structure.")
+    if row.find(".//mutation") is not None:
+        raise ValueError("Nested mutation.")
+    for key in fields:
+        values = row.findall(key)
+        if len(values) != 1 or len(values[0]):
+            raise ValueError("Invalid mutation structure.")
     if not all((row.findtext(key) or "").strip() for key in fields[:3]):
         raise ValueError("Missing mutation identity.")
     if not number(row.findtext("lineNumber")):

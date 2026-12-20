@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Conferência dos relatórios do portão local em 20/12/2026
+
+O [PR #24](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/24) entrou na `main` em [`0f1684e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/0f1684e9d635ac82860e1545a19f4c3d1f0e955b). Dois agentes aprovaram `44b809b` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50669785142/attempts/1) passou na primeira tentativa. Os pais e a árvore do merge conferiram. Na revalidação da GAST-50, o comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 336 JavaScript, sem falhas nem pulos, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. As 407 entradas do JAR excluem a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 130 sobreviveram e 34 ficaram sem cobertura. Uma mutação excedeu o tempo. O ensaio em duas abas com `python -B scripts/panel/verify.py` passou no Edge, incluindo saída e remoção do banco descartável. A releitura do Jira confirmou a conclusão. A mutação que excedeu o tempo estava em `IdempotentCaptureRepository`. O novo verificador também leu esse resultado separadamente.
+
+A [GAST-51](https://tjprojects.atlassian.net/browse/GAST-51) exige relatórios Java e PIT da própria execução. O portão interrompe a entrega se faltar XML completo, houver contagens incompatíveis ou o verificador não produzir um resumo válido. O resultado separa sobreviventes e estouros de tempo. Um erro do executor de mutações impede a aprovação, inclusive quando o PIT o marca como detectado.
+
+O ensaio isolado simulou comandos com saída zero e falhas nos relatórios. Na versão anterior, o portão aceitou a falta do relatório Java, a falta de PIT, XML truncado e erro do executor. A revisão mostrou também que o leitor aceitava contadores de testes instáveis inválidos e resultados escondidos em campos de texto. Com a correção, os 14 testes Python passaram. No PowerShell, dois cenários válidos passaram e 12 inválidos retornaram código 1. A limpeza foi chamada em todos os casos. A conferência não precisa de acesso externo e não imprime o conteúdo dos relatórios.
+
+Para continuar neste chat, confira na GAST-51 o portão completo, a revisão da ponta por agentes, a CI e a validação do merge. Prossiga com a GAST-53 e a GAST-54. As GAST-3 e GAST-5 aguardam o titular. Deixe a fila e a agenda desativadas.
+
 ## Pausa da GAST-51 em 19/12/2026
 
 A [GAST-51](https://tjprojects.atlassian.net/browse/GAST-51) está salva localmente em `codex/conferencia-de-relatorios`. Os onze testes da prévia passaram. O ensaio do verificador aceitou um cenário e recusou dez, com limpeza em todos. A conferência recusou o XML de uma execução sintética com RUN_ERROR. Esta branch parte de `61f8a5f`, merge do [PR #23](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/23), revalidado após a integração. A GAST-49 está concluída. A GAST-51 ainda precisa da validação completa na base de publicação.

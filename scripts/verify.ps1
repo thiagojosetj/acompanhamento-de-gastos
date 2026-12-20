@@ -55,7 +55,9 @@ try {
     $target = Join-Path $repo 'backend/target'
     $summary = & python -B (Join-Path $repo 'scripts/quality/check_reports.py') $target $javaStart $javaEnd $pitStart $pitEnd
     $pattern = '^Verified reports Java=[1-9][0-9]* KILLED=[0-9]+ SURVIVED=[0-9]+ NO_COVERAGE=[0-9]+ TIMED_OUT=[0-9]+$'
-    if ($LASTEXITCODE -ne 0 -or $summary -isnot [string] -or $summary -notmatch $pattern) {
+    # At least one PIT count must be positive, even when no mutation was killed.
+    if ($LASTEXITCODE -ne 0 -or $summary -isnot [string] -or $summary -cnotmatch $pattern -or
+        $summary -cnotmatch ' [A-Z_]+=[1-9]') {
         throw 'Java or PIT report verification failed.'
     }
     Write-Output $summary

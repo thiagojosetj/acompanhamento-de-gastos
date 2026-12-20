@@ -130,6 +130,35 @@ class ReportTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.check()
 
+    def test_java_flake_counter_must_be_zero_when_present(self):
+        for count in ("-1", "x", "1"):
+            with self.subTest(count=count):
+                self.write(self.suite, SUITE.replace("<testsuite ", f'<testsuite flakes="{count}" '))
+                with self.assertRaises(ValueError):
+                    self.check()
+        self.write(self.suite, SUITE.replace("<testsuite ", '<testsuite flakes="0" '))
+        self.assertEqual(self.check()[0], 1)
+
+    def test_java_results_cannot_hide_inside_metadata_or_console_output(self):
+        output = CASE[:-2] + "><system-out><failure/></system-out></testcase>"
+        hidden = '<properties><testcase name="hidden" classname="ExampleTest"><skipped/></testcase></properties>'
+        for content in (output, hidden + CASE, '<system-err><error/></system-err>' + CASE):
+            with self.subTest(content=content):
+                self.write(self.suite, SUITE.replace(CASE, content))
+                with self.assertRaises(ValueError):
+                    self.check()
+        literal = CASE[:-2] + "><system-out>&lt;failure/&gt;</system-out></testcase>"
+        self.write(self.suite, SUITE.replace(CASE, '<properties><property name="example" value=""/></properties>' + literal))
+        self.assertEqual(self.check()[0], 1)
+
+    def test_pit_result_fields_cannot_contain_nested_elements(self):
+        for field in ("lineNumber", "mutatedClass", "mutatedMethod", "mutator", "killingTest"):
+            with self.subTest(field=field):
+                end = f"</{field}>"
+                self.write(self.pit, PIT.replace(end, f"<{field}>0{end}{end}"))
+                with self.assertRaises(ValueError):
+                    self.check()
+
     def test_pit_worker_error_is_not_a_kill_even_when_marked_detected(self):
         failed = mutation("TIMED_OUT").replace('status="TIMED_OUT"', 'status="RUN_ERROR"')
         self.write(self.pit, PIT.replace("</mutations>", failed + "</mutations>"))
