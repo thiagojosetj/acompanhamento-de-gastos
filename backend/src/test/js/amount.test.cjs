@@ -2075,6 +2075,42 @@ test("new entry draft waits for the original receipt when another tab clears sto
   assert.equal(panel.creates(), 1);
 });
 
+for (const [field, partial, restored] of [
+  ["description", "", "Primeira"], ["amount", "1,0", "1,00"], ["kind", "INCOME", "EXPENSE"],
+  ["date", "", "2026-12-04"], ["blur"], ["later notice"]
+]) {
+  test("the originating tab checks fresh input before clearing a creation receipt: " + field, async () => {
+    const panel = await newEntryDraftPanel({lose:true});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    panel.type("date", "2026-12-04");
+    await panel.submit();
+    assert.equal(panel.storage.size, 1);
+    panel.otherTab(null);
+    if (field === "later notice") {
+      panel.type("amount", "1,0");
+      panel.type("amount", "1,00");
+      panel.otherTab("CREATE:00000000-0000-4000-8000-000000000018:" + "a".repeat(64));
+      panel.otherTab(null);
+    } else if (field !== "blur") {
+      panel.type(field, partial);
+      panel.type(field, restored);
+    }
+    panel.get("transaction-form").listeners.change({target:panel.get(partial === undefined ? "amount" : field)});
+    await panel.app.month();
+    assert.equal(panel.get("description").value, field === "blur" ? "" : "Primeira");
+    assert.equal(panel.get("amount").value, field === "blur" ? "" : "1,00");
+    if (field !== "blur") {
+      assert.equal(panel.get("date").value, "2026-12-04");
+      assert.equal(panel.get("kind").value, "EXPENSE");
+    }
+    assert.equal(panel.get("cancel-edit").hidden, field === "blur");
+    assert.equal(panel.get("ledger-cancel-pending").hidden, true);
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.creates(), 1);
+  });
+}
+
 async function entryWithMatchingNotice() {
   const first = await newEntryDraftPanel({lose:true});
   const second = await newEntryDraftPanel();

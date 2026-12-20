@@ -19,7 +19,7 @@ Layout responsivo, acessível, navegação simples, busca e filtros, revisão r�
 
 ### Rascunho de um lançamento novo
 
-Ao escolher “Editar” em outra linha, o formulário preserva qualquer campo de criação já alterado, inclusive um valor incompleto, a data em branco ou apenas a escolha do tipo. “Descartar rascunho” volta ao formulário inicial sem gravar nada. Se uma criação ainda estiver pendente, atualize o mês ou use a opção de cancelar a operação antes de descartar os campos. O botão de descarte aguarda a conferência do recibo, mesmo quando outra aba encerra a criação. Se você começar a digitar depois do aviso de outra aba, a confirmação dela conserva o seu rascunho, mesmo quando os dados coincidem. Depois da confirmação ou do cancelamento, o painel atualiza os botões mesmo que não consiga consultar o mês. Ao sair, o rascunho é limpo.
+Ao escolher “Editar” em outra linha, o formulário preserva qualquer campo de criação já alterado, inclusive um valor incompleto, a data em branco ou apenas a escolha do tipo. “Descartar rascunho” volta ao formulário inicial sem gravar nada. Se uma criação ainda estiver pendente, atualize o mês ou use a opção de cancelar a operação antes de descartar os campos. O botão de descarte aguarda a conferência do recibo, mesmo quando outra aba encerra a criação. Se você digitar novamente depois do envio ou do aviso de outra aba, o recibo conserva o rascunho, mesmo quando os dados coincidem. Sair de um campo sem alterar nada permite limpar o formulário confirmado. Depois da confirmação ou do cancelamento, o painel atualiza os botões mesmo que não consiga consultar o mês. Ao sair, o rascunho é limpo.
 
 ### Legibilidade e teclado
 

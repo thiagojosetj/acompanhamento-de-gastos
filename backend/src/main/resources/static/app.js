@@ -16,6 +16,7 @@ const kinds = {
 };
 let requestVersion = 0;
 let monthChoiceVersion = 0;
+let entryInputVersion = 0;
 let evolutionVersion = 0;
 let evolutionSpan = 1; // A null span keeps the manually selected dates when the panel changes month.
 const evolutionShortcuts = [3, 6, 12];
@@ -295,8 +296,8 @@ function updateEntryCancel() {
 }
 
 entryForm.addEventListener("input", () => {
-  // A blur can emit change for text entered before the notice. Track fresh input separately.
-  if (externalEntryNotice) externalEntryNotice.typed = true;
+  // A blur can emit change without fresh input. Keep the input version across later notices.
+  entryInputVersion++;
   updateEntryCancel();
 });
 entryForm.addEventListener("change", updateEntryCancel);
@@ -928,7 +929,7 @@ async function loadMonth() {
         await navigator.locks.request("gastos-ledger-operation", async () => {
           if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
           const changedAfterNotice = externalEntryNotice?.operation === pending
-            && (externalEntryNotice.typed || externalEntryNotice.fields !== formSnapshot);
+            && (externalEntryNotice.inputVersion !== entryInputVersion || externalEntryNotice.fields !== formSnapshot);
           if (sameForm && result.action === "CREATE" && !editingEntry && !changedAfterNotice
               && inputSnapshot(entryFields) === formSnapshot) {
             clearEntryForm();
@@ -2705,7 +2706,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
   const operation = event.newValue || event.oldValue;
   if (operation?.startsWith("CREATE:") && externalEntryNotice?.operation !== operation) {
-    externalEntryNotice = {operation, fields:inputSnapshot(entryFields), typed:false};
+    externalEntryNotice = {operation, fields:inputSnapshot(entryFields), inputVersion:entryInputVersion};
   }
   if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
   ledgerRefreshRequired = true;
@@ -2749,6 +2750,7 @@ entryForm.addEventListener("submit", async (event) => {
   let refreshMonth = false;
   const submittedEdit = editingEntry;
   const submittedChoice = monthChoiceVersion;
+  const submittedInput = entryInputVersion;
   const session = sessionVersion;
   try {
     if (submittedEdit && !Number.isSafeInteger(submittedEdit.revision)) {
@@ -2762,7 +2764,9 @@ entryForm.addEventListener("submit", async (event) => {
       formIdentity: submittedEdit || entryForm,
       onApplied() {
         if (submittedEdit) applyEntryEditConfirmation(submittedEdit, snapshot);
-        else if (!editingEntry && inputSnapshot(entryFields) === snapshot) clearEntryForm();
+        else if (!editingEntry && entryInputVersion === submittedInput && inputSnapshot(entryFields) === snapshot) {
+          clearEntryForm();
+        }
       }
     });
     if (session !== sessionVersion) return;
