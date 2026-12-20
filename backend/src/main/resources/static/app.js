@@ -16,6 +16,7 @@ const kinds = {
 };
 let requestVersion = 0;
 let monthChoiceVersion = 0;
+let entryInputVersion = 0;
 let evolutionVersion = 0;
 let evolutionSpan = 1; // A null span keeps the manually selected dates when the panel changes month.
 const evolutionShortcuts = [3, 6, 12];
@@ -24,7 +25,7 @@ let ledgerOwnerToken = null;
 let ledgerExternalResolved = null;
 let pendingLedgerForm = null;
 let ledgerRefreshRequired = false;
-let editingEntry = null;
+let editingEntry = null, initialEntryDate = null, externalEntryNotice = null;
 let submissionInProgress = false;
 let categories = null;
 let accounts = null;
@@ -258,11 +259,48 @@ function showLogin() {
   globalMessage.hidden = true;
   loginForm.reset();
   entryForm.reset();
+  initialEntryDate = null;
+  externalEntryNotice = null;
   submissionInProgress = false;
   entryForm.querySelector("button").disabled = false;
   ["description", "amount", "date", "kind"].forEach((id) => { byId(id).disabled = false; });
   resetEdit();
 }
+
+function setEntryDate() {
+  initialEntryDate = localDate();
+  byId("date").value = initialEntryDate;
+}
+
+function hasEntryDraft() {
+  const date = byId("date"), kind = byId("kind").value;
+  return Boolean(byId("description").value || byId("amount").value || (kind && kind !== "EXPENSE")
+    || date.validity?.badInput || (initialEntryDate && date.value !== initialEntryDate));
+}
+
+function pendingEntryCreation() {
+  if (!ledgerOwnerToken) return false;
+  try {
+    const saved = localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`);
+    return [saved, ledgerExternalResolved, pendingLedgerForm?.operation].some(value => value?.startsWith("CREATE:"));
+  } catch {
+    return true;
+  }
+}
+
+function updateEntryCancel() {
+  const button = byId("cancel-edit");
+  button.textContent = editingEntry ? "Cancelar edição" : "Descartar rascunho";
+  button.hidden = !editingEntry && (!hasEntryDraft() || pendingEntryCreation());
+  button.disabled = submissionInProgress;
+}
+
+entryForm.addEventListener("input", () => {
+  // A blur can emit change without fresh input. Keep the input version across later notices.
+  entryInputVersion++;
+  updateEntryCancel();
+});
+entryForm.addEventListener("change", updateEntryCancel);
 
 function resetEdit() {
   editingEntry = null;
@@ -276,7 +314,8 @@ function showApp() {
   loginView.hidden = true;
   appView.hidden = false;
   byId("password").value = "";
-  if (!editingEntry && !byId("date").value) byId("date").value = localDate();
+  if (!editingEntry && !initialEntryDate) setEntryDate();
+  updateEntryCancel();
 }
 
 function showError(message) {
@@ -395,6 +434,12 @@ function renderTransactions(items) {
         byId("description").focus();
         return;
       }
+      if (hasEntryDraft()) {
+        updateEntryCancel();
+        byId("form-message").textContent = "Adicione ou descarte o rascunho antes de editar um lançamento.";
+        byId("description").focus();
+        return;
+      }
       editingEntry = {id: String(item.id), revision: item.revision};
       byId("description").value = item.description;
       byId("amount").value = `${Math.floor(item.amountMinor / 100)},${String(item.amountMinor % 100).padStart(2, "0")}`;
@@ -402,7 +447,7 @@ function renderTransactions(items) {
       byId("kind").value = item.kind;
       byId("add-heading").textContent = "Editar lançamento";
       byId("submit-entry").textContent = "Salvar alterações";
-      byId("cancel-edit").hidden = false;
+      updateEntryCancel();
       byId("form-message").textContent = "";
       byId("description").focus();
     });
@@ -863,8 +908,13 @@ async function loadMonth() {
           return;
         }
         let sameForm = false, formSnapshot = null;
-        if (result.status === "APPLIED" && result.action === "CREATE" && !editingEntry) {
-          try { const body = currentLedgerCreatePayload(); formSnapshot = JSON.stringify(body); sameForm = await ledgerCommitment(pending.split(":")[1], body) === pending.split(":")[2]; } catch (error) { /* Preserve incomplete input. */ }
+        if (result.status === "APPLIED" && result.action === "CREATE" && !editingEntry && pendingLedgerForm?.operation !== pending) {
+          // A reload loses the in-memory snapshot. Compare the commitment and guard further typing.
+          try {
+            const body = currentLedgerCreatePayload();
+            formSnapshot = inputSnapshot(entryFields);
+            sameForm = await ledgerCommitment(pending.split(":")[1], body) === pending.split(":")[2];
+          } catch { /* Preserve incomplete input. */ }
         }
         if (result.status === "APPLIED" && result.action === "ACCOUNT_CREATE") {
           const body = currentAccountCreatePayload(); formSnapshot = JSON.stringify(body);
@@ -878,14 +928,13 @@ async function loadMonth() {
         let cleared = false;
         await navigator.locks.request("gastos-ledger-operation", async () => {
           if (version !== requestVersion || pendingLedgerOperation(ledgerKey) !== pending) return;
-          if (sameForm) {
-            try {
-              if (result.action === "CREATE" && !editingEntry && JSON.stringify(currentLedgerCreatePayload()) === formSnapshot) {
-                clearEntryForm();
-              } else if (result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) {
-                byId("account-name").value = "";
-              }
-            } catch { /* Preserve changed input. */ }
+          const changedAfterNotice = externalEntryNotice?.operation === pending
+            && (externalEntryNotice.inputVersion !== entryInputVersion || externalEntryNotice.fields !== formSnapshot);
+          if (sameForm && result.action === "CREATE" && !editingEntry && !changedAfterNotice
+              && inputSnapshot(entryFields) === formSnapshot) {
+            clearEntryForm();
+          } else if (sameForm && result.action === "ACCOUNT_CREATE" && JSON.stringify(currentAccountCreatePayload()) === formSnapshot) {
+            byId("account-name").value = "";
           }
           if (localStorage.getItem(ledgerKey) === pending) localStorage.removeItem(ledgerKey);
           if (ledgerExternalResolved === pending) ledgerExternalResolved = null;
@@ -2655,10 +2704,15 @@ byId("ledger-cancel-pending").addEventListener("click", async () => {
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", (event) => {
   if (!ledgerOwnerToken || event.key !== `gastos-ledger-operation:${ledgerOwnerToken}`) return;
+  const operation = event.newValue || event.oldValue;
+  if (operation?.startsWith("CREATE:") && externalEntryNotice?.operation !== operation) {
+    externalEntryNotice = {operation, fields:inputSnapshot(entryFields), inputVersion:entryInputVersion};
+  }
   if (event.oldValue && !event.newValue) ledgerExternalResolved = event.oldValue;
   ledgerRefreshRequired = true;
   invalidateCsvAttempt("Operação alterada em outra aba. Atualize o mês e confira uma nova prévia.");
   hideLedgerUntilResolved();
+  updateEntryCancel();
   byId("form-message").textContent = "Operação de lançamento em outra aba. Atualize o mês.";
   if (!authenticated && appView.hidden) loadMonth();
 });
@@ -2679,13 +2733,14 @@ function applyEntryEditConfirmation(edit, fields) {
 function clearEntryForm() {
   resetEdit();
   entryForm.reset();
-  byId("date").value = localDate();
+  setEntryDate();
 }
 
 entryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (submissionInProgress) return;
   submissionInProgress = true;
+  updateEntryCancel();
   const button = entryForm.querySelector("button");
   const message = byId("form-message");
   message.textContent = "";
@@ -2695,22 +2750,27 @@ entryForm.addEventListener("submit", async (event) => {
   let refreshMonth = false;
   const submittedEdit = editingEntry;
   const submittedChoice = monthChoiceVersion;
+  const submittedInput = entryInputVersion;
   const session = sessionVersion;
   try {
     if (submittedEdit && !Number.isSafeInteger(submittedEdit.revision)) {
       throw new Error("Não foi possível representar a revisão atual. O rascunho foi mantido.");
     }
     const payload = currentLedgerCreatePayload();
-    const snapshot = submittedEdit ? inputSnapshot(entryFields) : null;
+    const snapshot = inputSnapshot(entryFields);
     const operation = submittedEdit ? {action: "EDIT", targetId: submittedEdit.id, revision: submittedEdit.revision, ...payload} : payload;
     const success = await writeLedgerOperation(submittedEdit ? "EDIT" : "CREATE", operation, {
       onRejected() { refreshMonth = true; },
-      formIdentity: submittedEdit,
-      onApplied: submittedEdit ? () => applyEntryEditConfirmation(submittedEdit, snapshot) : null
+      formIdentity: submittedEdit || entryForm,
+      onApplied() {
+        if (submittedEdit) applyEntryEditConfirmation(submittedEdit, snapshot);
+        else if (!editingEntry && entryInputVersion === submittedInput && inputSnapshot(entryFields) === snapshot) {
+          clearEntryForm();
+        }
+      }
     });
     if (session !== sessionVersion) return;
     if (success) {
-      if (!submittedEdit) clearEntryForm();
       if (monthChoiceVersion === submittedChoice) byId("month").value = payload.date.slice(0, 7);
       refreshMonth = true;
     }
@@ -2722,6 +2782,7 @@ entryForm.addEventListener("submit", async (event) => {
   finally {
     if (session === sessionVersion) {
       submissionInProgress = false;
+      updateEntryCancel();
       button.disabled = false;
       fields.forEach((field) => { field.disabled = false; });
     }
@@ -2730,9 +2791,10 @@ entryForm.addEventListener("submit", async (event) => {
 });
 
 byId("cancel-edit").addEventListener("click", () => {
-  if (submissionInProgress) return;
+  if (submissionInProgress || (!editingEntry && pendingEntryCreation())) return;
   clearEntryForm();
-  byId("form-message").textContent = "";
+  if (!ledgerHasPendingOperation()) byId("form-message").textContent = "";
+  byId("description").focus();
 });
 
 async function deleteEntry(id, revision, button) {
@@ -2772,6 +2834,7 @@ function invalidateCsvAttempt(message) {
 // Only this tab knows the submitted form. Both a direct response and its receipt
 // must settle the same attempt, and only once.
 function settleLedgerForm(operation, status) {
+  if (externalEntryNotice?.operation === operation) externalEntryNotice = null;
   const attempt = pendingLedgerForm;
   if (attempt?.operation === operation) {
     pendingLedgerForm = null;
@@ -2786,6 +2849,9 @@ function settleLedgerForm(operation, status) {
 
 function resolvePendingForms(pending, status) {
   settleLedgerForm(pending, status);
+  // The next month read may fail or the month may be incomplete.
+  byId("ledger-cancel-pending").hidden = !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`);
+  updateEntryCancel();
   const result = !pending.startsWith("IMPORT:") ? "" : status === "APPLIED" ? "Importação anterior confirmada. "
     : status === "CANCELED" ? "Importação anterior cancelada. " : "Identificador usado por outra operação. ";
   invalidateCsvAttempt(result + "Confira uma nova prévia antes de importar.");
@@ -2885,7 +2951,7 @@ byId("csv-apply").addEventListener("click", async () => {
 });
 
 byId("month").value = localDate().slice(0, 7);
-byId("date").value = localDate();
+setEntryDate();
 byId("more-sections").addEventListener("click", event => {
   if (event.target.closest("a")) byId("more-sections").open = false;
 });

@@ -1,5 +1,37 @@
 # Estado vivo
 
+## Rascunho na aba que enviou o lançamento em 20/12/2026
+
+A [GAST-50](https://tjprojects.atlassian.net/browse/GAST-50) foi retomada no [PR #24](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/24). A revisão de `592deb2` mostrou que a aba de origem ainda apagava um lançamento redigitado com os mesmos dados quando a outra aba confirmava o recibo. O painel passou a comparar a versão da digitação registrada no envio e no aviso de outra aba. A perda de foco, sozinha, permite limpar um formulário confirmado.
+
+Na versão anterior, cinco dos seis casos novos falharam. No Edge em 320 px, o servidor confirmou uma única criação e as duas abas obtiveram o recibo, mas o texto e o valor sumiram. A verificação anterior com `pwsh -NoProfile -File scripts/verify.ps1` passou em 504 testes Java e 330 JavaScript, sem pulos, com PMD, pacote, 15 verificações de prontidão e três testes de backup sintético. O JAR tinha 407 entradas. Das 2.017 mutações, 1.852 foram detectadas, 131 sobreviveram e 34 ficaram sem cobertura. Nenhuma excedeu o tempo.
+
+Com a correção, os 336 testes JavaScript passaram. Os casos novos cobrem os quatro campos, um segundo aviso e a mudança de foco sem digitação. O ensaio com `python -B scripts/panel/verify.py` confere também se houve um único envio após a recuperação do recibo. Os resultados da validação desta versão acompanham o commit e o PR.
+
+Para continuar neste chat, confira o PR #24, as revisões da ponta publicada, a CI e a revalidação do merge na `main`. Depois siga com a GAST-51, a GAST-53 e a GAST-54, preservando as mudanças de cada branch. A GAST-3 e a GAST-5 aguardam aceite do titular. Mantenha a fila e a agenda desativadas.
+
+## Pausa da GAST-50 em 19/12/2026
+
+A [GAST-50](https://tjprojects.atlassian.net/browse/GAST-50) está salva localmente em `codex/rascunho-de-lancamento`. O [PR #24](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/24) continua em rascunho na ponta publicada `b6173fc`, cuja [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50521906203/attempts/1) passou de primeira. A revisão encontrou perda de texto redigitado após o aviso de outra aba. A correção local distingue digitação de perda de foco. Os dois testes novos reproduziram o erro. Após o ajuste passaram os 330 testes JS, e um revisor confirmou a correção em 26 casos dirigidos. O merge do PR #23 foi revalidado e a GAST-49 está concluída. O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 330 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Nenhuma mutação excedeu o tempo.
+
+Para continuar neste chat, confirme o Git, o Jira e as diferenças com a main. Confira a validação local e repita o ensaio do painel antes de atualizar o PR #24. Revise a ponta com agentes, confira a CI e revalide o merge. Mantenha a fila e a agenda desativadas. Os aceites das GAST-3 e GAST-5 seguem com o titular.
+
+## Rascunho de lançamento novo em 19/12/2026
+
+O [PR #23](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/23) entrou na `main` em [`61f8a5f`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/61f8a5ffd4f74a48e3be02a2da85c31859110880). Dois agentes revisaram `afb3ee3` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50516643452/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-49 no Jira.
+
+A [GAST-50](https://tjprojects.atlassian.net/browse/GAST-50) trata de rascunho de lançamento novo. Ao tentar abrir uma linha, o painel conserva o novo lançamento em andamento e oferece “Descartar rascunho”. Um formulário inicial continua permitindo editar diretamente. O botão de descarte aguarda a resolução de uma criação pendente.
+
+A escolha de uma linha apagava o texto e o valor em edição. Os testes incluem um único campo parcial, data apagada, tipo alterado, cancelamento, falha ao atualizar o mês e saída. A revisão reproduziu dois estados incorretos do botão quando outra aba iniciava uma criação ou removia uma chave antes da conferência do recibo local. A repetição de um lançamento com a mesma chave também conserva os valores em edição até a consulta ao recibo. Se a pessoa digita depois do aviso de outra aba, a confirmação da operação daquela aba conserva o que foi digitado, mesmo que o conteúdo seja igual.
+
+O ensaio em 320 px verificou a tentativa de edição com os quatro campos de criação alterados, o descarte e o cancelamento da edição seguinte. A quantidade de lançamentos e o total do mês permaneceram iguais. Os testes JS distinguem a digitação posterior ao aviso de outra aba de uma simples perda de foco. O tempo excedido no PIT ocorreu no construtor de `ManualInvoiceController` e foi contado separadamente.
+
+O comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 328 JavaScript, sem falhas nem testes pulados, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. O JAR tem 407 entradas e exclui a demonstração. Das 2.017 mutações do PIT, 1.851 foram detectadas, 131 sobreviveram, 34 ficaram sem cobertura. Uma mutação excedeu o tempo.
+
+O comando `python scripts/panel/verify.py` passou no Edge com PostgreSQL descartável, saída confirmada e remoção do banco.
+
+Para continuar neste chat, confira a GAST-50 e a branch `codex/rascunho-de-lancamento`. Antes de integrar, confirme a revisão por agentes e a CI da ponta do PR. Confira os relatórios Java e PIT do portão na GAST-51. A GAST-3 e a GAST-5 seguem em Testes até o aceite do titular. Preserve a cópia divergente e mantenha a fila e a agenda desativadas.
+
 ## Edição de lançamentos após perda da resposta em 19/12/2026
 
 O [PR #22](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/22) entrou na `main` em [`acba01e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/acba01e41431f33fc76898a7bffce0342df8c1eb). Dois agentes revisaram `a8857c9` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50513849224/attempts/1) passou na primeira tentativa. Os dois pais do merge e a árvore conferem com a versão revisada. Confira a validação local do merge e o estado da GAST-48 no Jira.

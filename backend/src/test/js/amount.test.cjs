@@ -1970,6 +1970,304 @@ async function delayedEntry() {
   return {get, sent, storage, choose, confirm};
 }
 
+function mockEntryDefaults(document) {
+  const get = id => document.getElementById(id);
+  get("transaction-form").reset = () => {
+    for (const id of ["description", "amount", "date"]) get(id).value = "";
+    get("kind").value = "EXPENSE";
+  };
+}
+
+async function newEntryDraftPanel({lose = false, failAt = 0} = {}) {
+  const item = {id:"00000000-0000-4000-8000-000000000012", description:"Existente", amountMinor:550,
+    kind:"EXPENSE", date:"2026-12-02", status:"CONFIRMED", revision:3};
+  let creates = 0, loads = 0;
+  const listeners = [];
+  const window = {addEventListener(type, f) { if (type === "storage") listeners.push(f); }};
+  const {document, app, storage} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/transactions" && options.method === "POST") {
+      creates++;
+      if (lose) throw new Error("lost reply");
+      return {ok:true, status:201};
+    }
+    if (url.startsWith("/api/ledger-operations/")) {
+      return {ok:true, json:async () => ({status:"APPLIED", action:"CREATE"})};
+    }
+    return {ok:false, status:404};
+  }, new Map(), {window, monthResponse:async () => ++loads === failAt ? {ok:false, status:503} : ({ok:true, json:async () => ({
+    month:"2026-12", currency:"BRL", ownerToken:testOwnerToken, expensesMinor:550, incomeMinor:0,
+    transactions:[item], refunds:[], expensesByCategory:[], budgets:[]
+  })})});
+  const get = id => document.getElementById(id);
+  const form = get("transaction-form");
+  get("kind").value = "EXPENSE";
+  mockEntryDefaults(document);
+  const type = (id, value) => {
+    get(id).value = value;
+    form.listeners.input?.({target:get(id)});
+  };
+  await app.month();
+  const otherTab = newValue => {
+    const key = "gastos-ledger-operation:" + testOwnerToken;
+    const oldValue = storage.get(key) || null;
+    if (newValue) storage.set(key, newValue);
+    else storage.delete(key);
+    for (const notify of listeners) notify({key, oldValue, newValue});
+  };
+  return {get, app, type, storage, otherTab, creates:() => creates,
+    submit:() => form.listeners.submit({preventDefault() {}}),
+    edit:() => get("transaction-list").children[0].children[3].listeners.click(),
+    discard:() => get("cancel-edit").listeners.click()};
+}
+
+for (const [field, value] of [["description","Rascunho"], ["amount","1,"], ["kind","INCOME"],
+    ["date","2001-08-29"], ["date",""]]) {
+  test("new entry draft protects a partial field " + field + "=" + value, async () => {
+    const panel = await newEntryDraftPanel();
+    panel.type(field, value);
+    await panel.app.month();
+    panel.edit();
+    assert.equal(panel.get(field).value, value);
+    assert.match(panel.get("form-message").textContent, /rascunho/);
+    assert.equal(panel.get("cancel-edit").hidden, false);
+    assert.equal(panel.get("cancel-edit").textContent, "Descartar rascunho");
+    panel.discard();
+    assert.equal(panel.get("cancel-edit").hidden, true);
+    panel.edit();
+    assert.equal(panel.get("description").value, "Existente");
+    assert.equal(panel.get("cancel-edit").textContent, "Cancelar edição");
+    panel.discard();
+    assert.equal(panel.get("description").value, "");
+    assert.equal(panel.creates(), 0);
+  });
+}
+
+test("new entry draft updates discard when another tab starts and resolves a creation", async () => {
+  const panel = await newEntryDraftPanel();
+  panel.type("description", "Outra compra");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+  panel.otherTab("CREATE:00000000-0000-4000-8000-000000000018:" + "a".repeat(64));
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  panel.otherTab(null);
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  await panel.app.month();
+  assert.equal(panel.get("description").value, "Outra compra");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+  assert.equal(panel.creates(), 0);
+});
+
+test("new entry draft waits for the original receipt when another tab clears storage", async () => {
+  const panel = await newEntryDraftPanel({lose:true});
+  panel.type("description", "Primeira");
+  panel.type("amount", "1,00");
+  await panel.submit();
+  assert.equal(panel.storage.size, 1);
+  panel.storage.clear();
+  panel.type("amount", "2,");
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  panel.discard();
+  assert.equal(panel.get("amount").value, "2,");
+  await panel.app.month();
+  assert.equal(panel.get("amount").value, "2,");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+  panel.discard();
+  assert.equal(panel.get("amount").value, "");
+  assert.equal(panel.creates(), 1);
+});
+
+for (const [field, partial, restored] of [
+  ["description", "", "Primeira"], ["amount", "1,0", "1,00"], ["kind", "INCOME", "EXPENSE"],
+  ["date", "", "2026-12-04"], ["blur"], ["later notice"]
+]) {
+  test("the originating tab checks fresh input before clearing a creation receipt: " + field, async () => {
+    const panel = await newEntryDraftPanel({lose:true});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    panel.type("date", "2026-12-04");
+    await panel.submit();
+    assert.equal(panel.storage.size, 1);
+    panel.otherTab(null);
+    if (field === "later notice") {
+      panel.type("amount", "1,0");
+      panel.type("amount", "1,00");
+      panel.otherTab("CREATE:00000000-0000-4000-8000-000000000018:" + "a".repeat(64));
+      panel.otherTab(null);
+    } else if (field !== "blur") {
+      panel.type(field, partial);
+      panel.type(field, restored);
+    }
+    panel.get("transaction-form").listeners.change({target:panel.get(partial === undefined ? "amount" : field)});
+    await panel.app.month();
+    assert.equal(panel.get("description").value, field === "blur" ? "" : "Primeira");
+    assert.equal(panel.get("amount").value, field === "blur" ? "" : "1,00");
+    if (field !== "blur") {
+      assert.equal(panel.get("date").value, "2026-12-04");
+      assert.equal(panel.get("kind").value, "EXPENSE");
+    }
+    assert.equal(panel.get("cancel-edit").hidden, field === "blur");
+    assert.equal(panel.get("ledger-cancel-pending").hidden, true);
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.creates(), 1);
+  });
+}
+
+async function entryWithMatchingNotice() {
+  const first = await newEntryDraftPanel({lose:true});
+  const second = await newEntryDraftPanel();
+  for (const panel of [first, second]) {
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    panel.type("date", "2026-12-04");
+  }
+  await first.submit();
+  second.otherTab([...first.storage.values()][0]);
+  return second;
+}
+
+test("a change event without new input still clears the matching entry on another tab's receipt", async () => {
+  const second = await entryWithMatchingNotice();
+  second.otherTab(null);
+  second.get("transaction-form").listeners.change({target:second.get("amount")});
+  await second.app.month();
+  assert.equal(second.get("description").value, "");
+  assert.equal(second.get("amount").value, "");
+  assert.equal(second.get("cancel-edit").hidden, true);
+  assert.equal(second.creates(), 0);
+});
+
+for (const [field, partial, restored] of [["description", "", "Primeira"], ["amount", "1,0", "1,00"]]) {
+  test("a receipt keeps the matching " + field + " retyped after another tab's notice", async () => {
+    const second = await entryWithMatchingNotice();
+    second.type(field, partial);
+    second.type(field, restored);
+    second.otherTab(null);
+    second.get("transaction-form").listeners.change({target:second.get(field)});
+    await second.app.month();
+    assert.equal(second.get("description").value, "Primeira");
+    assert.equal(second.get("amount").value, "1,00");
+    assert.equal(second.get("date").value, "2026-12-04");
+    assert.equal(second.get("cancel-edit").hidden, false);
+    assert.equal(second.creates(), 0);
+  });
+}
+
+for (const timing of ["pending", "settled"]) {
+  for (const [description, amount] of [["Primeira ", "1,00"], ["Primeira", "1,0"], ["Primeira", "1,00"]]) {
+    test("new entry draft typed after another tab's notice survives " + JSON.stringify([timing, description, amount]), async () => {
+      const first = await newEntryDraftPanel({lose:true});
+      const second = await newEntryDraftPanel();
+      first.type("description", "Primeira");
+      first.type("amount", "1,00");
+      first.type("date", "2026-12-04");
+      await first.submit();
+      const operation = [...first.storage.values()][0];
+      second.otherTab(operation);
+      if (timing === "settled") second.otherTab(null);
+      second.type("description", description);
+      second.type("amount", amount);
+      second.type("date", "2026-12-04");
+      if (timing === "pending") second.otherTab(null);
+      await second.app.month();
+      assert.equal(second.creates(), 0);
+      assert.equal(second.get("description").value, description);
+      assert.equal(second.get("amount").value, amount);
+      assert.equal(second.get("date").value, "2026-12-04");
+      assert.equal(second.get("cancel-edit").hidden, false);
+    });
+  }
+}
+
+test("new entry draft returns to a clean form after a successful creation or logout", async () => {
+  const panel = await newEntryDraftPanel();
+  panel.type("description", "Rascunho");
+  panel.type("amount", "1,00");
+  await panel.submit();
+  assert.equal(panel.creates(), 1);
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  panel.type("description", "Outra");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+  panel.app.logout();
+  assert.equal(panel.get("description").value, "");
+  assert.equal(panel.get("cancel-edit").hidden, true);
+});
+
+for (const changed of [true, false]) {
+  test("new entry draft keeps recovery independent of discard, changed=" + changed, async () => {
+    const panel = await newEntryDraftPanel({lose:true});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    await panel.submit();
+    assert.equal(panel.storage.size, 1);
+    panel.discard();
+    assert.equal(panel.get("description").value, "Primeira");
+    assert.equal(panel.storage.size, 1);
+    if (changed) panel.type("description", "Segunda");
+    await panel.app.month();
+    assert.equal(panel.get("description").value, changed ? "Segunda" : "");
+    assert.equal(panel.get("cancel-edit").hidden, !changed);
+    assert.equal(panel.storage.size, 0);
+    if (changed) panel.discard();
+    assert.equal(panel.get("description").value, "");
+    assert.equal(panel.creates(), 1);
+  });
+}
+
+for (const outcome of ["empty month", "failed refresh", "applied before failed refresh"]) {
+  test("new entry draft updates actions on settlement with " + outcome, async () => {
+    const receipt = outcome.startsWith("applied");
+    const panel = await newEntryDraftPanel({lose:true, failAt:receipt ? 3 : 2});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    await panel.submit();
+    panel.type("amount", "2,");
+    assert.equal(panel.get("ledger-cancel-pending").hidden, false);
+    assert.equal(panel.get("cancel-edit").hidden, true);
+    if (outcome === "empty month") panel.get("month").value = "";
+    if (receipt) await panel.app.month();
+    else await panel.get("ledger-cancel-pending").listeners.click();
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.get("amount").value, "2,");
+    assert.equal(panel.get("ledger-cancel-pending").hidden, true);
+    assert.equal(panel.get("cancel-edit").hidden, false);
+    assert.equal(panel.get("cancel-edit").textContent, "Descartar rascunho");
+    panel.discard();
+    assert.equal(panel.get("amount").value, "");
+    assert.equal(panel.creates(), 1);
+  });
+}
+
+for (const [field, value] of [["description", "Primeira "], ["amount", "1,0"]]) {
+  test("new entry draft retains raw " + field + " after retry and receipt", async () => {
+    const panel = await newEntryDraftPanel({lose:true});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    await panel.submit();
+    const operation = [...panel.storage.values()][0];
+    assert.ok(operation);
+    panel.type(field, value);
+    await panel.submit();
+    assert.equal([...panel.storage.values()][0], operation);
+    await panel.app.month();
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.get(field).value, value);
+    assert.equal(panel.get("cancel-edit").hidden, false);
+    assert.equal(panel.creates(), 2);
+  });
+
+  test("new entry draft retains raw " + field + " on a creation receipt", async () => {
+    const panel = await newEntryDraftPanel({lose:true});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    await panel.submit();
+    panel.type(field, value);
+    await panel.app.month();
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.get(field).value, value);
+    assert.equal(panel.get("cancel-edit").hidden, false);
+    assert.equal(panel.creates(), 1);
+  });
+}
+
 test("a saved entry cannot replace a different month explicitly chosen during submission", async () => {
   const {get, sent, storage, choose, confirm} = await delayedEntry();
   await choose("2027-01");
@@ -2852,7 +3150,9 @@ test("entry receipt cannot erase a replacement after explicit cancellation of ed
   panel.get("description").value = "Outro rascunho";
   await panel.recover();
   assert.equal(panel.get("description").value, "Outro rascunho");
-  assert.equal(panel.get("cancel-edit").hidden, true);
+  assert.equal(panel.get("add-heading").textContent, "Novo lançamento");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+  assert.equal(panel.get("cancel-edit").textContent, "Descartar rascunho");
 });
 
 test("entry receipt keeps an active edit when reopening the same or a different row", async () => {
@@ -2904,6 +3204,7 @@ test("editing sends the displayed revision and reloads the new month", async () 
     return new Promise(() => {});
   };
   const isolated = testContext({document: fakeDocument, fetch: fakeFetch, crypto: {randomUUID: () => "synthetic-key"}, URLSearchParams});
+  mockEntryDefaults(fakeDocument);
   const render = vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}'; renderTransactions`, isolated);
   render([{id: "synthetic-id", description: "Original", date: "2026-12-10", amountMinor: 1234,
     kind: "EXPENSE", status: "CONFIRMED", revision: 3},
@@ -2934,6 +3235,8 @@ test("editing sends the displayed revision and reloads the new month", async () 
   for (const id of ["description", "amount", "date", "kind"]) {
     assert.equal(fakeDocument.getElementById(id).disabled, false);
   }
+  assert.equal(fakeDocument.getElementById("description").value, "");
+  assert.equal(fakeDocument.getElementById("amount").value, "");
   secondRow.children[3].listeners.click();
   assert.equal(fakeDocument.getElementById("description").value, "Outro");
 });
