@@ -41,6 +41,8 @@ Para interromper a aplicação, use Ctrl+C no terminal do Java; `docker stop gas
 
 Para conferir o painel em uma instância de testes vazia, consulte o [exemplo de um mês](../README.md#exemplo-de-um-mês). A importação grava dados no banco escolhido para a aplicação.
 
+Para experimentar com dados fictícios em uma instância descartável sem Docker, veja a [prévia para Windows](../scripts/preview/LEIA-ME.md), com montagem manual e ensaio sintético do pacote.
+
 ## Mapa e cuidados
 `backend/src/main/java/.../domain`: regras financeiras; `ledger`: API e acesso ao banco com filtro de proprietário; `security`: sessão e CSRF; `resources/db/migration`: migrações Flyway imutáveis; `resources/static`: interface; `backend/src/test`: testes sintéticos. [INTEGRACOES.md](INTEGRACOES.md) registra pesquisa de provedores. Não confunda compra e pagamento de fatura; transferências próprias não são gastos; totais manuais não são saldo e não comprovam cobertura de contas. Nunca coloque credenciais bancárias, extratos ou informações reais em logs, fixtures ou Git.
 
