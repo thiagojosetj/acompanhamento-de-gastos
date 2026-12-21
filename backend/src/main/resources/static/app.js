@@ -171,6 +171,8 @@ function showLogin() {
   refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
   byId("csv-input").value = "";
+  byId("csv-file").value = "";
+  cancelCsvFileRead();
   byId("csv-preview").disabled = false;
   clearCsvPreview("");
   ledgerOwnerToken = null; ledgerExternalResolved = null; ledgerRefreshRequired = false; byId("ledger-cancel-pending").hidden = true;
@@ -2816,6 +2818,13 @@ async function deleteEntry(id, revision, button) {
 let csvPreview = null;
 let csvPreviewVersion = 0;
 let csvAttemptVersion = 0;
+let csvFileVersion = 0;
+let csvFileReading = false;
+
+function cancelCsvFileRead() {
+  csvFileVersion++;
+  csvFileReading = false;
+}
 
 function clearCsvPreview(message) {
   csvPreview = null;
@@ -2882,10 +2891,40 @@ async function canConfirmCsv(pending, body) {
 }
 
 byId("csv-input").addEventListener("input", () => {
+  cancelCsvFileRead();
   clearCsvPreview(byId("csv-preview").disabled ? "Aguarde o resultado do lote anterior." : "Confira uma nova prévia antes de importar.");
+});
+byId("csv-file").addEventListener("change", async () => {
+  const picker = byId("csv-file"), file = picker.files[0];
+  picker.value = "";
+  cancelCsvFileRead();
+  if (!file) return;
+  clearCsvPreview("Confira uma nova prévia antes de importar.");
+  const input = byId("csv-input");
+  if (input.value && !window.confirm("Substituir o conteúdo CSV atual pelo arquivo escolhido?")) return;
+  const session = sessionVersion, owner = ledgerOwnerToken, version = csvFileVersion, original = input.value;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken
+    && version === csvFileVersion && input.value === original;
+  csvFileReading = true;
+  byId("csv-message").textContent = "Lendo o arquivo localmente…";
+  try {
+    if (file.size > 65536) throw new Error();
+    const bytes = await file.arrayBuffer();
+    if (!current()) return;
+    if (bytes.byteLength > 65536) throw new Error();
+    const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes).replace(/\r\n/g, "\n");
+    if (text.includes("\r")) throw new Error();
+    input.value = text;
+    clearCsvPreview("Arquivo lido localmente. Confira o conteúdo e solicite uma prévia.");
+  } catch (error) {
+    if (current()) clearCsvPreview("Não foi possível carregar o arquivo. Verifique UTF-8, tamanho e quebras de linha.");
+  } finally {
+    if (version === csvFileVersion) csvFileReading = false;
+  }
 });
 byId("csv-preview").addEventListener("click", async () => {
   if (byId("csv-preview").disabled) return;
+  if (csvFileReading) { byId("csv-message").textContent = "Aguarde a leitura do arquivo local."; return; }
   clearCsvPreview("Validando prévia…");
   const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = csvPreviewVersion;
   const current = () => session === sessionVersion && owner === ledgerOwnerToken

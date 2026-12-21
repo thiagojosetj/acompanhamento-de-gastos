@@ -3279,16 +3279,96 @@ function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}
     if (url.endsWith("/cancel")) return {ok: true, status: 204};
     if (url.startsWith("/api/ledger-operations/") && extra.receipt) return {ok: true, json: async () => extra.receipt};
     return {ok: false, status: 503};
-  }, new Map(), {window: {addEventListener(type, callback) { if (type === "storage") listeners.push(callback); }}, ...extra});
+  }, new Map(), {window: {addEventListener(type, callback) { if (type === "storage") listeners.push(callback); }, confirm: () => true}, TextDecoder, ...extra});
   const field = id => document.getElementById("csv-" + id);
   const enter = text => { field("input").value = text; field("input").listeners.input(); };
   enter(csvBatch);
-  return {app, field, enter, writes, storage, sent, preview: () => field("preview").listeners.click(),
+  const choose = file => { field("file").files = [file]; return field("file").listeners.change(); };
+  return {app, field, enter, choose, writes, storage, sent, preview: () => field("preview").listeners.click(),
     apply: () => field("apply").listeners.click(), cancel: () => document.getElementById("ledger-cancel-pending").listeners.click(),
     notify: event => listeners.forEach(callback => callback(event))};
 }
 
 const csvKey = "gastos-ledger-operation:" + testOwnerToken;
+
+test("CSV file choice normalizes UTF-8 BOM and CRLF locally, invalidates preview and requires both explicit actions", async () => {
+  const {choose, field, sent, preview, apply, writes, storage} = csvPanel([csvFirst, csvSecond]);
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  const before = sent.length;
+  await choose(new Blob(["\uFEFF" + csvBatch.replace(/\n/g, "\r\n")]));
+  assert.equal(field("input").value, csvBatch);
+  assert.equal(field("file").value, "");
+  assert.equal(field("apply").disabled, true);
+  assert.equal(field("list").children.length, 0);
+  await apply();
+  assert.equal(sent.length, before);
+  assert.equal(storage.size, 0);
+  await preview();
+  assert.equal(field("apply").disabled, false);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV file replacement declined preserves text and pending attempt", async () => {
+  const {choose, field, preview, storage, sent} = csvPanel([csvFirst, csvSecond], undefined,
+    {window: {confirm: () => false, addEventListener() {}}});
+  storage.set(csvKey, await pendingCsv());
+  await preview();
+  const before = sent.length;
+  const pending = storage.get(csvKey);
+  await choose(new Blob(["other"]));
+  assert.equal(field("input").value, csvBatch);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(sent.length, before);
+  assert.equal(storage.get(csvKey), pending);
+});
+
+for (const [label, file] of [["oversized", new Blob(["x".repeat(65537)])],
+  ["malformed UTF-8", new Blob([Uint8Array.from([0xc3, 0x28])])],
+  ["isolated CR", new Blob(["a\rb"])],
+  ["read failure", {size: 1, arrayBuffer: async () => { throw new Error("secret name"); }}]]) {
+  test("CSV file rejects " + label + " preserving the original and clearing preview", async () => {
+    const {choose, field, preview, sent, storage} = csvPanel([csvFirst, csvSecond]);
+    await preview();
+    const before = sent.length;
+    await choose(file);
+    assert.equal(field("input").value, csvBatch);
+    assert.equal(field("apply").disabled, true);
+    assert.match(field("message").textContent, /Não foi possível carregar/);
+    assert.doesNotMatch(field("message").textContent, /secret name/);
+    assert.equal(sent.length, before);
+    assert.equal(storage.size, 0);
+  });
+}
+
+test("CSV file accepts exactly 65.536 bytes without trusting a file extension or submitting", async () => {
+  const {choose, field, sent} = csvPanel([csvFirst, csvSecond]);
+  const file = new Blob(["x".repeat(65536)], {type: "application/octet-stream"});
+  await choose(file);
+  assert.equal(field("input").value.length, 65536);
+  assert.equal(sent.length, 0);
+  assert.equal(field("apply").disabled, true);
+});
+
+for (const action of ["typing", "another file", "logout", "changed owner"]) test("CSV file discards delayed read after " + action, async () => {
+  let finish;
+  const {app, choose, enter, preview, field, sent} = csvPanel([csvFirst, csvSecond]);
+  const old = choose({size: 3, arrayBuffer: () => new Promise(resolve => { finish = resolve; })});
+  await preview();
+  assert.equal(sent.length, 0);
+  const expected = action === "typing" ? "typed" : action === "another file" ? "new" : action === "logout" ? "" : csvBatch;
+  if (action === "typing") enter(expected);
+  if (action === "another file") await choose(new Blob([expected]));
+  if (action === "logout") app.logout();
+  if (action === "changed owner") app.session("another-owner");
+  finish(new TextEncoder().encode("old").buffer);
+  await old;
+  assert.equal(field("input").value, expected);
+  assert.equal(field("apply").disabled, true);
+  assert.equal(sent.length, 0);
+});
+
 async function pendingCsv(id = "00000000-0000-4000-8000-000000000071") {
   const hash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({id, payload: csvBatch})));
   return "IMPORT:" + id + ":" + Buffer.from(hash).toString("hex");

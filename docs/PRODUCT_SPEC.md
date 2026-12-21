@@ -93,6 +93,8 @@ O cartão da visão geral resume as faturas manuais com vencimento no mês escol
 
 A importação usa o [formato CSV próprio](DATABASE.md#importação-manual-em-formato-próprio-v23). O limite é de 200 registros além do cabeçalho e 65.536 bytes no total. A prévia precisa corresponder a todas as linhas enviadas, na mesma ordem, com o estado de cada uma. Um conflito permite conferir os registros e impede a confirmação. Uma resposta incompleta ou divergente invalida a prévia inteira.
 
+A pessoa pode colar o conteúdo ou escolher um arquivo local. O arquivo é lido em UTF-8 estrito (BOM inicial removido e quebras CRLF convertidas para LF) e não é enviado até a solicitação explícita de prévia. Se houver texto, a substituição exige confirmação. Erro de leitura mantém o texto anterior. A escolha do arquivo invalida a prévia anterior, e digitar, escolher outro arquivo ou sair da sessão descarta leituras atrasadas. Tanto a prévia quanto a confirmação continuam explícitas, inclusive quando existe uma operação pendente.
+
 Ao confirmar, a pessoa ainda pode editar o texto. A tela identifica o resultado do lote anterior e exige nova prévia para o texto editado. Uma rejeição com cancelamento confirmado é definitiva. Se a resposta se perder, a pessoa pode atualizar o mês para consultar o recibo, reapresentar o conteúdo original ou cancelar a tentativa pendente. A nova prévia sozinha não envia outra gravação.
 
 A prévia vale apenas para a tentativa consultada. Uma repetição explícita usa a mesma chave e o mesmo conteúdo. Se a tentativa for confirmada, cancelada ou substituída, inclusive em outra aba, a tela descarta a prévia e orienta a próxima conferência sem apagar o texto. Antes de gravar, o aplicativo verifica novamente se a tentativa continua a mesma.
