@@ -1141,6 +1141,61 @@ function composedExpenses() {
   return {...view, values};
 }
 
+test("category details show only the exact category's expenses, purchases and active refunds in date order", async () => {
+  const {app, get, data} = composedExpenses();
+  data.transactions[0].categoryId = "parent";
+  data.transactions[0].description = "Compra da categoria principal";
+  data.transactions[1].categoryId = "child";
+  data.transactions[1].description = "<Café>";
+  data.refunds[0].categoryId = "child";
+  data.refunds[0].originalDescription = "Caderno";
+  data.expensesByCategory = [
+    {categoryId:"child", categoryName:"Filha", parentId:"parent", parentName:"Mãe", amountMinor:890},
+    {categoryId:"parent", categoryName:"Mãe", parentId:null, parentName:null, amountMinor:510}
+  ];
+  await app.month();
+  const [child, parent] = get("category-report-list").children;
+  const entries = child.children[2].children[1].children;
+  assert.equal(entries.length, 2);
+  assert.match(evolutionText(entries[0]), /01\/12\/2026.*Estorno.*Caderno.*- R\$ 1,20/);
+  assert.match(evolutionText(entries[1]), /17\/12\/2026.*Compra no cartão.*<Café>.*R\$ 10,10/);
+  assert.equal(parent.children[2].children[1].children.length, 1);
+  assert.match(evolutionText(parent), /Despesa.*Compra da categoria principal.*R\$ 5,10/);
+  get("filter-kind").value = "INCOME";
+  get("filter-kind").listeners.change();
+  assert.equal(get("category-report-list").children[0], child);
+  app.pending();
+  assert.equal(get("category-report-list").children.length, 0);
+});
+
+test("unassigned category detail reconciles refunds from earlier purchases and clears at logout", async () => {
+  const {app, get, data} = composedExpenses();
+  data.transactions = [];
+  data.refunds[0].categoryId = null;
+  data.expensesMinor = data.expensesByCategory[0].amountMinor = -120;
+  await app.month();
+  const list = get("category-report-list");
+  assert.match(evolutionText(list.children[0].children[2]), /Estorno.*Compra.*- R\$ 1,20/);
+  app.logout();
+  assert.equal(list.children.length, 0);
+});
+
+test("category details never display an incomplete or unreconciled list of movements", async () => {
+  for (const change of ["unknown", "duplicate", "missing", "mismatch"]) {
+    const {app, data, get} = composedExpenses();
+    data.refunds[0].categoryId = null;
+    if (change === "unknown") delete data.refunds[0].categoryId;
+    if (change === "duplicate") data.transactions[1].id = data.transactions[0].id;
+    if (change === "missing") delete data.refunds;
+    if (change === "mismatch") data.transactions[1].categoryId = "other";
+    await app.month();
+    const row = get("category-report-list").children[0];
+    assert.equal(row.children[1].textContent, "R$ 14,00");
+    assert.equal(row.children.length, 2);
+    assert.match(get("category-report-status").textContent, /Detalhes indisponíveis/);
+  }
+});
+
 test("expense composition reconciles direct and card spending with active refunds, independently of journal filters", async () => {
   const {app, get, values} = composedExpenses();
   await app.month();
