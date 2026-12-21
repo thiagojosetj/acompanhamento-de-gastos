@@ -597,6 +597,7 @@ function renderComposition({month, transactions, refunds, expensesMinor}) {
   byId("composition-net").textContent = formatBalance(expensesMinor);
   byId("composition-status").textContent = "";
   byId("composition-values").hidden = false;
+  return true;
 }
 
 function clearAccountReport(message) {
@@ -641,7 +642,52 @@ function validCategoryReference(entry) {
         && typeof entry.parentName === "string" && entry.parentName.trim());
 }
 
-function renderCategoryReport(groups, expensesMinor) {
+// Group only movements already checked against the monthly composition.
+function categoryMovements({transactions, refunds, expensesByCategory}) {
+  const groups = new Map();
+  function add(row, refund) {
+    const id = row.categoryId;
+    const description = refund ? row.originalDescription : row.description;
+    if ((id !== null && (typeof id !== "string" || !id.trim()))
+        || typeof description !== "string" || !description.trim()) return false;
+    if (!groups.has(id)) groups.set(id, {total: 0n, entries: []});
+    const group = groups.get(id);
+    const amount = refund ? -row.amountMinor : row.amountMinor;
+    group.total += BigInt(amount);
+    group.entries.push({date: row.date, description, amount, type: refund ? "Estorno" : kinds[row.kind]});
+    return true;
+  }
+  for (const row of transactions) {
+    if ((row.kind === "EXPENSE" || row.kind === "CARD_PURCHASE") && !add(row, false)) return null;
+  }
+  for (const row of refunds) if (!row.voided && !add(row, true)) return null;
+  // The report omits categories where purchases and refunds exactly cancel out.
+  for (const [id, group] of groups) if (group.total === 0n) groups.delete(id);
+  if (groups.size !== expensesByCategory.length || expensesByCategory.some(group =>
+    groups.get(group.categoryId)?.total !== BigInt(group.amountMinor))) return null;
+  return groups;
+}
+
+function categoryDetails(entries, name) {
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = entries.length === 1 ? "Ver 1 movimento" : `Ver ${entries.length} movimentos`;
+  summary.setAttribute("aria-label", summary.textContent + " em " + name);
+  const list = document.createElement("ul");
+  for (const entry of entries.sort((a, b) => a.date.localeCompare(b.date))) {
+    const item = document.createElement("li");
+    const description = document.createElement("span");
+    description.textContent = `${entry.date.split("-").reverse().join("/")} · ${entry.type} · ${entry.description}`;
+    const amount = document.createElement("strong");
+    amount.textContent = formatBalance(entry.amount);
+    item.append(description, amount);
+    list.append(item);
+  }
+  details.append(summary, list);
+  return details;
+}
+
+function renderCategoryReport(groups, expensesMinor, movements) {
   if (!Array.isArray(groups)) throw new Error("Relatório de categorias inválido.");
   const seen = new Set();
   let total = 0n;
@@ -658,12 +704,14 @@ function renderCategoryReport(groups, expensesMinor) {
     label.textContent = group.categoryId === null ? "Não categorizado" : categoryPath(group.categoryName, group.parentName);
     const value = document.createElement("strong"); value.textContent = formatBalance(group.amountMinor);
     row.append(label, value);
+    if (movements) row.append(categoryDetails(movements.get(group.categoryId).entries, label.textContent));
     return row;
   });
   if (total !== BigInt(expensesMinor)) throw new Error("Relatório de categorias não corresponde ao total do mês.");
   byId("category-report-list").replaceChildren(...nodes);
   byId("category-report-empty").hidden = groups.length !== 0;
-  byId("category-report-status").textContent = "";
+  byId("category-report-status").textContent = groups.length && !movements
+    ? "Detalhes indisponíveis. Atualize o mês para conferir os movimentos." : "";
 }
 
 function markCategoryReportUncertain() {
@@ -810,12 +858,12 @@ async function saveBudget(month, categoryId, amountMinor, revision) {
   }
 }
 
-function renderMonthlyCategories(data, month) {
+function renderMonthlyCategories(data, month, reconciled) {
   if (pendingCategoryAssignments.size || pendingParents.size || pendingCategoryMutations.size || pendingLedgerMutations.size) {
     return markCategoryReportUncertain();
   }
   try {
-    renderCategoryReport(data.expensesByCategory, data.expensesMinor);
+    renderCategoryReport(data.expensesByCategory, data.expensesMinor, reconciled ? categoryMovements(data) : null);
   } catch (error) {
     return markCategoryReportUncertain();
   }
@@ -1004,7 +1052,8 @@ async function loadMonth() {
     } else {
       renderAccountReport(data.expensesByAccount, data.expensesMinor);
     }
-    renderMonthlyCategories(data, month);
+    const reconciled = renderComposition(data);
+    renderMonthlyCategories(data, month, reconciled);
     if (!Array.isArray(data.transactions)) throw new Error("Resposta de lançamentos inválida.");
     monthTransactions = data.transactions;
     renderTransactions(monthTransactions);
@@ -1025,7 +1074,6 @@ async function loadMonth() {
     loadTransfers();
     if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
     else clearRefunds("Estornos indisponíveis. Atualize o mês.");
-    renderComposition(data);
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();

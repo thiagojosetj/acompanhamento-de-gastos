@@ -47,6 +47,12 @@ A lista de cada parcela mostra apenas compras de cartão do mês selecionado com
 
 Sem eventos aplicáveis, a tela indica que não há registros. Uma compensação exata mantém as parcelas visíveis e mostra o total zero. O cálculo usa centavos inteiros e só aparece quando os registros do período conferem com o total do mês. Se a composição não puder ser conferida, o painel informa a indisponibilidade.
 
+### Movimentos por categoria
+
+Em **Gastos por categoria**, cada grupo com valor líquido diferente de zero abre a lista dos movimentos que formam o total. As despesas e compras entram pela data do lançamento e os estornos ativos pela própria data, inclusive quando a compra ocorreu em outro mês. A categoria principal e suas subcategorias ficam separadas. Registros sem categoria formam outro grupo.
+
+O painel confere os centavos de cada grupo e o total do mês antes de exibir os detalhes. Se faltar a identificação de categoria ou houver divergência, exibe o aviso de indisponibilidade e preserva o resumo válido. A abertura é local e independe dos filtros do diário.
+
 ### Gasto líquido por conta
 
 O painel mostra quanto cada conta ou carteira contribui para o gasto líquido mensal. Despesas e compras sem conta aparecem em um grupo próprio. Estornos ativos reduzem o grupo do lançamento original no mês do estorno. Um total de zero indica compensação entre registros, enquanto uma lista vazia indica ausência de gastos e estornos ativos. A [regra de cálculo](DATABASE.md#gastos-líquidos-por-conta-e-carteira) é independente dos filtros e dos saldos informados.

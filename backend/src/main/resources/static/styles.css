@@ -55,6 +55,14 @@
 .category-item{flex-wrap:wrap}.category-item select{max-width:100%;min-width:0;border:1px solid #e0e8e0;border-radius:7px;background:white;color:#4c5d52;padding:6px;font-size:12px}
 .category-report{margin:0 0 18px}.category-report h2{font-size:20px}.category-report p{color:var(--secondary-text);font-size:12px;line-height:1.5;margin-top:8px}.category-report-item{display:flex;gap:12px;justify-content:space-between;padding:10px 0;border-top:1px solid #f0f2ee;font-size:13px}.category-report-item span{overflow-wrap:anywhere}.category-report-item strong{white-space:nowrap}
 #account-report-list .category-report-item { flex-wrap: wrap; gap: 5px 16px; }
+#category-report-list .category-report-item { flex-wrap: wrap; gap: 4px 12px; }
+#category-report-list details { flex-basis: 100%; min-width: 0; }
+#category-report-list summary { width: fit-content; padding: 9px 0; color: var(--green-text); font-weight: 650; cursor: pointer; }
+#category-report-list summary:focus-visible { outline: 3px solid var(--green-text); outline-offset: 2px; }
+#category-report-list ul { padding: 4px 12px; border-radius: 10px; background: #f5f8f5; }
+#category-report-list ul li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 10px 0; font-size: 12px; }
+#category-report-list ul li + li { border-top: 1px solid #dce6de; }
+#category-report-list strong { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 #account-report-list strong { margin-left: auto; font-variant-numeric: tabular-nums; }
 #expense-composition {
   margin-top: 16px; padding: 0 18px; border: 1px solid #dce6de; border-radius: 14px; background: white;
