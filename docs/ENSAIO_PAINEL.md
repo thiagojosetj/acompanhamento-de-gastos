@@ -28,8 +28,6 @@ A pasta temporária de módulos pode ser reutilizada. O programa não solicita n
 
 ## O que é conferido
 
-O aviso da visão geral mostra o excesso do orçamento e leva ao filtro das categorias acima do limite. O ensaio verifica o foco no filtro, a largura de 320 px e a remoção do aviso enquanto há uma alteração sem confirmação.
-
 - Na edição de um lançamento do CSV de exemplo, o navegador perde a resposta após a gravação. A revisão confirmada permite gravar uma nova descrição. Reabrir a linha durante a edição mantém o rascunho. O teste confere o número de lançamentos e o gasto do mês.
 - Em 360 px, dois titulares fictícios ficam separados. A navegação por teclado exibe o foco no mês. O teste usa filtros individuais e combinados de texto, tipo, conta e categoria, inclusive nomes com barras e lançamentos sem vínculo.
 - Em 320 px, alterar a formatação do valor de uma meta já confirmada deve manter uma única meta na lista. O teste atrasa a confirmação de uma edição enquanto a pessoa troca o nome e apaga temporariamente o alvo. A edição seguinte precisa gravar o novo valor. Um conflito simulado seguido de cancelamento confirmado mantém os campos para conferência.
@@ -44,6 +42,10 @@ O aviso da visão geral mostra o excesso do orçamento e leva ao filtro das cate
 Para conferir também a criação de lançamentos, o ensaio em 320 px preenche um rascunho com um valor parcial, tenta editar uma linha, descarta o rascunho e cancela a edição. A quantidade de lançamentos e o total do mês devem continuar iguais.
 
 Em seguida, o ensaio interrompe a resposta de uma criação que o servidor já gravou. Outra aba confere o recibo. A primeira digita novamente o mesmo valor e atualiza o mês. As duas consultas devem retornar o recibo, a primeira aba deve conservar os campos e o descarte deve encerrar o rascunho com um único envio no total.
+
+### Aviso de orçamento
+
+O aviso da visão geral mostra o excesso do orçamento e leva ao filtro das categorias acima do limite. O ensaio verifica o foco no filtro, a largura de 320 px e a remoção do aviso enquanto há uma alteração sem confirmação.
 
 ## Isolamento e limites
 
