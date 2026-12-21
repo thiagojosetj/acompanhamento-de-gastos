@@ -1694,6 +1694,7 @@ test("lost transaction writes hide reports despite an older pending month read",
       if (url.startsWith("/api/ledger-operations/" ) && !options.method) return {ok: false, status: 404};
       if (options.method === (method === "POST" ? "POST" : "PUT")) return new Promise((resolve, reject) => { failWrite = reject; });
       if (url === "/api/categories" || url === "/api/accounts") return {ok: true, json: async () => []};
+      if (!url.startsWith("/api/transactions?")) return new Promise(() => {});
       monthCalls++;
       return monthCalls === 1 ? {ok: true, json: async () => monthData()} : new Promise((resolve) => { finishMonth = resolve; });
     };
@@ -1711,8 +1712,9 @@ test("lost transaction writes hide reports despite an older pending month read",
     }
     const pendingWrite = method === "DELETE" ? row.children[4].listeners.click()
       : fakeDocument.getElementById("transaction-form").listeners.submit({preventDefault() {}});
-    for (let attempts = 0; !failWrite && attempts < 100; attempts++) await new Promise((resolve) => setImmediate(resolve));
+    await waitForTestCallback(() => failWrite);
     const pendingRead = reload();
+    await waitForTestCallback(() => finishMonth);
     failWrite(new Error("synthetic lost response"));
     await pendingWrite;
     finishMonth({ok: true, json: async () => monthData()});
@@ -3457,7 +3459,7 @@ test("editing sends the displayed revision and reloads the new month", async () 
   fakeDocument.getElementById("date").value = "2026-11-10";
   fakeDocument.getElementById("description").value = "Alterado";
   fakeDocument.getElementById("transaction-form").listeners.submit({preventDefault() {}});
-  for (let attempts = 0; !finishPut && attempts < 100; attempts++) await new Promise((resolve) => setImmediate(resolve));
+  await waitForTestCallback(() => finishPut);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "/api/ledger-operations/synthetic-key");
   assert.deepEqual(requests[0].body, {action: "EDIT", targetId: "synthetic-id", revision: 3, date: "2026-11-10", description: "Alterado", amountMinor: 1234, kind: "EXPENSE"});

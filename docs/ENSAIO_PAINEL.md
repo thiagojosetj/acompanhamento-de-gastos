@@ -4,6 +4,8 @@ O [ensaio local](../scripts/panel/verify.py) usa o JAR de produção gerado por 
 
 ## Como executar
 
+Os testes de gravação em `backend/src/test/js/amount.test.cjs` aguardam a chegada da requisição simulada antes de responder ou provocar uma falha. O caso de resposta perdida verifica também se a consulta mensal concorrente já começou. Para executar só esses dois casos, use `node --test --test-name-pattern="lost transaction writes hide reports|editing sends the displayed revision" backend/src/test/js/amount.test.cjs`.
+
 1. Na raiz da cópia de desenvolvimento, execute `pwsh -NoProfile -File scripts/verify.ps1` para montar o JAR e ter a imagem `postgres:17-alpine` no Docker local.
 2. Disponibilize o módulo Node.js `playwright` para os scripts. No Windows, o ensaio usa o Microsoft Edge instalado. Em outros sistemas, usa o Chromium do Playwright. A verificação desta versão foi feita no Windows com Edge.
 3. Na mesma janela, execute `python scripts/panel/verify.py`. A saída informa em qual etapa a execução parou. O sucesso retorna código zero após a confirmação da limpeza.
