@@ -59,6 +59,8 @@ Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima,
 
 Cada limite vale para os gastos diretos da categoria. Subcategorias são comparadas separadamente. Um limite de zero é atingido quando o gasto líquido é zero. Se os estornos superarem os gastos, a categoria fica abaixo de qualquer limite definido. A diferença é matemática e não representa saldo disponível. Um limite removido deixa a categoria sem limite.
 
+Na visão geral, o aviso de orçamento aparece quando há categorias acima do limite ou exatamente no limite. Ele informa as duas contagens e a soma dos excessos das categorias acima do limite, calculada em centavos inteiros. As sobras de outras categorias e os gastos negativos não reduzem esse excesso. Os atalhos aplicam o filtro correspondente no orçamento do mês e levam o foco ao botão daquele filtro. O aviso desaparece sem situações a sinalizar ou quando os dados ficam indisponíveis, inclusive ao mudar o mês, sair ou aguardar uma operação. A indicação não altera o orçamento, nem entrega notificações externas.
+
 Quando nenhuma categoria corresponde ao filtro, a tela oferece a volta à lista completa. Se não houver categorias cadastradas, a tela orienta a criar uma. Mudar o mês, sair, iniciar uma operação de orçamento ou receber dados incompatíveis retira as comparações e ações anteriores. Uma inconsistência restrita ao orçamento preserva o diário e os outros resumos válidos.
 
 Se o servidor rejeitar uma alteração de limite e confirmar o cancelamento, a tela consulta de novo o mês selecionado. Quando a resposta continua incerta, o painel mantém os valores ocultos e indica como recuperar a operação.
