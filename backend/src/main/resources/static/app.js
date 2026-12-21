@@ -293,8 +293,11 @@ function pendingEntryCreation() {
 
 function updateEntryCancel() {
   const button = byId("cancel-edit");
+  const draft = !editingEntry && hasEntryDraft();
+  byId("entry-shortcut").textContent = editingEntry ? "Continuar edição"
+    : draft ? "Continuar rascunho" : "Adicionar lançamento";
   button.textContent = editingEntry ? "Cancelar edição" : "Descartar rascunho";
-  button.hidden = !editingEntry && (!hasEntryDraft() || pendingEntryCreation());
+  button.hidden = !editingEntry && (!draft || pendingEntryCreation());
   button.disabled = submissionInProgress;
 }
 
@@ -307,6 +310,7 @@ entryForm.addEventListener("change", updateEntryCancel);
 
 function resetEdit() {
   editingEntry = null;
+  byId("entry-shortcut").textContent = "Adicionar lançamento";
   byId("submit-entry").textContent = "Adicionar lançamento";
   byId("cancel-edit").hidden = true;
   byId("add-heading").textContent = "Novo lançamento";
