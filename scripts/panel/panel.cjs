@@ -554,6 +554,32 @@ async function checkRecurrenceDraft(page) {
   await page.fill("#recurrence-name", "Rascunho antes da saída");
 }
 
+async function checkInstallationAssets(page) {
+  const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute("href");
+  assert.equal(manifestUrl, "/manifest.webmanifest");
+  const session = await page.context().newCDPSession(page);
+  try {
+    const response = await session.send("Page.getAppManifest");
+    assert.equal(response.url, host + manifestUrl);
+    assert.deepEqual(response.errors, []);
+    const manifest = JSON.parse(response.data);
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.display, "standalone");
+    for (const icon of manifest.icons) {
+      assert.equal(new URL(icon.src, host).origin, host);
+      const dimensions = await page.evaluate(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return image.naturalWidth + "x" + image.naturalHeight;
+      }, icon.src);
+      assert.equal(dimensions, icon.sizes);
+    }
+  } finally {
+    await session.detach();
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -574,6 +600,7 @@ async function run() {
       return route.abort();
     });
     await page.goto(host);
+    await checkInstallationAssets(page);
     await page.fill("#username", "qa-ui");
     await page.fill("#password", password);
     await page.press("#password", "Enter");

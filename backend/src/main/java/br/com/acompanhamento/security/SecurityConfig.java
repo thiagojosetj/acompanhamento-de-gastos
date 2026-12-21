@@ -39,6 +39,8 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(auth -> auth
                     .requestMatchers(HttpMethod.GET, "/", "/index.html", "/app.js", "/styles.css", "/favicon.ico", "/api/csrf").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/manifest.webmanifest", "/clara-192.png", "/clara-512.png",
+                            "/clara-maskable-512.png").permitAll()
                     .requestMatchers("/login", "/logout").permitAll()
                     .anyRequest().authenticated())
                 .csrf(Customizer.withDefaults())

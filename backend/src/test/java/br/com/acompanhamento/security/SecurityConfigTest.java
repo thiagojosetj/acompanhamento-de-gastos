@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.Map;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,6 +57,15 @@ class SecurityConfigTest {
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(header().exists("Content-Security-Policy"));
         mvc.perform(get("/api/private")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void installationAssetPermissionsAreLimitedToGet() throws Exception {
+        for (String path : List.of("/manifest.webmanifest", "/clara-192.png", "/clara-512.png",
+                "/clara-maskable-512.png")) {
+            mvc.perform(head(path)).andExpect(status().isUnauthorized());
+            mvc.perform(post(path).with(csrf())).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

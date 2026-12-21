@@ -31,9 +31,10 @@ O [guia de entrada](../README.md) apresenta um exemplo com dados fictícios. O [
 | Cartões | Compras, estornos, parcelas previstas, faturas, vencimentos e vínculos de pagamento | Previsão e vencimento não confirmam o pagamento |
 | Planejamento | Limites por categoria, filtros por situação, metas e recorrências mensais | Sem entrega de notificações externas |
 | Importação | Prévia, conflitos e confirmação do CSV próprio | Formatos de bancos e conexões reais continuam fora do fluxo |
+| Instalação web | Manifesto, ícones e indicação do modo de janela independente | Instalação e abertura a conferir em navegadores e aparelhos reais. Requer acesso ao servidor |
 | Validação | Portão local, CI de PRs e revisão de capturas fictícias em ensaio isolado | Restauração pessoal e HTTPS privado no celular dependem do titular |
 
-Continuam em aberto a instalação como PWA, o modo offline, a sincronização, o suporte a múltiplos usuários e a hospedagem. A pesquisa de cobertura e condições está em [INTEGRACOES.md](INTEGRACOES.md). Antes de usar dados reais, reveja recuperação, retenção, proteção do dispositivo e segurança.
+Continuam em aberto a validação da instalação como PWA, o modo offline, a sincronização, o suporte a múltiplos usuários e a hospedagem. A preparação de instalação não inclui service worker ou cache offline. A pesquisa de cobertura e condições está em [INTEGRACOES.md](INTEGRACOES.md). Antes de usar dados reais, reveja recuperação, retenção, proteção do dispositivo e segurança.
 
 ## Preparação de proteção e integração
 Backup criptografado com teste de restauração sintético; acesso privado Tailscale Serve preparado, não instalado nem validado em dispositivo real; cliente Pluggy experimental em sandbox, ainda sem integração na aplicação. Não interpretar esses preparativos como backup real agendado, hospedagem na nuvem, acesso remoto já operacional ou integração bancária de produção. Ver docs/BACKUP.md, ACESSO_REMOTO.md e PLUGGY.md.
