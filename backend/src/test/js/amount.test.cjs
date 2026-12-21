@@ -2042,6 +2042,26 @@ for (const [field, value] of [["description","Rascunho"], ["amount","1,"], ["kin
   });
 }
 
+test("the overview shortcut names the active entry form without discarding or submitting it", async () => {
+  const panel = await newEntryDraftPanel();
+  const shortcut = panel.get("entry-shortcut");
+  assert.equal(shortcut.textContent, "Adicionar lançamento");
+  panel.type("amount", "1,");
+  assert.equal(shortcut.textContent, "Continuar rascunho");
+  panel.edit();
+  assert.equal(panel.get("amount").value, "1,");
+  assert.equal(shortcut.textContent, "Continuar rascunho");
+  panel.discard();
+  assert.equal(shortcut.textContent, "Adicionar lançamento");
+  panel.edit();
+  assert.equal(shortcut.textContent, "Continuar edição");
+  panel.type("description", "Texto diferente");
+  assert.equal(shortcut.textContent, "Continuar edição");
+  panel.discard();
+  assert.equal(shortcut.textContent, "Adicionar lançamento");
+  assert.equal(panel.creates(), 0);
+});
+
 test("new entry draft updates discard when another tab starts and resolves a creation", async () => {
   const panel = await newEntryDraftPanel();
   panel.type("description", "Outra compra");

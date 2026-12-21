@@ -102,6 +102,11 @@ async function checkNewEntryDraft(page) {
     if (id === "kind") await page.selectOption("#kind", value);
     else await page.fill("#" + id, value);
   }
+  const home = page.getByRole("link", { name: "Clara, início", exact: true });
+  await home.click();
+  await expectValue(page, "#entry-shortcut", "Continuar rascunho");
+  await page.click("#entry-shortcut");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "description");
   await edit.click();
   await expectText(page, "#form-message", "rascunho");
   for (const [id, value] of Object.entries(draft)) assert.equal(await page.inputValue("#" + id), value);
@@ -114,8 +119,13 @@ async function checkNewEntryDraft(page) {
   assert.equal(await page.inputValue("#kind"), "EXPENSE");
   await edit.click();
   assert.equal(await page.inputValue("#description"), "Caderno");
+  await home.click();
+  await expectValue(page, "#entry-shortcut", "Continuar edição");
+  await page.click("#entry-shortcut");
+  assert.equal(await page.inputValue("#description"), "Caderno");
   await expectValue(page, "#cancel-edit", "Cancelar edição");
   await page.click("#cancel-edit");
+  await expectValue(page, "#entry-shortcut", "Adicionar lançamento");
   assert.equal(await page.locator("#transaction-list > li").count(), 5);
   await expectValue(page, "#expenses", "R$ 47,50");
 }
