@@ -160,6 +160,9 @@ async function checkFilters(page) {
 
   await page.selectOption("#filter-kind", "EXPENSE");
   assert.equal(await rows.count(), 2);
+  await expectValue(page, "#filter-spending", "R$ 55,00");
+  await expectValue(page, "#filter-income", "—");
+  await checkWidth(page);
   await page.selectOption("#filter-category", "20000000-0000-0000-0000-000000000001");
   assert.equal(await rows.count(), 1);
   await page.click("#clear-filters");
@@ -177,12 +180,16 @@ async function checkFilters(page) {
   await page.selectOption("#filter-category", "20000000-0000-0000-0000-000000000001");
   assert.equal(await rows.count(), 1);
   assert.match(await rows.first().innerText(), /Café/);
+  await expectValue(page, "#filter-spending", "R$ 45,00");
   await expectValue(page, "#expenses", "R$ 75,00");
   await page.click("#clear-filters");
+  assert.ok(await page.isHidden("#filter-summary"));
   assert.equal(await rows.count(), 5);
   await page.selectOption("#filter-account", "none");
   await page.selectOption("#filter-category", "none");
   assert.equal(await rows.count(), 3);
+  await expectValue(page, "#filter-spending", "R$ 10,00");
+  await expectValue(page, "#filter-income", "R$ 100,00");
 }
 
 async function checkCategoryReceipt(page) {

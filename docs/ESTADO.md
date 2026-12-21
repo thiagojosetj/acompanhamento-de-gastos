@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Subtotais da seleção no diário em 21/12/2026
+
+A base desta entrega é a `main` em `07597ea`, com o [PR #25](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/25) integrado. A branch `codex/subtotais-do-diario` mostra quanto somam as compras e despesas e quanto somam as receitas dos lançamentos filtrados. O resumo desaparece ao limpar a seleção, trocar o mês, sair ou aguardar a confirmação de uma operação. A especificação descreve os valores excluídos.
+
+O portão local usou PostgreSQL 17 descartável no próprio computador. O Docker local estava indisponível. O teste de backup em contêiner fica a cargo da CI. Os quatro novos testes falharam na base e passaram com o ajuste. O ensaio do painel no Edge conferiu também os subtotais em uma sessão isolada. Os detalhes do build e das mutações acompanham o commit e o PR.
+
+Continuam pendentes a conferência da restauração pessoal e o acesso pelo celular. A fila e a agenda permanecem desativadas.
+
 ## Conferência dos relatórios do portão local em 20/12/2026
 
 O [PR #24](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/24) entrou na `main` em [`0f1684e`](https://github.com/thiagojosetj/acompanhamento-de-gastos/commit/0f1684e9d635ac82860e1545a19f4c3d1f0e955b). Dois agentes aprovaram `44b809b` e a [CI](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/50669785142/attempts/1) passou na primeira tentativa. Os pais e a árvore do merge conferiram. Na revalidação da GAST-50, o comando `pwsh -NoProfile -File scripts/verify.ps1` passou com 504 testes Java e 336 JavaScript, sem falhas nem pulos, 15 verificações de prontidão e três testes de backup sintético. PMD e build passaram. As 407 entradas do JAR excluem a demonstração. Das 2.017 mutações do PIT, 1.852 foram detectadas, 130 sobreviveram e 34 ficaram sem cobertura. Uma mutação excedeu o tempo. O ensaio em duas abas com `python -B scripts/panel/verify.py` passou no Edge, incluindo saída e remoção do banco descartável. A releitura do Jira confirmou a conclusão. A mutação que excedeu o tempo estava em `IdempotentCaptureRepository`. O novo verificador também leu esse resultado separadamente.

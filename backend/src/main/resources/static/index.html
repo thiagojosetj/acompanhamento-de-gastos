@@ -286,6 +286,14 @@
               <button type="button" class="text-button" id="clear-filters">Limpar filtros</button>
             </div>
           </div>
+          <div id="filter-summary" role="status" aria-atomic="true" hidden>
+            <strong>Subtotais da seleção</strong>
+            <dl>
+              <div><dt>Despesas e compras</dt><dd id="filter-spending"></dd></div>
+              <div><dt>Receitas</dt><dd id="filter-income"></dd></div>
+            </dl>
+            <p id="filter-note"></p>
+          </div>
           <div id="loading" class="empty-state">Carregando lançamentos…</div>
           <div id="empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">↗</span><strong>Nenhum lançamento nesta lista</strong><p>Os estornos do mês aparecem na seção separada acima.</p></div>
           <div id="no-matches" class="empty-state" hidden>Nenhum lançamento corresponde aos filtros.</div>

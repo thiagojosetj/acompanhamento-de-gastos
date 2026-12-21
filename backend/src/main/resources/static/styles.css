@@ -30,6 +30,10 @@
 .filter-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .filter-actions p { color: #50695b; font-size: 12px; line-height: 1.5; }
 #clear-filters { padding: 10px 0; color: #286345; }
+#filter-summary { margin-top: 8px; border-radius: 10px; background: #eef5ef; padding: 14px 16px; color: #334c3c; font-size: 13px; }
+#filter-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 10px; margin: 12px 0; }
+#filter-summary dd { margin: 3px 0 0; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#filter-summary p, #filter-summary dt { color: #455f51; font-size: 12px; line-height: 1.5; }
 @container (max-width: 530px) {
   .transaction-item { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .transaction-icon { display: none; }

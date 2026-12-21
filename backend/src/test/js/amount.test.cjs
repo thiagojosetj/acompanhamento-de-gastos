@@ -2448,8 +2448,83 @@ function monthlyFilters() {
   get("month").value = "2026-12";
   const refresh = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
   const choose = (id, value) => { get(id).value = value; get(id).listeners.change(); };
-  return {app, get, choose, refresh, catalog};
+  return {app, get, choose, refresh, catalog, rows};
 }
+
+test("filtered subtotals separate purchases and expenses from income without changing the month", async () => {
+  const {get, choose, refresh, rows} = monthlyFilters();
+  rows[0].kind = "CARD_PURCHASE";
+  await refresh();
+  assert.equal(get("filter-summary").hidden, true);
+  choose("filter-category", "c");
+  assert.equal(get("filter-summary").hidden, false);
+  assert.equal(get("filter-spending").textContent, "R$ 3,00");
+  assert.equal(get("filter-income").textContent, "R$ 1,00");
+  choose("filter-account", "a");
+  assert.equal(get("filter-spending").textContent, "R$ 2,00");
+  get("search-transactions").value = "cafe";
+  get("search-transactions").listeners.input();
+  assert.equal(get("filter-spending").textContent, "R$ 1,00");
+  choose("filter-kind", "INCOME");
+  assert.equal(get("filter-spending").textContent, "—");
+  assert.equal(get("filter-income").textContent, "R$ 1,00");
+  assert.equal(get("expenses").textContent, "R$ 5,00");
+  assert.equal(get("income").textContent, "R$ 1,00");
+});
+
+test("filtered subtotals keep exact cents, exclude neutral movements and explain empty selections", async () => {
+  const {get, choose, refresh, rows} = monthlyFilters();
+  rows[0].amountMinor = rows[1].amountMinor = Number.MAX_SAFE_INTEGER;
+  rows[2].kind = "OWN_TRANSFER";
+  rows[3].kind = "INVOICE_PAYMENT";
+  rows[4].kind = "INVESTMENT_MOVEMENT";
+  await refresh();
+  get("search-transactions").value = "cafe";
+  get("search-transactions").listeners.input();
+  assert.equal(get("filter-spending").textContent, "R$ 180.143.985.094.819,82");
+  assert.equal(get("filter-income").textContent, "—");
+  get("search-transactions").value = "";
+  for (const kind of ["OWN_TRANSFER", "INVOICE_PAYMENT", "INVESTMENT_MOVEMENT"]) {
+    choose("filter-kind", kind);
+    assert.equal(get("filter-summary").hidden, false);
+    assert.match(get("filter-note").textContent, /não entram/);
+    assert.equal(get("filter-spending").textContent, "—");
+    assert.equal(get("filter-income").textContent, "—");
+  }
+  choose("filter-kind", "INCOME");
+  assert.equal(get("filter-summary").hidden, true);
+  assert.equal(get("no-matches").hidden, false);
+});
+
+test("filtered subtotals clear on reset, pending writes, month changes and logout", async () => {
+  for (const action of ["reset", "pending", "month", "logout"]) {
+    const {app, get, choose, refresh} = monthlyFilters();
+    await refresh();
+    choose("filter-kind", "EXPENSE");
+    assert.equal(get("filter-spending").textContent, "R$ 5,00");
+    if (action === "reset") get("clear-filters").listeners.click();
+    else if (action === "month") { get("month").value = "2027-01"; get("month").listeners.input(); }
+    else app[action]();
+    assert.equal(get("filter-summary").hidden, true);
+    for (const key of ["spending", "income", "note"]) assert.equal(get("filter-" + key).textContent, "");
+  }
+});
+
+test("filtered subtotals reject unconfirmed and duplicate rows instead of displaying partial sums", async () => {
+  for (const invalid of [{status: "PENDING"}, {id: "1"}, {amountMinor: 0}]) {
+    const {get, choose, refresh, rows} = monthlyFilters();
+    Object.assign(rows[0], invalid);
+    await refresh();
+    choose("filter-kind", "EXPENSE");
+    if (invalid.status) {
+      assert.equal(get("filter-summary").hidden, true);
+      assert.equal(get("transaction-list").children.length, 0);
+    } else {
+      assert.match(get("filter-note").textContent, /indisponíveis/);
+      assert.equal(get("filter-spending").textContent, "—");
+    }
+  }
+});
 
 test("category and child names containing slashes or quotes cannot collapse into one option", async () => {
   const {get, choose, refresh, catalog} = monthlyFilters();

@@ -236,6 +236,7 @@ function showLogin() {
   byId("category-message").textContent = "";
   byId("categories-status").textContent = "";
   monthTransactions = null;
+  clearFilterSummary();
   byId("month").value = localDate().slice(0, 7);
   filterMonth = null;
   clearTransactionFilters();
@@ -514,6 +515,33 @@ function searchableDescription(text) {
   return text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
+function clearFilterSummary() {
+  byId("filter-summary").hidden = true;
+  for (const id of ["filter-spending", "filter-income", "filter-note"]) byId(id).textContent = "";
+}
+
+function renderFilterSummary(items) {
+  const ids = new Set();
+  let spending = 0n, income = 0n;
+  for (const item of items) {
+    const id = String(item.id);
+    if (!id.trim() || ids.has(id) || item.amountMinor < 1 || !validBalanceDate(item.date)
+        || item.date.slice(0, 7) !== filterMonth) {
+      byId("filter-spending").textContent = byId("filter-income").textContent = "—";
+      byId("filter-note").textContent = "Subtotais indisponíveis. Atualize o mês para conferir os lançamentos.";
+      byId("filter-summary").hidden = false;
+      return;
+    }
+    ids.add(id);
+    if (item.kind === "EXPENSE" || item.kind === "CARD_PURCHASE") spending += BigInt(item.amountMinor);
+    if (item.kind === "INCOME") income += BigInt(item.amountMinor);
+  }
+  byId("filter-spending").textContent = spending ? formatBigCents(spending) : "—";
+  byId("filter-income").textContent = income ? formatBigCents(income) : "—";
+  byId("filter-note").textContent = "Estornos, transferências, pagamentos de fatura e investimentos não entram nos subtotais.";
+  byId("filter-summary").hidden = false;
+}
+
 function applyTransactionFilters() {
   if (monthTransactions === null) return;
   const query = searchableDescription(byId("search-transactions").value.trim());
@@ -527,6 +555,8 @@ function applyTransactionFilters() {
     && (!category || (!uncertainCategories.has(String(item.id)) && matches(category, item.categoryId)))
   );
   renderTransactions(filtered);
+  if (filtered.length && (query || kind || account || category) && !suspendedFilters.size) renderFilterSummary(filtered);
+  else clearFilterSummary();
 }
 
 function clearComposition(message) {
@@ -822,6 +852,7 @@ function clearMonth(message, dueCount = "A confirmar") {
   byId("recurrence-list").replaceChildren();
   byId("recurrence-status").textContent = message ?? "Carregando previsões…";
   monthTransactions = null;
+  clearFilterSummary();
   if (filterMonth !== month) {
     filterMonth = month;
     clearTransactionFilters();
