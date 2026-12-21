@@ -41,6 +41,14 @@ O CSV usa centavos inteiros. A feira de R$ 35,00 e a compra de R$ 12,50 formam *
 
 O gasto líquido considera os estornos ativos na data do estorno. Os saldos manuais mantêm a data informada em cada conta. Um saldo desconhecido fica sem valor. Parcelas previstas e recorrências permanecem separadas dos lançamentos confirmados.
 
+## Instalar como aplicativo web
+
+Com o diário em execução, abra `http://127.0.0.1:8080/` no computador. Procure a opção de instalar a Clara no menu de aplicativos do navegador (Chrome ou Edge, por exemplo). Se o navegador oferecer a instalação, o manifesto permite abrir o diário em uma janela própria com seu ícone.
+
+No celular, a instalação depende primeiro da configuração e validação do [acesso privado por HTTPS](docs/ACESSO_REMOTO.md). A opção pode aparecer como **Adicionar à tela inicial** ou **Instalar aplicativo**, conforme a plataforma. A disponibilidade e o comportamento da instalação ainda precisam ser confirmados nos aparelhos do titular.
+
+A Clara instalada continua exigindo acesso ao servidor em execução e login para consultar ou alterar dados. Este incremento entrega o manifesto e os ícones, sem service worker ou recursos de modo offline.
+
 ## Verificar uma alteração
 
 Use JDK 21, Maven 3.9, Node.js, Python 3, PowerShell 7 e Docker com contêineres Linux. Na raiz da cópia de desenvolvimento, execute o mesmo portão dos PRs.

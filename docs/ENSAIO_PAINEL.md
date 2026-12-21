@@ -28,6 +28,8 @@ A pasta temporária de módulos pode ser reutilizada. O programa não solicita n
 
 ## O que é conferido
 
+Antes do login, o Chromium lê o manifesto da Clara pelo protocolo de desenvolvimento do navegador e decodifica os ícones. O ensaio confere a origem e as dimensões declaradas, sem instalar o aplicativo no dispositivo.
+
 - Na edição de um lançamento do CSV de exemplo, o navegador perde a resposta após a gravação. A revisão confirmada permite gravar uma nova descrição. Reabrir a linha durante a edição mantém o rascunho. O teste confere o número de lançamentos e o gasto do mês.
 - Em 360 px, dois titulares fictícios ficam separados. A navegação por teclado exibe o foco no mês. O teste usa filtros individuais e combinados de texto, tipo, conta e categoria, inclusive nomes com barras e lançamentos sem vínculo.
 - Em 320 px, alterar a formatação do valor de uma meta já confirmada deve manter uma única meta na lista. O teste atrasa a confirmação de uma edição enquanto a pessoa troca o nome e apaga temporariamente o alvo. A edição seguinte precisa gravar o novo valor. Um conflito simulado seguido de cancelamento confirmado mantém os campos para conferência.
