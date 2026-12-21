@@ -1967,28 +1967,41 @@ function invalidateInvoiceDue(message, count = "A confirmar") {
   invoiceDueVersion++;
   byId("due-count").textContent = count;
   byId("due-detail").textContent = "";
+  byId("invoice-due-summary").textContent = "";
   byId("invoice-due-list").replaceChildren();
   byId("invoice-due-status").textContent = message;
 }
 
 function renderDueSummary(invoices) {
   const count = byId("due-count"), detail = byId("due-detail");
+  const summary = byId("invoice-due-summary");
   if (!invoices.length) {
     count.textContent = "Nenhuma";
     detail.textContent = "Sem fatura registrada com vencimento no mês.";
+    summary.textContent = "Sem faturas registradas para somar.";
     return;
   }
   const first = invoices.reduce((date, invoice) => invoice.dueDate < date ? invoice.dueDate : date, invoices[0].dueDate);
-  const unknown = invoices.filter(invoice => invoice.totalMinor === null).length;
+  const known = invoices.filter(invoice => invoice.totalMinor !== null);
+  const unknown = invoices.length - known.length;
   count.textContent = invoices.length === 1 ? "1 fatura" : invoices.length + " faturas";
   const date = first.split("-").reverse().join("/");
   detail.textContent = (invoices.length === 1 ? "Vencimento em " : "Primeiro vencimento em ") + date
     + (unknown ? " · " + unknown + " sem valor informado" : "");
+  const coverage = `${known.length} de ${invoices.length} ${invoices.length === 1 ? "fatura" : "faturas"} com valor`;
+  if (!known.length) {
+    summary.textContent = `Soma indisponível · ${coverage}`;
+    return;
+  }
+  const sum = known.reduce((total, invoice) => total + BigInt(invoice.totalMinor), 0n);
+  summary.textContent = `Soma dos valores informados: ${formatBigCents(sum)} · ${coverage}`
+    + (unknown ? " · soma parcial" : "");
 }
 
 async function loadInvoiceDue(month) {
   if (monthIndex(month) === null) return invalidateInvoiceDue(invalidMonth, "—");
-  const version = ++invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
+  invalidateInvoiceDue("Carregando faturas por vencimento…", "Carregando…");
+  const version = invoiceDueVersion, session = sessionVersion, owner = invoiceOwnerToken;
   const reference = byId("month").value;
   try {
     if (!owner || invoiceWriting || localStorage.getItem(`gastos-finance-operation:${owner}`)) throw new Error("não confirmado");

@@ -296,7 +296,7 @@ test("a fresh month read cannot clear uncertainty after a lost ledger write", as
   }
 });
 
-test("due report distinguishes unknown and zero without summing invoices", async () => {
+test("due report sums known values with explicit coverage and preserves unknown and zero", async () => {
   const controls = new Map();
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }
   const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement() { return element(); }};
@@ -312,12 +312,18 @@ test("due report distinguishes unknown and zero without summing invoices", async
   assert.match(rows[1].children[0].textContent, /valor informado R\$ 0,00/);
   const count = document.getElementById("due-count");
   const detail = document.getElementById("due-detail");
+  const summary = document.getElementById("invoice-due-summary");
   assert.equal(count.textContent, "2 faturas");
   assert.match(detail.textContent, /04\/02\/2024.*1 sem valor informado/);
+  assert.equal(summary.textContent, "Soma dos valores informados: R$ 0,00 · 1 de 2 faturas com valor · soma parcial");
+  invoices.push({...invoice, id: "three", totalMinor: 3500});
+  await load("2024-02");
+  assert.equal(summary.textContent, "Soma dos valores informados: R$ 35,00 · 2 de 3 faturas com valor · soma parcial");
   invoices = [invoice, invoice];
   await load("2024-02");
   assert.equal(count.textContent, "Indisponível");
   assert.doesNotMatch(detail.textContent, /04\/02/);
+  assert.equal(summary.textContent, "");
   invoices = [{...invoice, dueDate:"2024-02-30"}];
   await load("2024-02");
   assert.equal(count.textContent, "Indisponível");
@@ -326,6 +332,25 @@ test("due report distinguishes unknown and zero without summing invoices", async
   assert.equal(count.textContent, "1 fatura");
   assert.match(detail.textContent, /10\/02\/2024/);
   assert.doesNotMatch(detail.textContent, /sem valor/);
+  assert.equal(summary.textContent, "Soma dos valores informados: R$ 0,00 · 1 de 1 fatura com valor");
+  invoices = [{...invoice, totalMinor: 925}, {...invoice, id: "two", totalMinor: 2575}];
+  await load("2024-02");
+  assert.equal(summary.textContent, "Soma dos valores informados: R$ 35,00 · 2 de 2 faturas com valor");
+  invoices = [invoice];
+  await load("2024-02");
+  assert.equal(summary.textContent, "Soma indisponível · 0 de 1 fatura com valor");
+  invoices = [];
+  await load("2024-02");
+  assert.equal(summary.textContent, "Sem faturas registradas para somar.");
+});
+
+test("due report sums beyond the safe integer range without losing centavos", () => {
+  const {document} = ledgerSessionApp(async () => new Promise(() => {}));
+  const render = vm.runInContext(source + "\n;renderDueSummary", testContext({document}));
+  const invoice = {dueDate: "2024-02-01", totalMinor: 99999999999};
+  render(Array(90073).fill(invoice));
+  assert.equal(document.getElementById("invoice-due-summary").textContent,
+    "Soma dos valores informados: R$ 90.072.999.999.099,27 · 90073 de 90073 faturas com valor");
 });
 
 for (const action of ["month", "refresh"]) test("due report discards obsolete parsed response after " + action, async () => {
@@ -356,6 +381,7 @@ for (const action of ["month", "refresh"]) test("due report discards obsolete pa
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(get("invoice-due-list").children.length, 0);
   assert.doesNotMatch(get("due-detail").textContent, /20\/12\/2026/);
+  assert.equal(get("invoice-due-summary").textContent, "");
 });
 
 test("a failed card write during a month change never leaves the due card loading", async () => {
@@ -374,6 +400,7 @@ test("a failed card write during a month change never leaves the due card loadin
   await attempt;
   assert.equal(document.getElementById("due-count").textContent, "A confirmar");
   assert.match(document.getElementById("invoice-due-status").textContent, /atualize a lista/);
+  assert.equal(document.getElementById("invoice-due-summary").textContent, "");
 });
 
 test("lost invoice creation invalidates an earlier due report response", async () => {
@@ -398,6 +425,7 @@ test("lost invoice creation invalidates an earlier due report response", async (
   assert.equal(document.getElementById("invoice-due-list").children.length, 0);
   assert.match(document.getElementById("invoice-due-status").textContent, /não confirmadas/);
   assert.equal(document.getElementById("due-count").textContent, "A confirmar");
+  assert.equal(document.getElementById("invoice-due-summary").textContent, "");
 });
 
 test("due report response after logout cannot alter the new session", async () => {
@@ -412,6 +440,7 @@ test("due report response after logout cannot alter the new session", async () =
   finish({ok: true, json: async () => ({month: "2024-02", currency: "BRL", ownerToken: testOwnerToken, invoices: []})}); await pending;
   assert.equal(document.getElementById("invoice-due-status").textContent, "new session");
   assert.equal(document.getElementById("due-count").textContent, "—");
+  assert.equal(document.getElementById("invoice-due-summary").textContent, "");
 });
 
 test("late due report cannot replace a newer month", async () => {
@@ -429,6 +458,7 @@ test("late due report cannot replace a newer month", async () => {
   assert.equal(document.getElementById("invoice-due-status").textContent, "March ready");
   assert.equal(document.getElementById("due-count").textContent, "Nenhuma");
   assert.match(document.getElementById("due-detail").textContent, /registrada/);
+  assert.equal(document.getElementById("invoice-due-summary").textContent, "Sem faturas registradas para somar.");
 });
 
 test("late payment response after logout preserves the pending receipt", async () => {

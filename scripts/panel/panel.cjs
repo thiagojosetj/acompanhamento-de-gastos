@@ -141,6 +141,7 @@ async function checkFilters(page) {
   await expectText(page, "#due-count", "2 faturas");
   await expectText(page, "#due-detail", "06/12/2025");
   await expectText(page, "#due-detail", "1 sem valor");
+  await expectText(page, "#invoice-due-summary", "R$ 0,00 · 1 de 2 faturas com valor · soma parcial");
   await expectText(page, "#budget-list", "Acima do limite em R$ 5,00");
   await page.waitForFunction(() => document.querySelector("#filter-category").options.length === 8);
   const labels = await page.locator("#filter-category option").allTextContents();
@@ -242,6 +243,7 @@ async function checkTransition(page) {
   assert.equal(await page.inputValue("#filter-account"), "");
   assert.equal(await page.locator("#transaction-list > li").count(), 1);
   await expectText(page, "#due-count", "Nenhuma");
+  await expectText(page, "#invoice-due-summary", "Sem faturas registradas para somar.");
   await page.click("#evolution-3");
   await expectValue(page, "#evolution-expenses", "R$ 46,00");
   await expectValue(page, "#evolution-income", "R$ 100,00");
