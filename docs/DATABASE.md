@@ -110,6 +110,8 @@ exemplo-001,2026-01-02,Almoco sintetico,1234,EXPENSE
 
 A prévia identifica IDs novos, já importados ou conflitantes. Reutilizar ID com dados originais diferentes ou com lançamento excluído rejeita todo o lote; IDs diferentes com dados iguais continuam sendo movimentos distintos. Outros lançamentos não são automaticamente deduplicados. A V23 preserva o vínculo entre ID e lançamento por dono. Recibo de operação e alterações são transacionais; reenvio idêntico usa o mesmo recibo e cancelamento serializado impede gravação atrasada. Em caso de resposta perdida, atualizar o mês consulta o recibo; enquanto estiver sem conclusão, é possível repetir exatamente o conteúdo ou cancelar a operação pendente. O navegador guarda apenas ID e compromisso criptográfico da operação, não o texto; depois de recarregar, a pessoa precisa reapresentar o mesmo conteúdo para tentar novamente. A coordenação entre abas se limita ao mesmo navegador e origem.
 
+Os limites de importação incluem de 1 a 200 registros, além do cabeçalho e da quebra LF final opcional. O servidor mede o limite de 65.536 bytes antes de interpretar o texto, inclusive com caracteres UTF-8 multibyte. Os testes conferem lotes nos limites e acima deles, além de rejeitar CR e NUL mesmo antes do cabeçalho.
+
 ## Vínculo manual de transferências (V24)
 
 Dois lançamentos existentes `OWN_TRANSFER` do mesmo dono, ativos, com o mesmo valor em centavos BRL e contas informadas diferentes podem ser vinculados explicitamente. O vínculo não declara origem ou destino, não cria lançamentos, não altera saldos nem transforma transferência em gasto. As datas podem ser diferentes e não provam correspondência; a escolha é do dono.
