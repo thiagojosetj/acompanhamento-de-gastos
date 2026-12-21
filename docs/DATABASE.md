@@ -156,6 +156,8 @@ A primeira consulta usa o mês do painel. Os atalhos para 3, 6 e 12 meses inclue
 
 A interface soma os registros disponíveis em `BigInt`, mesmo quando o total do período supera o limite de um `long`. Informa quantos meses têm ou não registros e omite os totais se todos estiverem vazios. As barras comparam a magnitude dos valores na mesma escala. O texto mantém os centavos exatos e o sinal do gasto líquido quando os estornos superam os gastos.
 
+Cada mês após o primeiro do período mostra a diferença em reais entre seu gasto líquido registrado e o do mês imediatamente anterior. A diferença usa `BigInt`, inclusive ao comparar valores negativos ou quando supera o limite de um `long`. São apresentados aumentos, reduções e igualdade. A comparação fica indisponível quando qualquer um dos dois meses não tem movimentos registrados.
+
 A interface descarta a evolução e os totais ao alterar o período, trocar o mês do painel, sair da sessão ou detectar uma operação pendente do diário. Respostas antigas, incompletas ou inválidas não repõem resultados. A coordenação entre abas funciona na mesma origem e navegador. Mudanças externas, em outros dispositivos ou por rotas antigas sem recibo podem exigir nova consulta.
 
 ## Metas manuais (V27, em validação)

@@ -148,6 +148,7 @@
 }
 #evolution-list time { font-weight: 700; }
 .evolution-absent { color: #596d61; grid-column: 2 / -1; }
+.evolution-comparison { grid-column: 2 / -1; color: #395144; font-weight: 600; }
 .evolution-value { display: flex; flex-wrap: wrap; gap: 5px 10px; justify-content: space-between; color: #395144; }
 .evolution-value strong { margin-left: auto; }
 .evolution-value meter { width: 100%; height: 6px; border: 0; color: inherit; appearance: none; background: #e5eee7; border-radius: 6px; }
@@ -163,7 +164,7 @@
   #evolution-form label { max-width: none; }
   #evolution-totals, #evolution-list li { grid-template-columns: minmax(0, 1fr); }
   #evolution-totals dd { font-size: 16px; }
-  .evolution-absent { grid-column: auto; }
+  .evolution-absent, .evolution-comparison { grid-column: auto; }
 }
 @media (forced-colors: active) {
   .evolution-shortcuts [aria-pressed="true"] { border: 3px double Highlight; }
