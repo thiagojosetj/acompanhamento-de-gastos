@@ -30,6 +30,7 @@ let submissionInProgress = false;
 let categories = null;
 let accounts = null;
 let accountVersion = 0, loadingAccountVersion = null;
+let balanceDraft = null, balanceWriting = false;
 const uncertainAccounts = new Set();
 const pendingAccountAssignments = new Set();
 const pendingAccountMutations = new Set();
@@ -207,6 +208,8 @@ function showLogin() {
   byId("account-name").value = "";
   byId("account-kind").value = "ACCOUNT";
   byId("account-message").textContent = "";
+  balanceWriting = false;
+  clearBalanceDraft();
   byId("accounts-status").textContent = "";
   categoryVersion++;
   sessionVersion++;
@@ -2306,6 +2309,89 @@ function renderBalanceCoverage() {
   byId("balance-coverage").textContent = accounts.length ? known + " de " + accounts.length : "Sem contas";
 }
 
+function balancePending() {
+  return balanceDraft !== null && pendingLedgerForm?.formIdentity === balanceDraft;
+}
+
+function updateBalanceForm() {
+  const blocked = balanceWriting || balancePending();
+  for (const id of ["balance-amount", "balance-sign", "balance-date", "balance-cancel"]) byId(id).disabled = blocked;
+  byId("balance-submit").disabled = balanceWriting;
+  byId("balance-submit").textContent = balancePending() ? "Repetir saldo" : "Confirmar saldo";
+}
+
+function clearBalanceDraft() {
+  balanceDraft = null;
+  byId("balance-form").hidden = true;
+  for (const id of ["balance-amount", "balance-date"]) byId(id).value = "";
+  byId("balance-account-name").textContent = "";
+  byId("balance-message").textContent = "";
+  updateBalanceForm();
+}
+
+function openBalanceForm(account) {
+  if (!accounts?.includes(account) || ledgerHasPendingOperation()) return;
+  if (balanceDraft) {
+    if (balanceDraft.accountId !== account.id) byId("balance-message").textContent = "Conclua ou descarte o saldo em edição antes de abrir outra conta.";
+    if (!balanceWriting) byId("balance-amount").focus();
+    return;
+  }
+  balanceDraft = {accountId: account.id, revision: account.balanceRevision};
+  byId("balance-account-name").textContent = account.name;
+  byId("balance-amount").value = account.balanceStatus === "MANUAL" ? balanceInput(account.balanceMinor) : "";
+  byId("balance-date").value = account.balanceDate || localDate();
+  byId("balance-message").textContent = "";
+  byId("balance-form").hidden = false;
+  updateBalanceForm();
+  byId("balance-amount").focus();
+}
+
+byId("balance-cancel").addEventListener("click", () => {
+  if (balanceWriting || balancePending()) return;
+  clearBalanceDraft();
+  byId("accounts-heading").focus();
+});
+
+byId("balance-sign").addEventListener("click", () => {
+  if (!balanceDraft || balanceWriting || balancePending()) return;
+  const field = byId("balance-amount");
+  field.value = field.value.startsWith("-") ? field.value.slice(1) : "-" + field.value;
+  field.focus();
+});
+
+byId("balance-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!balanceDraft || balanceWriting) return;
+  const message = byId("balance-message"), draft = balanceDraft, session = sessionVersion;
+  if (!balancePending()) {
+    const account = accounts?.find(item => item.id === draft.accountId);
+    if (!account || account.balanceRevision !== draft.revision || ledgerHasPendingOperation()
+        || loadingAccountVersion === accountVersion) {
+      message.textContent = "Saldo não confirmado ou alterado. Atualize o mês e confira a conta antes de continuar. Descarte o rascunho para iniciar uma nova edição se a revisão mudou.";
+      return;
+    }
+  }
+  let amountMinor;
+  try { amountMinor = parseBalance(byId("balance-amount").value); }
+  catch (error) { message.textContent = error.message; byId("balance-amount").focus(); return; }
+  const date = byId("balance-date").value;
+  if (!validBalanceDate(date)) {
+    message.textContent = "Informe uma data válida.";
+    byId("balance-date").focus();
+    return;
+  }
+  balanceWriting = true;
+  updateBalanceForm();
+  try {
+    await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", ...draft, amountMinor, date}, {
+      formIdentity: draft,
+      onApplied() { if (balanceDraft === draft) clearBalanceDraft(); }
+    });
+  } finally {
+    if (session === sessionVersion) { balanceWriting = false; updateBalanceForm(); }
+  }
+});
+
 function renderAccounts() {
   renderBalanceCoverage();
   const rows = accounts.map((account) => {
@@ -2316,20 +2402,7 @@ function renderAccounts() {
     label.textContent = `${account.name} · ${account.kind === "ACCOUNT" ? "Conta" : "Carteira"} · ${balance}`;
     const setBalance = document.createElement("button"); setBalance.type = "button"; setBalance.className = "text-button";
     setBalance.textContent = "Informar saldo"; setBalance.setAttribute("aria-label", `Informar saldo de ${account.name}`);
-    setBalance.addEventListener("click", async () => {
-      const raw = window.prompt("Saldo em reais, incluindo sinal negativo quando necessário", account.balanceStatus === "MANUAL" ? balanceInput(account.balanceMinor) : "");
-      if (raw === null) return;
-      let amountMinor;
-      try { amountMinor = parseBalance(raw); }
-      catch (error) { byId("account-message").textContent = error.message; return; }
-      const date = window.prompt("Data do saldo (AAAA-MM-DD)", account.balanceDate || localDate());
-      if (date === null) return;
-      if (!validBalanceDate(date)) {
-        byId("account-message").textContent = "Informe uma data válida no formato AAAA-MM-DD.";
-        return;
-      }
-      await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor, date, revision: account.balanceRevision});
-    });
+    setBalance.addEventListener("click", () => openBalanceForm(account));
     const clearBalance = document.createElement("button"); clearBalance.type = "button"; clearBalance.className = "text-button";
     clearBalance.textContent = "Remover saldo"; clearBalance.setAttribute("aria-label", `Remover saldo de ${account.name}`);
     clearBalance.hidden = account.balanceStatus === "UNKNOWN";
@@ -2361,8 +2434,8 @@ function currentAccountCreatePayload() {
   return {action: "ACCOUNT_CREATE", name: byId("account-name").value, kind: byId("account-kind").value};
 }
 
-async function changeAccount(action, payload) {
-  const message = byId("account-message");
+async function changeAccount(action, payload, options = {}) {
+  const message = byId(options.formIdentity ? "balance-message" : "account-message");
   const session = sessionVersion;
   const operation = Symbol("account mutation");
   pendingAccountMutations.add(operation);
@@ -2376,7 +2449,7 @@ async function changeAccount(action, payload) {
   byId("account-list").replaceChildren();
   applyTransactionFilters();
   try {
-    const success = await writeLedgerOperation(action, payload);
+    const success = await writeLedgerOperation(action, payload, options);
     if (session !== sessionVersion) return;
     pendingAccountMutations.delete(operation);
     accountVersion++;
@@ -2883,6 +2956,10 @@ function settleLedgerForm(operation, status) {
   if (attempt?.operation === operation) {
     pendingLedgerForm = null;
     if (status === "APPLIED") attempt.onApplied();
+    if (attempt.formIdentity === balanceDraft && status !== "APPLIED") {
+      byId("balance-message").textContent = "Tentativa encerrada. Confira o saldo e os dados antes de enviar novamente.";
+      updateBalanceForm();
+    }
   } else if (status === "APPLIED" && operation.startsWith("GOAL_CREATE:")) {
     goalCreateReady = false;
   } else if (status === "APPLIED" && operation.startsWith("CATEGORY_CREATE:")) {
