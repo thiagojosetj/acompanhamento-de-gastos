@@ -1440,6 +1440,54 @@ test("budget filters count direct spending, zero limits, negative refunds and re
   assert.equal(requests.length, before);
 });
 
+test("budget overview alert uses the budget counts and excess, highlights zero limits, and focuses the matching filter", async () => {
+  const {app, get, data, requests, writes} = budgetPanel();
+  await app.month();
+  const before = requests.length;
+  assert.equal(get("budget-alert").hidden, false);
+  assert.equal(get("budget-alert-summary").textContent,
+    "Categorias: 1 acima do limite · 2 no limite · Excesso total R$ 0,80");
+  assert.equal(get("budget-alert-above").hidden, false);
+  assert.equal(get("budget-alert-at").hidden, false);
+  const focused = [];
+  for (const state of ["above", "at"]) {
+    get("budget-filter-" + state).focus = () => focused.push(state);
+    get("budget-alert-" + state).listeners.click();
+    assert.equal(get("budget-filter-" + state).ariaPressed, "true");
+    assert.equal(get("budget-list").children.length, state === "above" ? 1 : 2);
+  }
+  assert.deepEqual(focused, ["above", "at"]);
+  assert.equal(requests.length, before);
+  assert.equal(writes.length, 0);
+
+  data.budgets[1].amountMinor = 200;
+  await app.month();
+  assert.equal(get("budget-alert-summary").textContent,
+    "Categorias: 0 acima do limite · 2 no limite · Excesso total R$ 0,00");
+  assert.equal(get("budget-alert-above").hidden, true);
+  assert.equal(get("budget-alert-at").hidden, false);
+  data.budgets[0].amountMinor = 126;
+  data.budgets[2].amountMinor = 1;
+  await app.month();
+  assert.equal(get("budget-alert").hidden, true);
+  assert.equal(get("budget-alert-summary").textContent, "");
+  assert.equal(get("budget-alert-at").hidden, true);
+});
+
+test("budget overview excess adds only positive overruns exactly above the safe-number range", async () => {
+  const {app, get, data} = budgetPanel();
+  const max = Number.MAX_SAFE_INTEGER;
+  data.budgets[0].amountMinor = 0;
+  data.expensesByCategory[0].amountMinor = max;
+  data.expensesByCategory[1].amountMinor = max;
+  data.expensesByCategory[2].amountMinor = -max;
+  data.expensesByAccount[0].amountMinor = max;
+  data.expensesMinor = max;
+  await app.month();
+  assert.equal(get("budget-alert-summary").textContent,
+    "Categorias: 2 acima do limite · 1 no limite · Excesso total R$ 180.143.985.094.819,82");
+});
+
 test("budget filters distinguish an empty selection from the absence of categories", async () => {
   const {app, get, data, counts, choose} = budgetPanel();
   data.budgets[1].amountMinor = 200;
@@ -1458,6 +1506,8 @@ test("budget filters distinguish an empty selection from the absence of categori
   assert.equal(get("budget-filters").hidden, true);
   assert.equal(get("budget-results").textContent, "");
   assert.deepEqual(counts(), ["", "", "", "", ""]);
+  assert.equal(get("budget-alert").hidden, true);
+  assert.equal(get("budget-alert-summary").textContent, "");
 });
 
 test("budget filters retain the original set and remove actions with their category, month and revision", async () => {
@@ -1468,6 +1518,8 @@ test("budget filters retain the original set and remove actions with their categ
   const setting = get("budget-list").children[1].children[1].listeners.click();
   assert.equal(get("budget-list").children.length, 0);
   assert.equal(get("budget-filters").hidden, true);
+  assert.equal(get("budget-alert").hidden, true);
+  assert.equal(get("budget-alert-summary").textContent, "");
   await setting;
   choose("above");
   await get("budget-list").children[0].children[2].listeners.click();
@@ -1522,6 +1574,8 @@ test("budget filters reject inconsistent or duplicate rows without hiding a vali
     assert.equal(get("budget-empty").hidden, true);
     assert.deepEqual(counts(), ["", "", "", "", ""]);
     assert.match(get("budget-status").textContent, /indisponível/);
+    assert.equal(get("budget-alert").hidden, true);
+    assert.equal(get("budget-alert-summary").textContent, "");
   }
 });
 
@@ -1559,6 +1613,11 @@ test("budget filters discard stale amounts and actions on input, failed reads, p
     assert.equal(get("budget-filters").hidden, true, action);
     assert.deepEqual(counts(), ["", "", "", "", ""], action);
     assert.equal(get("budget-results").textContent, "", action);
+    assert.equal(get("budget-alert").hidden, true, action);
+    assert.equal(get("budget-alert-summary").textContent, "", action);
+    assert.equal(get("budget-alert-above").hidden, true, action);
+    assert.equal(get("budget-alert-at").hidden, true, action);
+    get("budget-alert-at").listeners.click();
     choose("all");
     await oldSet.listeners.click();
     assert.equal(writes.length, 0, action);

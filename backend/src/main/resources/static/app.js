@@ -733,6 +733,10 @@ function markBudgetUncertain() {
 
 function clearBudgets(message) {
   budgetRows = null;
+  byId("budget-alert").hidden = true;
+  byId("budget-alert-summary").textContent = "";
+  byId("budget-alert-above").hidden = true;
+  byId("budget-alert-at").hidden = true;
   byId("budget-filters").hidden = true;
   for (const state of budgetFilters) {
     byId("budget-filter-" + state).ariaPressed = String(state === "all");
@@ -756,6 +760,15 @@ function filterBudgets(selected) {
 
 for (const state of budgetFilters) {
   byId("budget-filter-" + state).addEventListener("click", () => filterBudgets(state));
+}
+
+for (const state of ["above", "at"]) {
+  const shortcut = byId("budget-alert-" + state);
+  shortcut.addEventListener("click", () => {
+    if (!budgetRows || byId("budget-alert").hidden || shortcut.hidden) return;
+    filterBudgets(state);
+    byId("budget-filter-" + state).focus();
+  });
 }
 
 function renderBudgets(budgets, groups, month) {
@@ -783,6 +796,7 @@ function renderBudgets(budgets, groups, month) {
     return;
   }
   const counts = {all:budgets.length, above:0, at:0, below:0, unset:0};
+  let excess = 0n;
   const nodes = budgets.map((budget) => {
     if (budget.parentId !== null) {
       const parent = byCategory.get(budget.parentId);
@@ -797,6 +811,7 @@ function renderBudgets(budgets, groups, month) {
     if (budget.amountMinor !== null) {
       const remaining = BigInt(budget.amountMinor) - BigInt(spent);
       state = remaining < 0n ? "above" : remaining === 0n ? "at" : "below";
+      if (state === "above") excess -= remaining;
       comparison = remaining < 0n ? ` · Acima do limite em ${formatBigCents(-remaining)}`
         : remaining === 0n ? " · Limite atingido" : spent < 0 ? ` · Diferença matemática para o limite ${formatBigCents(remaining)}` : ` · Restam ${formatBigCents(remaining)}`;
     }
@@ -831,6 +846,11 @@ function renderBudgets(budgets, groups, month) {
   byId("budget-empty").hidden = true;
   byId("budget-status").textContent = "";
   filterBudgets("all");
+  byId("budget-alert-summary").textContent = counts.above || counts.at
+    ? `Categorias: ${counts.above} acima do limite · ${counts.at} no limite · Excesso total ${formatBigCents(excess)}` : "";
+  byId("budget-alert-above").hidden = !counts.above;
+  byId("budget-alert-at").hidden = !counts.at;
+  byId("budget-alert").hidden = !(counts.above || counts.at);
 }
 
 async function saveBudget(month, categoryId, amountMinor, revision) {

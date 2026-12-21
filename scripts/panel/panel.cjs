@@ -153,6 +153,16 @@ async function checkFilters(page) {
   await expectText(page, "#due-detail", "1 sem valor");
   await expectText(page, "#invoice-due-summary", "R$ 0,00 · 1 de 2 faturas com valor · soma parcial");
   await expectText(page, "#budget-list", "Acima do limite em R$ 5,00");
+  await expectValue(page, "#budget-alert-summary", "Categorias: 1 acima do limite · 0 no limite · Excesso total R$ 5,00");
+  await page.click("#budget-alert-above");
+  assert.equal(await page.locator("#budget-filter-above").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#budget-filter-above").evaluate(button => button === document.activeElement), true);
+  assert.ok(await page.isHidden("#budget-alert-at"));
+  await page.click("#budget-filter-all");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  await checkWidth(page);
+  await page.setViewportSize(viewport);
   await page.waitForFunction(() => document.querySelector("#filter-category").options.length === 8);
   const labels = await page.locator("#filter-category option").allTextContents();
   assert.equal(labels.length, new Set(labels).size);
@@ -314,6 +324,8 @@ async function checkBudgetRejection(page, uncertain) {
   if (uncertain) {
     await expectText(page, "#budget-status", "Resultado não confirmado");
     assert.equal(await page.locator("#budget-list > li").count(), 0);
+    assert.ok(await page.isHidden("#budget-alert"));
+    assert.equal(await page.locator("#budget-alert-summary").textContent(), "");
     await page.click("#ledger-cancel-pending");
     await expectText(page, "#form-message", "Operação cancelada.");
   } else {
