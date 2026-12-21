@@ -15,6 +15,7 @@ Set-Location acompanhamento-de-gastos
 
 | Para | Consulte |
 | --- | --- |
+| Conservar um diário de testes no Windows sem Docker | [Diário local com perfil privado](scripts/local/LEIA-ME.md) |
 | Iniciar o diário com banco local persistente | [Instalação e execução](docs/HANDOVER.md#experimentar-no-próprio-computador) |
 | Experimentar a revisão de capturas fictícias em ambiente descartável | [Ensaio de revisão](docs/REVISAO_SINTETICA.md) |
 | Entender lançamentos, relatórios e limites | [Especificação funcional](docs/PRODUCT_SPEC.md) e [contratos de dados](docs/DATABASE.md) |
