@@ -442,6 +442,11 @@ async function checkGoalDraft(page) {
   await page.fill("#goal-target", "45,00");
   await page.click("#goal-submit");
   await edit("Reserva fictícia").waitFor();
+  const history = page.getByRole("button", { name: "Ver histórico da meta Reserva fictícia", exact: true });
+  await history.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "goal-history-heading");
+  await page.locator("#goal-history-close").press("Enter");
+  assert.ok(await history.evaluate(button => document.activeElement === button));
   await page.fill("#goal-target", "45,0");
   await page.click("#goal-submit");
   await expectText(page, "#goal-status", "Altere os dados");

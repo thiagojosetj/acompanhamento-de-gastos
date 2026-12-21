@@ -148,6 +148,7 @@ let goalNotice = "";
 let confirmedGoalCreation = null;
 const goalFields = ["goal-name", "goal-target", "goal-deadline", "goal-progress", "goal-progress-date"];
 let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
+let goalHistoryTrigger = null;
 let transferVersion = 0;
 let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundCandidateOwner = null;
 let refundAmountTouched = false, refundConfirmedNotice = false;
@@ -160,7 +161,7 @@ function showLogin() {
   recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
   categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
   byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
-  clearGoals(""); editingGoal = null; goalCreateReady = true;
+  clearGoals("", {preserveFocus: false}); editingGoal = null; goalCreateReady = true;
   pendingLedgerForm = null; goalNotice = ""; confirmedGoalCreation = null;
   for (const id of goalFields) byId(id).value = "";
   byId("goal-submit").textContent = "Adicionar meta"; byId("goal-cancel-edit").hidden = false;
@@ -3029,9 +3030,12 @@ byId("filter-category").addEventListener("change", applyTransactionFilters);
 byId("clear-filters").addEventListener("click", clearTransactionFilters);
 loadMonth();
 
-function clearGoals(message) {
-  clearGoalHistory();
+function clearGoals(message, {preserveFocus = true} = {}) {
+  const focused = document.activeElement;
+  const triggerFocused = preserveFocus && focused && byId("goal-list").contains(focused) && focused.hasAttribute("data-goal-history-id");
+  clearGoalHistory({preserveFocus});
   goalVersion++; byId("goal-list").replaceChildren(); byId("goal-status").textContent = message;
+  if (triggerFocused) byId("goal-heading").focus();
 }
 function goalCents(raw, allowZero) {
   const match = /^(0|[1-9]\d*)(?:[,.](\d{1,2}))?$/.exec(raw.trim());
@@ -3068,6 +3072,9 @@ async function loadGoals(recovery = false) {
     const goals = await response.json();
     if (!valid()) return;
     if (!Array.isArray(goals) || goals.some(g => typeof g.id !== "string" || typeof g.name !== "string" || g.currency !== "BRL" || !/^[1-9]\d{0,18}$/.test(g.targetMinor) || !/^\d+$/.test(g.revision) || (g.progressMinor !== null && !/^\d+$/.test(g.progressMinor)))) throw new Error("Resposta de metas inválida.");
+    const focused = document.activeElement;
+    const focusedHistoryId = focused && byId("goal-list").contains(focused) ? focused.getAttribute("data-goal-history-id") : null;
+    let replacementTrigger = null;
     const rows = goals.map(g => {
       const row = document.createElement("li"), label = document.createElement("span"), edit = document.createElement("button");
       label.textContent = `${g.name} · alvo ${formatBigCents(BigInt(g.targetMinor))} · ${g.progressMinor === null ? "progresso desconhecido" : `progresso manual ${formatBigCents(BigInt(g.progressMinor))} em ${g.progressDate}`} · ${g.deadline ? `prazo ${g.deadline}` : "sem prazo"} · ${g.archived ? "arquivada" : "ativa"}`;
@@ -3076,10 +3083,19 @@ async function loadGoals(recovery = false) {
       const archive = document.createElement("button"); archive.type = "button"; archive.textContent = g.archived ? "Reativar" : "Arquivar"; archive.setAttribute("aria-label", `${archive.textContent} meta ${g.name}`);
       archive.addEventListener("click", () => { if (editingGoal) { byId("goal-status").textContent = "Conclua ou cancele a edição em andamento."; return; } return saveGoal({action:"GOAL_UPDATE", goalId:g.id, revision:g.revision, name:g.name, targetMinor:g.targetMinor, deadline:g.deadline, progressMinor:g.progressMinor, progressDate:g.progressDate, archived:!g.archived}); });
       const history = document.createElement("button"); history.type = "button"; history.textContent = "Ver histórico"; history.setAttribute("aria-label", `Ver histórico da meta ${g.name}`);
-      history.addEventListener("click", () => { if (goalHistoryBlocked()) { byId("goal-status").textContent = "Histórico indisponível enquanto houver operação não confirmada detectada neste navegador."; return; } goalHistoryId = g.id; goalHistoryCursors = []; goalHistoryBefore = null; loadGoalHistory(); });
+      history.setAttribute("data-goal-history-id", g.id);
+      if (g.id === focusedHistoryId) replacementTrigger = history;
+      history.addEventListener("click", () => {
+        if (goalHistoryBlocked()) { byId("goal-status").textContent = "Histórico indisponível enquanto houver operação não confirmada detectada neste navegador."; return; }
+        goalHistoryId = g.id; goalHistoryTrigger = history; goalHistoryCursors = []; goalHistoryBefore = null;
+        return loadGoalHistory(true);
+      });
       row.append(label, edit, archive, history); return row;
     });
+    // A history can have been opened while the goals request was in flight.
+    if (goalHistoryId !== null) clearGoalHistory();
     byId("goal-list").replaceChildren(...rows);
+    if (focusedHistoryId != null) (replacementTrigger || byId("goal-heading")).focus();
     const status = byId("goal-status");
     if (pending) status.textContent = "Valores não confirmados. Para reenviar, escolha a meta e informe exatamente os dados anteriores ou cancele a operação pendente.";
     else if (goalNotice) status.textContent = goalNotice;
@@ -3159,16 +3175,23 @@ byId("goal-form").addEventListener("submit", async event => {
   } catch (error) { byId("goal-status").textContent = error.message; }
 });
 
-function clearGoalHistory() {
+function clearGoalHistory({returnToTrigger = false, preserveFocus = true} = {}) {
+  const panel = byId("goal-history"), trigger = goalHistoryTrigger;
+  const hadFocus = !panel.hidden && document.activeElement && panel.contains(document.activeElement);
   goalHistoryVersion++; goalHistoryId = null; goalHistoryCursors = []; goalHistoryBefore = null; goalHistoryNext = null;
-  byId("goal-history").hidden = true; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "";
+  goalHistoryTrigger = null;
+  const wasOpen = !panel.hidden;
+  panel.hidden = true; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "";
   byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
+  if (wasOpen && returnToTrigger && trigger?.isConnected && byId("goal-list").contains(trigger)) trigger.focus();
+  else if (wasOpen && preserveFocus && (returnToTrigger || hadFocus)) byId("goal-heading").focus();
 }
-async function loadGoalHistory() {
+async function loadGoalHistory(focusHeading = false) {
   const version = ++goalHistoryVersion, session = sessionVersion, owner = ledgerOwnerToken, id = goalHistoryId, before = goalHistoryBefore;
   if (!owner || !id || goalHistoryBlocked()) { clearGoalHistory(); return; }
   const valid = () => version === goalHistoryVersion && session === sessionVersion && owner === ledgerOwnerToken && id === goalHistoryId && before === goalHistoryBefore && !goalHistoryBlocked();
   byId("goal-history").hidden = false; byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = "Carregando histórico…";
+  if (focusHeading) byId("goal-history-heading").focus();
   byId("goal-history-prev").disabled = true; byId("goal-history-next").disabled = true;
   try {
     const response = await fetchLedger(`/api/goals/${encodeURIComponent(id)}/history${before === null ? "" : `?before=${encodeURIComponent(before)}`}`, {cache:"no-store"});
@@ -3188,9 +3211,9 @@ async function loadGoalHistory() {
     byId("goal-history-prev").disabled = goalHistoryCursors.length === 0; byId("goal-history-next").disabled = goalHistoryNext === null;
   } catch (error) { if (valid()) { byId("goal-history-list").replaceChildren(); byId("goal-history-status").textContent = error.message || "Histórico indisponível."; } }
 }
-byId("goal-history-next").addEventListener("click", () => { if (goalHistoryNext === null) return; goalHistoryCursors.push(goalHistoryBefore); goalHistoryBefore = goalHistoryNext; loadGoalHistory(); });
-byId("goal-history-prev").addEventListener("click", () => { if (!goalHistoryCursors.length) return; goalHistoryBefore = goalHistoryCursors.pop(); loadGoalHistory(); });
-byId("goal-history-close").addEventListener("click", clearGoalHistory);
+byId("goal-history-next").addEventListener("click", () => { if (goalHistoryNext === null) return; goalHistoryCursors.push(goalHistoryBefore); goalHistoryBefore = goalHistoryNext; loadGoalHistory(true); });
+byId("goal-history-prev").addEventListener("click", () => { if (!goalHistoryCursors.length) return; goalHistoryBefore = goalHistoryCursors.pop(); loadGoalHistory(true); });
+byId("goal-history-close").addEventListener("click", () => clearGoalHistory({returnToTrigger: true}));
 
 function goalHistoryBlocked() {
   if (goalHistoryWrites || ledgerHasPendingOperation() || pendingLedgerMutations.size || pendingBudgetMutations.size || budgetOutcomeUnknown || pendingAccountMutations.size || pendingCategoryMutations.size || categoryOutcomeUnknown || pendingParents.size || pendingCategoryAssignments.size || pendingAccountAssignments.size || uncertainParents.size || uncertainCategories.size || uncertainAccounts.size || recurrenceWriting || recurrencePendingCreate || recurrenceOutcomeUnknown) return true;

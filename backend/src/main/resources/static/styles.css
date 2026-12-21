@@ -63,6 +63,7 @@
 #composition-heading { padding: 14px 0; font-weight: 700; cursor: pointer; color: #2b5944; scroll-margin-top: 16px; }
 .main-card a:focus-visible { outline-color: #fff; }
 #composition-heading:focus-visible { outline: 3px solid #287454; outline-offset: 3px; }
+#goal-heading:focus-visible, #goal-history-heading:focus-visible { outline: 3px solid #287454; outline-offset: 3px; }
 #expense-composition p { margin: 0 0 14px; }
 #composition-status:empty { display: none; }
 #composition-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }

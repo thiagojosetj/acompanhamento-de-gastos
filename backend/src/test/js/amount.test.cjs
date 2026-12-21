@@ -5306,6 +5306,88 @@ test("goal history renders exact values and UTC, then changes pages", async () =
   assert.match(requests[1],/before=2/);
 });
 
+function goalHistoryFocusPanel() {
+  const controls = new Map(), goalRequests = [], historyRequests = [], focusChanges = [];
+  function element() {
+    return {
+      value: "", hidden: false, textContent: "", children: [], listeners: {}, attributes: {},
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      contains(child) { return this === child || this.children.some(node => node.contains(child)); },
+      get isConnected() { return [...controls.values()].some(node => node.contains(this)); },
+      focus() { document.activeElement = this; focusChanges.push(this); },
+      setAttribute(key, value) { this.attributes[key] = value; }, getAttribute(key) { return this.attributes[key] ?? null; },
+      hasAttribute(key) { return Object.hasOwn(this.attributes, key); }, reset() {}, querySelector() { return {disabled: false}; }
+    };
+  }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); }, createElement: element};
+  const field = id => document.getElementById(id);
+  field("goal-history").hidden = true;
+  field("goal-history").append(...["heading", "prev", "next", "close"].map(id => field("goal-history-" + id)));
+  const fetch = url => url === "/api/goals" ? new Promise(resolve => goalRequests.push(resolve))
+    : url.includes("/history") ? new Promise(resolve => historyRequests.push(resolve)) : new Promise(() => {});
+  const app = vm.runInContext(source + `\n;ledgerOwnerToken='${testOwnerToken}'; ({load:loadGoals, logout:showLogin})`, testContext({document, fetch, console, URLSearchParams}));
+  const goals = ["one", "two"].map(id => ({id, name:id, currency:"BRL", targetMinor:"100", revision:"1", deadline:null, progressMinor:null, progressDate:null, archived:false}));
+  const resolveGoals = () => goalRequests.shift()({ok:true, json:async () => goals});
+  const resolveHistory = (nextBefore = null) => historyRequests.shift()({ok:true, json:async () => ({items:[], nextBefore})});
+  const trigger = index => field("goal-list").children[index].children[3];
+  return {app, document, field, trigger, resolveGoals, resolveHistory, focusChanges};
+}
+
+test("goal history moves focus when opened and returns to the matching trigger when closed", async () => {
+  const {app, document, field, trigger, resolveGoals, resolveHistory} = goalHistoryFocusPanel();
+  const loaded = app.load(); resolveGoals(); await loaded;
+  const selected = trigger(1); selected.focus();
+  const history = selected.listeners.click();
+  assert.equal(document.activeElement, field("goal-history-heading"));
+  field("goal-name").focus();
+  resolveHistory("1"); await history;
+  assert.equal(document.activeElement, field("goal-name"));
+  field("goal-history-next").focus();
+  field("goal-history-next").listeners.click();
+  assert.equal(document.activeElement, field("goal-history-heading"));
+  field("goal-history-close").focus(); field("goal-history-close").listeners.click();
+  assert.equal(document.activeElement, selected);
+  assert.equal(field("goal-history").hidden, true);
+  resolveHistory(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.activeElement, selected);
+  assert.equal(field("goal-history").hidden, true);
+});
+
+test("refreshing goals and logging out invalidate in-flight history without stealing unrelated focus", async () => {
+  const {app, document, field, trigger, resolveGoals, resolveHistory, focusChanges} = goalHistoryFocusPanel();
+  const loaded = app.load(); resolveGoals(); await loaded;
+  const refresh = app.load();
+  const oldTrigger = trigger(0);
+  const oldPage = oldTrigger.listeners.click();
+  resolveGoals(); await refresh;
+  assert.equal(oldTrigger.isConnected, false);
+  assert.equal(document.activeElement, field("goal-heading"));
+  assert.equal(field("goal-history").hidden, true);
+  const secondPage = trigger(1).listeners.click();
+  resolveHistory(); await oldPage;
+  assert.equal(document.activeElement, field("goal-history-heading"));
+  field("month").focus();
+  const again = app.load(); resolveGoals(); await again;
+  resolveHistory(); await secondPage;
+  assert.equal(document.activeElement, field("month"));
+  const thirdRefresh = app.load();
+  const openedDuringRefresh = trigger(1);
+  const thirdPage = openedDuringRefresh.listeners.click();
+  field("goal-history-close").listeners.click();
+  assert.equal(document.activeElement, openedDuringRefresh);
+  resolveGoals(); await thirdRefresh;
+  assert.equal(openedDuringRefresh.isConnected, false);
+  assert.equal(document.activeElement, trigger(1));
+  resolveHistory(); await thirdPage;
+  assert.equal(document.activeElement, trigger(1));
+  const lastPage = trigger(0).listeners.click();
+  const changes = focusChanges.length;
+  app.logout(); resolveHistory(); await lastPage;
+  assert.equal(focusChanges.length, changes);
+  assert.equal(field("goal-history").hidden, true);
+});
+
 test("pending operation and logout discard late goal history", async () => {
   for (const reason of ["pending","logout","switch"]) {
     const controls=new Map(); let finish;
