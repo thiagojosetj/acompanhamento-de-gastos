@@ -4516,6 +4516,37 @@ test("evolution totals stay exact beyond long, count missing months and clear wi
   assert.equal(field("income").textContent, "");
 });
 
+test("evolution compares adjacent signed expenses exactly and never bridges a month without movements", async () => {
+  const expenses = ["9223372036854775807", "-9223372036854775808", "-9223372036854775808", "0", null, "0", "-1", "-2"];
+  const {app, field} = evolutionPanel((start, end) => ({ok: true, json: async () => ({
+    start, end, currency: "BRL", months: expenses.map((expense, index) => ({
+      month: `2026-${String(index + 5).padStart(2, "0")}`, hasRecords: expense !== null,
+      expensesMinor: expense, incomeMinor: expense === null ? null : "0"
+    }))
+  })}));
+  field("start").value = "2026-05";
+  field("end").value = "2026-12";
+  field("end").listeners.input();
+  await field("form").listeners.submit({preventDefault() {}});
+  const comparisons = () => field("list").children.map((row) =>
+    row.children.find((child) => child.className === "evolution-comparison")?.textContent);
+  assert.deepEqual(comparisons(), [
+    undefined,
+    "R$ 184.467.440.737.095.516,15 a menos que no mês anterior.",
+    "Mesmo gasto líquido do mês anterior.",
+    "R$ 92.233.720.368.547.758,08 a mais que no mês anterior.",
+    "Comparação indisponível por falta de movimentos em um dos meses.",
+    "Comparação indisponível por falta de movimentos em um dos meses.",
+    "R$ 0,01 a menos que no mês anterior.",
+    "R$ 0,01 a menos que no mês anterior."
+  ]);
+  field("start").value = "2026-06";
+  field("start").listeners.input();
+  assert.deepEqual(comparisons(), []);
+  app.logout();
+  assert.deepEqual(comparisons(), []);
+});
+
 test("evolution refuses malformed or incomplete months and never shows an empty period as zero", async () => {
   const row = {month: "2026-12", hasRecords: false, expensesMinor: null, incomeMinor: null};
   let months = [row];

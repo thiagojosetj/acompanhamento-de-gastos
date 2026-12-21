@@ -247,6 +247,9 @@ async function checkTransition(page) {
   await expectValue(page, "#evolution-income", "R$ 100,00");
   assert.equal(await page.locator("#evolution-list > li").count(), 3);
   assert.equal(await page.locator("#evolution-list .evolution-absent").count(), 1);
+  assert.equal(await page.locator("#evolution-list > li").first().locator(".evolution-comparison").count(), 0);
+  await expectText(page, "#evolution-list > li:nth-child(2) .evolution-comparison", "Comparação indisponível");
+  await expectValue(page, "#evolution-list > li:nth-child(3) .evolution-comparison", "R$ 104,00 a menos que no mês anterior.");
   await checkWidth(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await checkWidth(page);

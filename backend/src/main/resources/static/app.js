@@ -1118,6 +1118,19 @@ function renderEvolution(months, expected) {
         evolutionValue("Receita", value.earned, scale, "evolution-revenue")
       );
     }
+    if (index > 0) {
+      const comparison = document.createElement("span");
+      comparison.className = "evolution-comparison";
+      const previous = values[index - 1];
+      if (!value || !previous) {
+        comparison.textContent = "Comparação indisponível por falta de movimentos em um dos meses.";
+      } else {
+        const difference = value.spent - previous.spent;
+        comparison.textContent = difference === 0n ? "Mesmo gasto líquido do mês anterior."
+          : `${formatBigCents(difference < 0n ? -difference : difference)} a ${difference < 0n ? "menos" : "mais"} que no mês anterior.`;
+      }
+      row.append(comparison);
+    }
     return row;
   });
   if (recorded) {
