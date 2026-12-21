@@ -500,7 +500,19 @@ async function checkGoalDraft(page) {
 async function checkGuide(page) {
   await selectMonth(page, "2026-06");
   await expectValue(page, "#expenses", "R$ 0,00");
-  await page.fill("#csv-input", example());
+  await page.fill("#csv-input", "rascunho fictício");
+  const file = {name: "exemplo.csv", mimeType: "text/csv", buffer: Buffer.from("\uFEFF" + example().replace(/\n/g, "\r\n"))};
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.setInputFiles("#csv-file", file);
+  await expectText(page, "#csv-message", "Confira uma nova prévia");
+  assert.equal(await page.inputValue("#csv-input"), "rascunho fictício");
+  page.once("dialog", dialog => dialog.accept());
+  await page.setInputFiles("#csv-file", file);
+  await expectText(page, "#csv-message", "Arquivo lido localmente");
+  assert.equal(await page.inputValue("#csv-input"), example());
+  assert.ok(await page.isDisabled("#csv-apply"));
+  assert.equal(await page.locator("#csv-list > li").count(), 0);
+  await checkWidth(page);
   await page.click("#csv-preview");
   await expectText(page, "#csv-list", "novo");
   const rows = page.locator("#csv-list > li");

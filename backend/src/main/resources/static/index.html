@@ -317,7 +317,7 @@
           </form>
           <section class="categories-panel" aria-labelledby="csv-heading">
             <h2 id="csv-heading" tabindex="-1">Importação manual</h2>
-            <p>O formato é próprio e não converte extratos bancários. Cole o texto em UTF-8 com o cabeçalho <code>id,date,description,amount_minor,kind</code> e até 200 registros, um por linha. O limite de 64 KiB inclui o cabeçalho. Use quebras LF, sem aspas, vírgulas nas descrições ou campos multilinha.</p>
+            <p>O formato é próprio e não converte extratos bancários. Cole o texto ou escolha um arquivo CSV UTF-8 com o cabeçalho <code>id,date,description,amount_minor,kind</code> e até 200 registros, um por linha. O limite de 64 KiB inclui o cabeçalho. Use quebras LF ou CRLF, sem aspas, vírgulas nas descrições ou campos multilinha.</p>
             <p>Use data AAAA-MM-DD e centavos inteiros positivos, sem zeros à esquerda. Mantenha o mesmo ID ao reimportar um movimento. IDs diferentes não impedem duplicação. Confira também os lançamentos manuais.</p>
             <details>
               <summary>Tipos aceitos e exemplo</summary>
@@ -325,6 +325,7 @@
               <p>Um café de R$ 4,50 pode ser registrado como <code>cafe-01,2026-01-02,Café,450,EXPENSE</code>.</p>
               <p>Cada ID deve ser único entre seus arquivos e instituições. Use de 1 a 80 letras sem acento, dígitos, traços ou sublinhados. A descrição aceita de 1 a 120 caracteres sem espaços nas pontas.</p>
             </details>
+            <label for="csv-file">Escolher arquivo CSV (opcional)</label><input id="csv-file" type="file" accept=".csv,text/csv">
             <label for="csv-input">Conteúdo CSV</label><textarea id="csv-input" rows="6" spellcheck="false"></textarea>
             <button type="button" id="csv-preview" class="text-button">Conferir prévia</button>
             <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>
