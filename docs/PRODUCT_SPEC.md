@@ -89,7 +89,7 @@ Se a confirmação da edição chegar ao atualizar o mês, um formulário inalte
 
 ### Faturas do mês
 
-O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. Zero é um valor conhecido. Uma resposta indisponível, inválida ou pendente retira os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. O painel não presume que uma fatura esteja em atraso ou paga.
+O cartão da visão geral resume as faturas manuais com vencimento no mês escolhido. Informa a quantidade, o primeiro vencimento no mês e quantas estão sem valor informado. A seção Faturas por vencimento soma em centavos inteiros os valores conhecidos das faturas registradas, informa quantas têm valor e identifica a soma parcial quando há valores desconhecidos. Zero é um valor conhecido. Sem faturas ou sem nenhum valor conhecido, não há soma monetária. A resposta indisponível, inválida ou pendente, a troca de mês e a saída da sessão retiram os dados anteriores. A lista detalhada distingue o período da fatura e a data de vencimento. A soma não compõe o gasto do mês; os valores informados não demonstram dívida, atraso ou pagamento, e podem existir faturas ainda não registradas.
 
 ### Conferência da importação manual
 
