@@ -371,6 +371,11 @@
             </details>
             <label for="csv-file">Escolher arquivo CSV (opcional)</label><input id="csv-file" type="file" accept=".csv,text/csv">
             <label for="csv-input">Conteúdo CSV</label><textarea id="csv-input" rows="6" spellcheck="false"></textarea>
+            <label for="csv-account">Conta bancária para novos lançamentos (opcional)</label>
+            <select id="csv-account"><option value="">Sem vínculo</option></select>
+            <p class="form-hint">Aplicar altera a coluna de conta do lote em edição. Lançamentos já importados mantêm seus vínculos.</p>
+            <button type="button" id="csv-account-apply" class="text-button">Aplicar conta ao lote</button>
+            <p id="csv-account-message" role="status"></p>
             <button type="button" id="csv-preview" class="text-button">Conferir prévia</button>
             <p id="csv-message" role="status"></p><ul id="csv-list" aria-label="Prévia de importação"></ul>
             <label id="csv-warning-choice" hidden><input type="checkbox" id="csv-warning-accept"> Conferi as possíveis duplicatas e quero manter as linhas restantes.</label>
