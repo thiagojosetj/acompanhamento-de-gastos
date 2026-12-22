@@ -35,10 +35,20 @@ class ManualCsvTest {
     @Test
     void countsDataRowsSeparatelyFromTheHeaderAndOptionalFinalNewline() {
         var csv = new StringBuilder(HEADER);
-        for (int i = 0; i < 200; i++) csv.append(i).append(",2026-01-01,Item,1,EXPENSE\n");
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(HEADER));
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(HEADER.stripTrailing()));
+        for (int i = 0; i < 200; i++) {
+            csv.append(i).append(",2026-01-01,Item,1,EXPENSE\n");
+            if (i == 0 || i == 198) {
+                assertEquals(i + 1, ManualCsv.parse(csv.toString()).size());
+                assertEquals(i + 1, ManualCsv.parse(csv.substring(0, csv.length() - 1)).size());
+            }
+        }
         assertEquals(200, ManualCsv.parse(csv.toString()).size());
         assertEquals(200, ManualCsv.parse(csv.substring(0, csv.length() - 1)).size());
         csv.append("extra,2026-01-01,Item,1,EXPENSE");
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(csv.toString()));
+        csv.append('\n');
         assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(csv.toString()));
     }
 
@@ -52,15 +62,29 @@ class ManualCsvTest {
                     .append(i < 199 ? "aa" : "a").append(",1,EXPENSE\n");
         }
         String exact = csv.substring(0, csv.length() - 1);
+        String below = exact.replaceFirst("aa,1,EXPENSE", "a,1,EXPENSE");
+        assertEquals(65_535, below.getBytes(StandardCharsets.UTF_8).length);
         assertEquals(65_536, exact.getBytes(StandardCharsets.UTF_8).length);
+        assertEquals(65_537, csv.toString().getBytes(StandardCharsets.UTF_8).length);
         var service = mock(ManualCsvService.class);
         var controller = new ManualCsvController(service);
+        controller.preview(request(below, declared), () -> "synthetic");
+        verify(service).preview("synthetic", ManualCsv.parse(below));
         controller.preview(request(exact, declared), () -> "synthetic");
         verify(service).preview("synthetic", ManualCsv.parse(exact));
         var oversized = request(csv.toString(), declared);
         var error = assertThrows(ResponseStatusException.class, () -> controller.preview(oversized, () -> "synthetic"));
         assertEquals(413, error.getStatusCode().value());
         verifyNoMoreInteractions(service);
+    }
+
+    @Test
+    void rejectsForbiddenCharactersEvenAtTheFirstCharacter() {
+        String valid = HEADER + "a,2026-01-01,Item,1,EXPENSE";
+        for (char forbidden : new char[] {'\r', '\0'}) {
+            assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(forbidden + valid));
+            assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(valid.replace("Item", "I" + forbidden + "tem")));
+        }
     }
 
     private static MockHttpServletRequest request(String text, boolean declared) {
