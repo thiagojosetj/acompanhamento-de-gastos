@@ -22,6 +22,7 @@ let evolutionSpan = 1; // A null span keeps the manually selected dates when the
 const evolutionShortcuts = [3, 6, 12];
 let authenticated = false;
 let ledgerOwnerToken = null;
+let ofxVersion = 0;
 let ledgerExternalResolved = null;
 let pendingLedgerForm = null;
 let ledgerRefreshRequired = false;
@@ -159,6 +160,7 @@ let interruptedCategoryParent = "";
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  if (typeof ofxVersion !== "undefined") clearOfx();
   closeFieldEdit("none");
   clearFieldEditRetained(false);
   byId("balance-coverage").textContent = "—";
@@ -3128,6 +3130,95 @@ let csvPreviewVersion = 0;
 let csvAttemptVersion = 0;
 let csvFileVersion = 0;
 let csvFileReading = false;
+
+function clearOfx() {
+  ofxVersion++;
+  byId("ofx-file").value = "";
+  byId("ofx-rows").replaceChildren();
+  byId("ofx-actions").hidden = true;
+  byId("ofx-count").textContent = "";
+  byId("ofx-message").textContent = "";
+  byId("ofx-prepare").disabled = true;
+  byId("ofx-prepare").onclick = null;
+}
+
+byId("ofx-clear").addEventListener("click", () => { clearOfx(); byId("ofx-file").focus(); });
+byId("ofx-file").addEventListener("change", async () => {
+  const picker = byId("ofx-file"), file = picker.files[0];
+  picker.value = "";
+  if (!file) return;
+  if (!byId("ofx-actions").hidden && !window.confirm("Descartar a leitura atual para abrir outro extrato?")) return;
+  clearOfx();
+  const session = sessionVersion, owner = ledgerOwnerToken, version = ofxVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === ofxVersion;
+  const message = byId("ofx-message"), prepare = byId("ofx-prepare");
+  if (!owner) { message.textContent = "Atualize o mês para confirmar sua sessão."; return; }
+  if (!file.size || file.size > 65536) { message.textContent = "Escolha um arquivo não vazio de até 64 KiB."; return; }
+  message.textContent = "Lendo o extrato neste aparelho…";
+  try {
+    const [bytes] = await Promise.all([file.arrayBuffer(), import("/ofx.js"), import("/ofx-review.js")]);
+    if (!current()) return;
+    const {transactions} = await globalThis.ClaraOfx.parse(bytes);
+    if (!current()) return;
+    const review = globalThis.ClaraOfxReview;
+    const decisions = transactions.map(() => "");
+    const count = () => {
+      const pending = decisions.filter(v => !v).length;
+      const selected = decisions.filter(v => v && v !== "SKIP").length;
+      byId("ofx-count").textContent = `Para conferir: ${selected} · Sem escolha: ${pending} · Fora do lote: ${transactions.length-selected-pending}`;
+      prepare.disabled = pending > 0 || selected === 0;
+    };
+    const rows = transactions.map((row, index) => {
+      const item = document.createElement("li"), label = document.createElement("label");
+      const amount = document.createElement("strong"), select = document.createElement("select");
+      label.htmlFor = select.id = "ofx-kind-" + index;
+      label.textContent = row.date.split("-").reverse().join("/") + " · " + row.description;
+      amount.textContent = review.money(row.amountMinor);
+      amount.id = "ofx-amount-" + index;
+      select.setAttribute("aria-describedby", amount.id);
+      select.add(new Option("Escolha o tipo", ""));
+      for (const value of review.choices(row.type)) select.add(new Option(review.labels[value], value));
+      select.addEventListener("change", () => {
+        if (current()) { decisions[index] = select.value; count(); }
+      });
+      item.append(label, amount, select);
+      return item;
+    });
+    byId("ofx-rows").replaceChildren(...rows);
+    byId("ofx-actions").hidden = false;
+    count();
+    message.textContent = "Confira cada movimento. Preparar o lote não envia nem grava os lançamentos.";
+    prepare.onclick = () => {
+      if (!current()) return;
+      if (ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled) {
+        message.textContent = "Resolva a operação pendente ou aguarde a leitura do CSV."; return;
+      }
+      const input = byId("csv-input");
+      let value;
+      try { value = review.csv(transactions, decisions); }
+      catch (error) { message.textContent = error.message; return; }
+      if (input.value && !window.confirm("Substituir o conteúdo CSV pelos movimentos escolhidos?")) return;
+      if (!current()) return;
+      input.value = value;
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      clearOfx();
+      byId("csv-message").textContent = "Lote preparado. Conferir prévia envia ao diário local as linhas abaixo. Só a confirmação grava.";
+      byId("csv-heading").focus();
+    };
+  } catch (error) {
+    if (!current()) return;
+    const errors = {
+      ENCODING: "Confira a codificação declarada do arquivo. Use UTF-8 ou Windows-1252.",
+      DATE: "Confira as datas e o período do extrato.",
+      FITID: "Falta um identificador único ou há identificadores repetidos.",
+      AMOUNT: "O valor ou o sinal diverge do tipo de movimento. Confira os centavos.",
+      DESCRIPTION: "Confira as descrições. Use até 120 caracteres sem aspas ou vírgulas.",
+      CRYPTO: "Use o acesso privado HTTPS ou o endereço local do aplicativo."
+    };
+    message.textContent = Object.hasOwn(errors, error?.code) ? errors[error.code] :
+      "Não foi possível ler todo o extrato. Confira a sessão e use um OFX de uma conta corrente em reais com débitos e créditos.";
+  }
+});
 
 function cancelCsvFileRead() {
   csvFileVersion++;
