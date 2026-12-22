@@ -1058,6 +1058,66 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void csvPreviewUsesOneStatementAtTheLimitAndPreservesMixedRows() throws Exception {
+        String header = "id,date,description,amount_minor,kind\n";
+        var day = LocalDate.of(2026, 1, 15);
+        manualCsvService.apply(alice, UUID.randomUUID(), "original-digest", ManualCsv.parse(header + String.join("\n",
+                "repeated,2026-01-15,Original repeated,101,EXPENSE",
+                "changed,2026-01-15,Original conflict,102,EXPENSE",
+                "deleted,2026-01-15,Original deleted,103,EXPENSE")));
+        manualCsvService.apply(bob, UUID.randomUUID(), "other-digest", ManualCsv.parse(header +
+                "other,2026-01-15,Other owner,104,EXPENSE"));
+        UUID repeatedId = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'repeated'", UUID.class, alice);
+        UUID changedId = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'changed'", UUID.class, alice);
+        UUID deletedId = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'deleted'", UUID.class, alice);
+        assertEquals(true, ledger.update(repeatedId, alice, 0, day, "Edited repeated", 201, Transaction.Kind.EXPENSE));
+        assertEquals(true, ledger.update(changedId, alice, 0, day, "Edited conflict", 202, Transaction.Kind.EXPENSE));
+        assertEquals(true, ledger.delete(deletedId, alice));
+
+        StringBuilder csv = new StringBuilder(header).append(String.join("\n",
+                "new-repeated,2026-01-15,New same original,101,EXPENSE",
+                "repeated,2026-01-15,Original repeated,101,EXPENSE",
+                "changed,2026-01-15,Changed description,102,EXPENSE",
+                "new-conflict,2026-01-15,New same conflict,102,EXPENSE",
+                "deleted,2026-01-15,Original deleted,103,EXPENSE",
+                "new-deleted,2026-01-15,New same deleted,103,EXPENSE",
+                "other,2026-01-15,Other owner,104,EXPENSE",
+                "z-first,2026-01-15,First duplicate,105,CARD_PURCHASE",
+                "a-second,2026-01-15,Second duplicate,105,CARD_PURCHASE",
+                "current,2026-01-15,New current amount,201,EXPENSE"));
+        for (int i = 10; i < 200; i++) {
+            csv.append("\nrow-").append(i).append(",2026-01-15,Item O'Brien,").append(1000 + i).append(",EXPENSE");
+        }
+        var rows = ManualCsv.parse(csv.toString());
+        assertEquals(200, rows.size());
+        var expected = new java.util.ArrayList<ManualCsvService.Preview>();
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            String state = i == 1 ? "REPEATED" : i == 2 || i == 4 ? "CONFLICT" : "NEW";
+            expected.add(new ManualCsvService.Preview(row.id(), row.date().toString(), row.description(),
+                    row.amountMinor(), row.kind().name(), state, i >= 7 && i <= 9));
+        }
+        assertEquals(expected, manualCsvService.preview(alice, rows));
+
+        // Count JDBC statements in the isolated connection rather than relying on SQL text or a timing threshold.
+        var statements = new java.util.concurrent.atomic.AtomicInteger();
+        try (var database = jdbc.getDataSource().getConnection()) {
+            var counted = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                    java.sql.Connection.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> {
+                        if (java.util.Set.of("prepareStatement", "createStatement", "prepareCall").contains(method.getName())) statements.incrementAndGet();
+                        try { return method.invoke(database, args); }
+                        catch (java.lang.reflect.InvocationTargetException error) { throw error.getCause(); }
+                    });
+            var source = new org.springframework.jdbc.datasource.SingleConnectionDataSource(counted, true);
+            var service = new ManualCsvService(new JdbcTemplate(source), ledger);
+            assertEquals(java.util.List.of(), service.preview(alice, java.util.List.of()));
+            assertEquals(0, statements.get());
+            assertEquals(expected, service.preview(alice, rows));
+            assertEquals(1, statements.get());
+        }
+    }
+
+    @Test
     void csvBatchIsAtomicIdempotentOwnerScopedAndCancelable() throws Exception {
         String csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE\nb,2026-01-02,Synthetic,123,EXPENSE\n";
         UUID op = UUID.randomUUID();
