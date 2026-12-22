@@ -366,9 +366,20 @@
             <p class="form-hint" id="ofx-help">Até 64 KiB e 200 movimentos. Confira as descrições e evite dados pessoais. Deixe de fora o que já lançou manualmente. No cartão, somente compras confirmadas entram no lote.</p>
             <details id="sheet-panel" class="sheet-panel">
               <summary>Importar planilha CSV do banco</summary>
-              <p>Leitura local de arquivos UTF-8 de até 64 KiB e 200 linhas, somente em reais e sem saldos. O layout varia conforme o banco. O arquivo bruto não é enviado.</p>
+              <p>Leitura local de arquivos de até 64 KiB e 200 movimentos, somente em reais e sem saldos. O layout varia conforme o banco. O arquivo bruto não é enviado.</p>
               <p>Confira a moeda e o sinal da compra no cartão. Use o mesmo apelido para a mesma conta ou cartão. Verifique as descrições antes do envio, pois podem conter identificadores ou dados pessoais.</p>
               <p>Trocar o formato pode duplicar movimentos. Sem ID estável, duas compras iguais em arquivos diferentes podem aparecer como uma só. Confira também as linhas marcadas como já importadas.</p>
+              <details id="sheet-advanced">
+                <summary>Opções avançadas de leitura</summary>
+                <label for="sheet-encoding">Codificação do arquivo</label>
+                <select id="sheet-encoding"><option value="utf-8">UTF-8 (padrão)</option><option value="windows-1252">Windows-1252 (legado)</option></select>
+                <label for="sheet-skip-lines">Linhas iniciais a ignorar</label>
+                <select id="sheet-skip-lines">
+                  <option value="0">0 (padrão)</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option>
+                </select>
+                <p>Ignore somente linhas de título ou metadados antes do cabeçalho. Nunca pule linhas de movimentos. A linha seguinte será lida como cabeçalho.</p>
+              </details>
+              <p id="sheet-read-options" class="form-hint" role="status">UTF-8 · 0 linhas iniciais serão ignoradas.</p>
               <label for="sheet-file">Escolher planilha CSV ou TSV</label>
               <input id="sheet-file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values">
               <div id="sheet-mapping" hidden>

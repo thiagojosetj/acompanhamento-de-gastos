@@ -26,6 +26,7 @@ let ofxVersion = 0;
 let sheetVersion = 0;
 let sheetTable = null;
 let sheetReviewValues = null;
+let sheetReadOptions = null;
 let ledgerExternalResolved = null;
 let pendingLedgerForm = null;
 let ledgerRefreshRequired = false;
@@ -3320,18 +3321,50 @@ let csvAttemptVersion = 0;
 let csvFileVersion = 0;
 let csvFileReading = false;
 
-function clearSheet() {
+function readSheetOptions() {
+  const encoding = byId("sheet-encoding").value;
+  const skip = byId("sheet-skip-lines").value;
+  if (!["utf-8", "windows-1252"].includes(encoding) || !/^(?:[0-9]|10)$/.test(skip)) return null;
+  return {encoding, skipLines: Number(skip)};
+}
+
+function sameSheetOptions(options) {
+  const selected = readSheetOptions();
+  return Boolean(options && selected && selected.encoding === options.encoding && selected.skipLines === options.skipLines);
+}
+
+function describeSheetOptions(options) {
+  if (!options) return "Confira as opções avançadas de leitura.";
+  const encoding = options.encoding === "utf-8" ? "UTF-8" : "Windows-1252";
+  return encoding + " · " + options.skipLines + (options.skipLines === 1 ? " linha inicial" : " linhas iniciais");
+}
+
+function updateSheetOptionsNotice() {
+  const options = readSheetOptions();
+  byId("sheet-read-options").textContent = options
+    ? describeSheetOptions(options) + (options.skipLines === 1 ? " será ignorada." : " serão ignoradas.")
+    : describeSheetOptions(null);
+}
+
+function clearSheet({resetReadOptions = true} = {}) {
   sheetVersion++;
   sheetTable = null;
+  sheetReadOptions = null;
   byId("sheet-file").value = "";
   byId("sheet-mapping").hidden = true;
   byId("sheet-status").textContent = "";
   for (const id of ["sheet-bank", "sheet-source", "sheet-alias"]) byId(id).value = "";
   for (const id of ["sheet-date", "sheet-description", "sheet-amount", "sheet-id"]) byId(id).replaceChildren();
+  if (resetReadOptions) {
+    byId("sheet-encoding").value = "utf-8";
+    byId("sheet-skip-lines").value = "0";
+    byId("sheet-advanced").open = false;
+  }
+  updateSheetOptionsNotice();
 }
 
-function clearOfx({keepSheet = false} = {}) {
-  if (!keepSheet) clearSheet();
+function clearOfx({keepSheet = false, keepSheetReadOptions = false} = {}) {
+  if (!keepSheet) clearSheet({resetReadOptions: !keepSheetReadOptions});
   sheetReviewValues = null;
   ofxVersion++;
   byId("ofx-file").value = "";
@@ -3420,8 +3453,8 @@ function renderOfxReview(transactions, card, current, message, prepare) {
 }
 
 const sheetErrors = {
-  FORMAT: "Confira o formato, o cabeçalho e o limite de 200 linhas.",
-  ENCODING: "Use um arquivo CSV ou TSV em UTF-8.",
+  FORMAT: "Confira o formato, as linhas iniciais, o cabeçalho e o limite de 200 movimentos.",
+  ENCODING: "Confira a codificação do arquivo. Use UTF-8 ou escolha Windows-1252 nas opções avançadas.",
   DATE: "Confira as datas no formato dia/mês/ano ou AAAA-MM-DD.",
   FITID: "Confira os identificadores e o apelido estável.",
   AMOUNT: "Confira as moedas e os valores. Use somente reais e confira o sinal das compras.",
@@ -3442,17 +3475,21 @@ byId("sheet-file").addEventListener("change", async () => {
   picker.value = "";
   if (!file) return;
   if ((sheetTable || !byId("ofx-actions").hidden) && !window.confirm("Descartar a leitura atual para abrir outra planilha?")) return;
-  clearOfx();
+  const options = readSheetOptions();
+  clearOfx({keepSheetReadOptions: true});
   const session = sessionVersion, owner = ledgerOwnerToken, version = sheetVersion;
-  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === sheetVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === sheetVersion && sameSheetOptions(options);
   const message = byId("sheet-status");
   if (!owner) { message.textContent = "Atualize o mês para confirmar sua sessão."; return; }
   if (!file.size || file.size > 65536) { message.textContent = "Escolha um arquivo não vazio de até 64 KiB."; return; }
-  message.textContent = "Lendo a planilha neste aparelho…";
+  if (!options) { message.textContent = "Confira as opções avançadas de leitura."; return; }
+  sheetReadOptions = options;
+  message.textContent = "Lendo a planilha neste aparelho. " + describeSheetOptions(options) +
+    (options.skipLines === 1 ? " será ignorada." : " serão ignoradas.");
   try {
     const [bytes] = await Promise.all([file.arrayBuffer(), import("/bank-sheet.js")]);
     if (!current()) return;
-    const table = globalThis.ClaraSheet.read(bytes);
+    const table = globalThis.ClaraSheet.read(bytes, options);
     if (!current()) return;
     sheetTable = table;
     for (const id of ["sheet-date", "sheet-description", "sheet-amount", "sheet-id"]) {
@@ -3462,9 +3499,20 @@ byId("sheet-file").addEventListener("change", async () => {
       table.headers.forEach((header, index) => select.add(new Option((index + 1) + " · " + header, String(index))));
     }
     byId("sheet-mapping").hidden = false;
-    message.textContent = "Escolha explicitamente o banco, a origem e cada coluna.";
+    message.textContent = describeSheetOptions(options) + (options.skipLines === 1 ? " ignorada" : " ignoradas") + " · " + table.rows.length +
+      " movimento(s) para conferir. Escolha explicitamente o banco, a origem e cada coluna.";
   } catch (error) { if (current()) message.textContent = sheetError(error); }
 });
+for (const id of ["sheet-encoding", "sheet-skip-lines"]) {
+  const changed = () => {
+    updateSheetOptionsNotice();
+    if (!sheetReadOptions || sameSheetOptions(sheetReadOptions)) return;
+    clearOfx({keepSheetReadOptions: true});
+    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+  };
+  byId(id).addEventListener("input", changed);
+  byId(id).addEventListener("change", changed);
+}
 const sheetFields = ["sheet-bank", "sheet-source", "sheet-alias", "sheet-date", "sheet-description", "sheet-amount", "sheet-id"];
 for (const id of sheetFields) {
   const changed = () => {
@@ -3485,6 +3533,12 @@ for (const id of sheetFields) {
 }
 byId("sheet-review").addEventListener("click", async () => {
   if (!sheetTable) return;
+  if (!sameSheetOptions(sheetReadOptions)) {
+    clearOfx({keepSheetReadOptions: true});
+    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+    return;
+  }
+  const readOptions = sheetReadOptions;
   const table = sheetTable, owner = ledgerOwnerToken, session = sessionVersion;
   const value = id => byId(id).value;
   const bank = value("sheet-bank"), source = value("sheet-source"), alias = value("sheet-alias");
@@ -3501,7 +3555,7 @@ byId("sheet-review").addEventListener("click", async () => {
   clearOfx({keepSheet: true});
   const version = ++sheetVersion, reviewVersion = ofxVersion;
   const current = () => session === sessionVersion && owner === ledgerOwnerToken
-    && version === sheetVersion && reviewVersion === ofxVersion;
+    && version === sheetVersion && reviewVersion === ofxVersion && sameSheetOptions(readOptions);
   message.textContent = "Preparando revisão local…";
   try {
     await Promise.all([import("/bank-sheet.js"), import("/ofx-review.js")]);
