@@ -908,6 +908,44 @@ async function checkOfx(page) {
   assert.equal(leaked, false);
 }
 
+async function checkBankSheets(page) {
+  let leaked = false;
+  const watch = req => {
+    if (/NUNCA-ENVIAR|apelido-teste|id-bruto|ColunaOculta/.test(req.url() + (req.postData() || ""))) leaked = true;
+  };
+  page.on("request", watch);
+  await page.click("#sheet-panel summary");
+  for (const [bank, source, sign, type] of [
+    ["btg", "account", "-", "EXPENSE"], ["rico", "card-negative", "-", "CARD_PURCHASE"],
+    ["xp", "card-positive", "", "CARD_PURCHASE"]
+  ]) {
+    await page.fill("#csv-input", "");
+    const csv = "Data;Histórico;Valor;Referência;ColunaOculta\r\n" +
+      "23/08/2026;Exemplo " + bank + ";" + sign + "47,13;id-bruto;NUNCA-ENVIAR\r\n";
+    await page.setInputFiles("#sheet-file", {name: bank + ".csv", mimeType: "text/csv", buffer: Buffer.from(csv)});
+    await page.waitForSelector("#sheet-mapping");
+    await page.selectOption("#sheet-bank", bank);
+    await page.selectOption("#sheet-source", source);
+    await page.fill("#sheet-alias", "apelido-teste");
+    for (const [index, field] of ["date", "description", "amount", "id"].entries()) {
+      await page.selectOption("#sheet-" + field, String(index));
+    }
+    await page.click("#sheet-review");
+    await expectText(page, "#ofx-amount-0", "− R$ 47,13");
+    await page.selectOption("#ofx-kind-0", type);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.click("#ofx-prepare");
+    assert.ok((await page.inputValue("#csv-input")).endsWith(",2026-08-23,Exemplo " + bank + ",4713," + type));
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", "novo");
+    assert.equal(await page.inputValue("#sheet-alias"), "");
+    assert.ok(await page.isHidden("#sheet-mapping"));
+  }
+  page.off("request", watch);
+  assert.equal(leaked, false);
+  await page.fill("#csv-input", "");
+}
+
 async function checkInstallationAssets(page) {
   const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute("href");
   assert.equal(manifestUrl, "/manifest.webmanifest");
@@ -965,6 +1003,8 @@ async function run() {
       console.log("Executando " + check.name);
       await check(page);
     }
+    console.log("Executando checkBankSheets");
+    await checkBankSheets(page);
     console.log("Executando checkOfx");
     await checkOfx(page);
     await page.click("#logout");

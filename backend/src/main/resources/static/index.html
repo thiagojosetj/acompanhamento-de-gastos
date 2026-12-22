@@ -354,6 +354,29 @@
               <input type="file" id="ofx-file" accept=".ofx" aria-describedby="ofx-help">
             </label>
             <p class="form-hint" id="ofx-help">Até 64 KiB e 200 movimentos. Confira as descrições e evite dados pessoais. Deixe de fora o que já lançou manualmente. No cartão, somente compras confirmadas entram no lote.</p>
+            <details id="sheet-panel" class="sheet-panel">
+              <summary>Importar planilha CSV do banco</summary>
+              <p>Leitura local de arquivos UTF-8 de até 64 KiB e 200 linhas, somente em reais e sem saldos. O layout varia conforme o banco. O arquivo bruto não é enviado.</p>
+              <p>Confira a moeda e o sinal da compra no cartão. Use o mesmo apelido para a mesma conta ou cartão. Verifique as descrições antes do envio, pois podem conter identificadores ou dados pessoais.</p>
+              <p>Trocar o formato pode duplicar movimentos. Sem ID estável, duas compras iguais em arquivos diferentes podem aparecer como uma só. Confira também as linhas marcadas como já importadas.</p>
+              <label for="sheet-file">Escolher planilha CSV ou TSV</label>
+              <input id="sheet-file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values">
+              <div id="sheet-mapping" hidden>
+                <label for="sheet-bank">Banco</label>
+                <select id="sheet-bank"><option value="">Escolha o banco</option><option value="btg">BTG</option><option value="rico">Rico</option><option value="xp">XP</option></select>
+                <label for="sheet-source">Origem e sinal</label>
+                <select id="sheet-source"><option value="">Escolha a origem</option><option value="account">Conta digital</option><option value="card-negative">Cartão · compra negativa</option><option value="card-positive">Cartão · compra positiva</option></select>
+                <label for="sheet-alias">Apelido estável da conta ou cartão</label>
+                <input id="sheet-alias" maxlength="32" placeholder="Ex.: conta-principal" autocomplete="off">
+                <label for="sheet-date">Coluna de data</label><select id="sheet-date"></select>
+                <label for="sheet-description">Coluna de descrição</label><select id="sheet-description"></select>
+                <label for="sheet-amount">Coluna de valor em reais</label><select id="sheet-amount"></select>
+                <label for="sheet-id">Coluna de identificador</label><select id="sheet-id"></select>
+                <button id="sheet-review" type="button" class="text-button">Abrir revisão manual</button>
+              </div>
+              <p id="sheet-status" role="status"></p>
+              <button id="sheet-clear" type="button" class="text-button">Descartar planilha e revisão</button>
+            </details>
             <p id="ofx-message" role="status" class="message"></p>
             <div id="ofx-actions" hidden>
               <div class="ofx-progress">
