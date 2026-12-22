@@ -216,6 +216,8 @@ def build(root, postgres, destination):
     destination = output_path(root, destination)
     postgres = input_path(postgres)
     app = application_jar(root)
+    example = checked_file(root / 'scripts' / 'panel' / 'synthetic-statement.xml')
+    android = checked_file(root / 'scripts' / 'preview' / 'Abrir-Previa-Android.cmd')
     sources = [checked_file(root / 'scripts' / folder / name) for folder, names in (
         ('local', LOCAL_FILES), ('preview', PREVIEW_FILES)) for name in names]
     with postgres.open('rb') as pg_stream, app.open('rb') as app_stream, tempfile.TemporaryDirectory() as work:
@@ -236,8 +238,9 @@ def build(root, postgres, destination):
                 with ZipFile(stage, 'w', compression=ZIP_DEFLATED) as output:
                     for member, name in pg_files:
                         copy_member(pg, member, output, name)
-                    for path in (driver, finance, *sources):
+                    for path in (driver, finance, android, *sources):
                         output.write(path, 'Clara/' + path.name)
+                    output.write(example, 'Clara/Exemplo-Julho-2026.ofx')
                     app_stream.seek(0)
                     with output.open('Clara/app.jar', 'w') as outgoing:
                         shutil.copyfileobj(app_stream, outgoing, length=1024 * 1024)
