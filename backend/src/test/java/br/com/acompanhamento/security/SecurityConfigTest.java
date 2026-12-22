@@ -69,6 +69,19 @@ class SecurityConfigTest {
     }
 
     @Test
+    void offlineAssetsPermitOnlyExactPublicGetRoutes() throws Exception {
+        for (String path : List.of("/clara-worker.js", "/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js")) {
+            mvc.perform(get(path)).andExpect(status().isNoContent());
+            mvc.perform(head(path)).andExpect(status().isUnauthorized());
+            mvc.perform(post(path).with(csrf())).andExpect(status().isUnauthorized());
+            mvc.perform(get(path + "/private")).andExpect(status().isUnauthorized());
+        }
+        for (String path : List.of("/bolso", "/bolso-backup.js", "/clara-pocket-store.json", "/api/bolso", "/ofx.js")) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
     void loginAndLogoutRequireCsrfAndProtectSession() throws Exception {
         mvc.perform(post("/login").param("username", "test-user").param("password", "synthetic-password"))
                 .andExpect(status().isForbidden());
@@ -102,6 +115,11 @@ class SecurityConfigTest {
 
     @RestController
     static class PrivateController {
+        @GetMapping({"/clara-worker.js", "/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"})
+        ResponseEntity<Void> offlineAsset() {
+            return ResponseEntity.noContent().build();
+        }
+
         @GetMapping("/api/private")
         ResponseEntity<Void> privateRoute() {
             return ResponseEntity.ok().build();
