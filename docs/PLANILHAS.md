@@ -32,6 +32,10 @@ O identificador fica no mesmo formato que o leitor OFX, prefixo `ofx_` ou `ofx_c
 
 Sem coluna de identificador, o leitor usa a data civil, a descrição normalizada (NFC, sem espaços nas extremidades), o valor em centavos com sinal e a sequência de ocorrências idênticas no arquivo, começando em um. Assim é possível reimportar o mesmo conjunto de linhas. Arquivos com intervalos sobrepostos, uma ocorrência idêntica omitida, descrições ou valores alterados, troca do apelido, de banco ou do tipo de origem podem resultar em falhas de reconhecimento ou duplicação. OFX e planilha têm domínios diferentes; confira movimentos que já foram registrados em outro formato. Um hash de identidade não garante anonimato.
 
+Sem ID estável, uma compra igual em data, descrição e valor a outra em um arquivo diferente pode aparecer como já importada, mesmo sendo distinta. Confira também esses casos e registre manualmente o que faltar. Examine cada descrição. O conteúdo dela será enviado à prévia do diário, mesmo se repetir o identificador ou incluir dados pessoais.
+
+O leitor recusa cabeçalhos de saldo e alguns indicadores explícitos de moeda estrangeira no campo de valor. Colunas usuais de moeda, como Moeda, Moeda da transação, Currency e CurrencyCode, precisam indicar BRL, R$, real ou reais em todas as linhas. Cabeçalhos personalizados podem não ser reconhecidos. Confirme que a planilha contém só valores em reais e não misture moedas. Não há conversão cambial.
+
 ## Verificação
 
 Execute `node --test backend/src/test/js/bank-sheet.test.cjs`. Os testes usam três disposições de colunas inventadas para BTG, Rico e XP, testando contrato do CSV de revisão, separadores, codificação, limites, datas reais, valores monetários, identidade e erros sem conteúdo do arquivo. A compatibilidade com arquivos efetivamente exportados por cada instituição ainda precisa de validação com exemplos preparados pelo titular fora do repositório.

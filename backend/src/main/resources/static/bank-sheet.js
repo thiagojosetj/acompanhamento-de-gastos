@@ -97,7 +97,14 @@
     if (options.id !== -1) indexes.push(options.id);
     if (indexes.some(index => !Number.isInteger(index) || index < 0 || index >= table.headers.length) ||
         new Set(indexes).size !== indexes.length) fail("MAPPING");
-    if (/(^|[^a-z])(?:saldo|balance)(?=$|[^a-z])/.test(balanceLabel(table.headers[options.amount]))) fail("MAPPING");
+    const label = balanceLabel(table.headers[options.amount]);
+    if (/saldo|balance/.test(label)) fail("MAPPING");
+    if (/[$€£¥]|(?:^|[^a-z])(?:usd|eur|gbp|ars|jpy|dolar(?:es)?|euro(?:s)?)(?:$|[^a-z])/.test(label.replace(/r\$/g, ""))) fail("AMOUNT");
+    table.headers.forEach((header, index) => {
+      const heading = balanceLabel(header).replace(/[\s_-]+/g, "");
+      if (/^(?:moeda(?:da(?:compra|transacao)|original)?|currency(?:code)?|codigodamoeda)$/.test(heading)
+          && table.rows.some(row => !/^(?:brl|r\$|real|reais)$/.test(balanceLabel(row[index])))) fail("AMOUNT");
+    });
     return {bank: options.bank, source: options.source, alias: options.alias,
       date: options.date, description: options.description, amount: options.amount, id: options.id};
   }

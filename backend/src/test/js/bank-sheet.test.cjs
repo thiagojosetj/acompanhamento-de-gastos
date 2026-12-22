@@ -15,6 +15,24 @@ const options = (overrides = {}) => ({bank: "btg", source: "account", alias: "ca
 const rows = (data, headers = ["Dia", "Histórico", "Valor"]) => ({headers, rows: data});
 const error = code => exception => exception.code === code && exception.message === code;
 
+test("rejects balances, non-BRL and missing explicit currencies before review", async () => {
+  const line = ["05/09/2026", "Compra teste", "-1,00"];
+  for (const title of ["SaldoFinal", "saldo disponível", "ClosingBalance"]) {
+    await assert.rejects(sheet.parse(rows([line], ["Data", "Descrição", title]), options()), error("MAPPING"));
+  }
+  for (const title of ["Valor em USD", "Preço (€)", "Valor US$", "Valor em dólares"]) {
+    await assert.rejects(sheet.parse(rows([line], ["Data", "Descrição", title]), options()), error("AMOUNT"));
+  }
+  for (const title of ["Moeda", "Currency", "Código da moeda", "Moeda da transação"]) {
+    const headers = ["Data", "Descrição", "Valor (R$)", title];
+    const good = [...line, "BRL"];
+    assert.equal((await sheet.parse(rows([good], headers), options())).transactions.length, 1);
+    for (const other of ["", "USD", "EUR", "BRL/USD"]) {
+      await assert.rejects(sheet.parse(rows([good, [...line, other]], headers), options()), error("AMOUNT"));
+    }
+  }
+});
+
 test("synthetic BTG semicolon text with BOM maps account movements for review", async () => {
   const table = read('\uFEFFData;Descrição;Movimento;ID\r\n"2/3/2026";"Café";"-R$ 1.234,56";synthetic-1\r\n03/03/2026;Recebido;+45,67;synthetic-2\r\n');
   assert.deepEqual(table.headers, ["Data", "Descrição", "Movimento", "ID"]);

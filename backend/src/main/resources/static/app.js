@@ -3364,10 +3364,10 @@ const sheetErrors = {
   ENCODING: "Use um arquivo CSV ou TSV em UTF-8.",
   DATE: "Confira as datas no formato dia/mês/ano ou AAAA-MM-DD.",
   FITID: "Confira os identificadores e o apelido estável.",
-  AMOUNT: "Confira os valores em reais e o sinal das compras.",
+  AMOUNT: "Confira as moedas e os valores. Use somente reais e confira o sinal das compras.",
   DESCRIPTION: "Confira as descrições de até 120 caracteres sem aspas ou vírgulas.",
   CRYPTO: "Use o endereço local ou HTTPS privado.",
-  MAPPING: "Escolha o banco, a origem e as colunas correspondentes."
+  MAPPING: "Escolha banco, origem e colunas. Use o valor de cada movimento, sem saldos."
 };
 function sheetError(error) {
   return Object.hasOwn(sheetErrors, error?.code) ? sheetErrors[error.code] : "Não foi possível ler a planilha. Confira o formato e o mapeamento.";
