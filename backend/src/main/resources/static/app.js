@@ -3389,7 +3389,6 @@ function clearCsvPreview(message) {
   byId("csv-message").textContent = message;
 }
 
-// Editing the text invalidates the preview but still allows the submitted batch to report its result.
 function canonicalCsvAccount(value) {
   return typeof value === "string" && value.length === 36
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
@@ -3434,7 +3433,7 @@ function applyCsvAccount(body, accountId) {
 
 function refreshCsvAccounts() {
   const select = byId("csv-account");
-  const previous = select.value;
+  const previous = select.value || csvAccountBody(byId("csv-input").value)?.accountId;
   if (!Array.isArray(accounts)) {
     select.replaceChildren();
     select.value = "";
@@ -3462,6 +3461,17 @@ byId("csv-account-apply").addEventListener("click", () => {
   input.value = result;
   input.dispatchEvent(new Event("input", {bubbles:true}));
   message.textContent = id ? "Conta aplicada ao lote em edição. Confira a nova prévia." : "Lote sem vínculo. Confira a nova prévia.";
+});
+
+function resetCsvAccountSelection() {
+  const parsed = csvAccountBody(byId("csv-input").value);
+  byId("csv-account").value = parsed?.linked && availableCsvAccount(parsed.accountId) ? parsed.accountId : "";
+  byId("csv-account-message").textContent = "";
+}
+
+byId("csv-account").addEventListener("change", () => {
+  clearCsvPreview("Confira a seleção de conta antes da prévia.");
+  byId("csv-account-message").textContent = "Use Aplicar conta ao lote para modificar o CSV.";
 });
 
 function invalidateCsvAttempt(message) {
@@ -3533,6 +3543,7 @@ async function canConfirmCsv(pending, body) {
 
 byId("csv-input").addEventListener("input", () => {
   cancelCsvFileRead();
+  resetCsvAccountSelection();
   clearCsvPreview(byId("csv-preview").disabled ? "Aguarde o resultado do lote anterior." : "Confira uma nova prévia antes de importar.");
 });
 byId("csv-file").addEventListener("change", async () => {
@@ -3556,6 +3567,7 @@ byId("csv-file").addEventListener("change", async () => {
     const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes).replace(/\r\n/g, "\n");
     if (text.includes("\r")) throw new Error();
     input.value = text;
+    resetCsvAccountSelection();
     clearCsvPreview("Arquivo lido localmente. Confira o conteúdo e solicite uma prévia.");
   } catch (error) {
     if (current()) clearCsvPreview("Não foi possível carregar o arquivo. Verifique UTF-8, tamanho e quebras de linha.");
@@ -3566,6 +3578,15 @@ byId("csv-file").addEventListener("change", async () => {
 byId("csv-preview").addEventListener("click", async () => {
   if (byId("csv-preview").disabled) return;
   if (csvFileReading) { byId("csv-message").textContent = "Aguarde a leitura do arquivo local."; return; }
+  const selection = csvAccountBody(byId("csv-input").value);
+  if (selection?.linked && !availableCsvAccount(selection.accountId)) {
+    clearCsvPreview("A conta não está disponível. Aguarde a atualização das contas ou confira o lote.");
+    return;
+  }
+  if (selection && (selection.accountId || "") !== byId("csv-account").value) {
+    clearCsvPreview("Confira a conta escolhida. Aplique ao lote ou restaure a seleção original antes de conferir a prévia.");
+    return;
+  }
   clearCsvPreview("Validando prévia…");
   const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = csvPreviewVersion;
   const current = () => session === sessionVersion && owner === ledgerOwnerToken
@@ -3584,6 +3605,8 @@ byId("csv-preview").addEventListener("click", async () => {
     if (!matchesCsvPreview(rows, body)) throw new Error("A prévia não corresponde ao conteúdo enviado. Confira novamente.");
     const canConfirm = await canConfirmCsv(pending, body);
     if (!current()) return;
+    const destination = selection?.linked ? availableCsvAccount(selection.accountId) : null;
+    if (selection?.linked && !destination) throw new Error("A conta não está disponível. Atualize o mês e confira o lote.");
     if (ledgerRefreshRequired || ledgerExternalResolved || pending !== localStorage.getItem(key)) {
       throw new Error("A operação mudou. Atualize o mês e confira uma nova prévia.");
     }
@@ -3593,7 +3616,7 @@ byId("csv-preview").addEventListener("click", async () => {
       item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
       if (row.accountId) {
         item.textContent += row.state === "NEW"
-          ? " · Conta a atribuir: " + availableCsvAccount(row.accountId).name
+          ? " · Conta a atribuir: " + destination.name
           : " · Vínculo existente preservado";
       }
       if (row.possibleDuplicate) {
@@ -3609,6 +3632,7 @@ byId("csv-preview").addEventListener("click", async () => {
             const lines = body.split("\n");
             lines.splice(index + 1, 1);
             byId("csv-input").value = lines.join("\n");
+            resetCsvAccountSelection();
             cancelCsvFileRead();
             clearCsvPreview("Linha retirada do CSV. Confira uma nova prévia antes de importar.");
             byId("csv-input").focus();
