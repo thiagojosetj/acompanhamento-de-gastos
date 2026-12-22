@@ -27,6 +27,7 @@ class PluggySandboxClientTest {
     private boolean invalidZeroPages;
     private boolean zeroTotalMultiPage;
     private boolean authorizationHeaderSeen;
+    private String accountTypeJson = "";
 
     @BeforeEach
     void setup() throws IOException {
@@ -57,12 +58,47 @@ class PluggySandboxClientTest {
         assertEquals(1, result.accounts().size());
         assertEquals(-1234L, result.accounts().getFirst().transactions().getFirst().amountMinor().orElseThrow());
         assertTrue(result.accounts().getFirst().balanceMinor().isEmpty());
+        assertTrue(result.accounts().getFirst().type().isEmpty());
+        assertTrue(result.accounts().getFirst().transactions().getFirst().type().isEmpty());
         assertEquals("2026-12-01T12:00:00Z", result.lastUpdatedAt().toString());
         assertFalse(result.toString().contains("2026"));
         assertFalse(result.accounts().getFirst().toString().contains(ACCOUNT.toString()));
         assertFalse(result.accounts().getFirst().transactions().getFirst().toString().contains("1234"));
         assertEquals(4, calls);
         assertTrue(authorizationHeaderSeen);
+    }
+
+    @Test
+    void readsExplicitTypesWithoutInferringDirectionFromAmount() {
+        accountTypeJson = ",\"type\":\"CREDIT\"";
+        transactionResponse = transactionResponse.replace("\"amount\":-12.34", "\"type\":\"CREDIT\",\"amount\":-12.34");
+        var credit = client().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().getFirst();
+        assertEquals("CREDIT", credit.type().orElseThrow());
+        assertEquals("CREDIT", credit.transactions().getFirst().type().orElseThrow());
+        assertEquals(-1234L, credit.transactions().getFirst().amountMinor().orElseThrow());
+
+        accountTypeJson = ",\"type\":\"BANK\"";
+        transactionResponse = transactionResponse.replace("\"type\":\"CREDIT\"", "\"type\":\"DEBIT\"");
+        var bank = client().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().getFirst();
+        assertEquals("BANK", bank.type().orElseThrow());
+        assertEquals("DEBIT", bank.transactions().getFirst().type().orElseThrow());
+    }
+
+    @Test
+    void unrecognizedTypesRemainUnknownAndAreRedacted() {
+        accountTypeJson = ",\"type\":\"unexpected\"";
+        transactionResponse = transactionResponse.replace("\"amount\":", "\"type\":\"unexpected\",\"amount\":");
+        var account = client().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().getFirst();
+        assertTrue(account.type().isEmpty());
+        assertTrue(account.transactions().getFirst().type().isEmpty());
+        assertEquals("Account[redacted]", account.toString());
+        assertEquals("Movement[redacted]", account.transactions().getFirst().toString());
+
+        accountTypeJson = ",\"type\":null";
+        transactionResponse = transactionResponse.replace("\"type\":\"unexpected\"", "\"type\":null");
+        var nullable = client().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().getFirst();
+        assertTrue(nullable.type().isEmpty());
+        assertTrue(nullable.transactions().getFirst().type().isEmpty());
     }
 
     @Test
@@ -202,7 +238,7 @@ class PluggySandboxClientTest {
             if (zeroTotalMultiPage) {
                 body = "{\"page\":" + page + ",\"total\":0,\"totalPages\":" + pages + ",\"results\":[]}";
             } else {
-                body = "{\"page\":" + page + ",\"total\":" + total + ",\"totalPages\":" + pages + ",\"results\":[{\"id\":\"" + account + "\",\"itemId\":\"" + ITEM + "\",\"balance\":null,\"currencyCode\":null}]}";
+                body = "{\"page\":" + page + ",\"total\":" + total + ",\"totalPages\":" + pages + ",\"results\":[{\"id\":\"" + account + "\",\"itemId\":\"" + ITEM + "\",\"balance\":null,\"currencyCode\":null" + accountTypeJson + "}]}";
             }
         } else if (path.equals("/v2/transactions") && exchange.getRequestMethod().equals("GET")) {
             if (exchange.getRequestURI().getRawQuery().contains("55555555-5555-5555-5555-555555555555")) {

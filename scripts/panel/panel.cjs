@@ -149,8 +149,23 @@ async function checkSandbox(page) {
   await expectText(page, "#sandbox-results", "R$ 0,00");
   await expectText(page, "#sandbox-results", "não informado");
   assert.equal(await page.locator(".sandbox-account").count(), 2);
+  await expectText(page, ".sandbox-account:nth-child(2)", "Conta bancária");
+  await expectText(page, ".sandbox-account:nth-child(2)", "Crédito");
+  await expectText(page, ".sandbox-account:nth-child(3)", "Cartão de crédito");
+  await expectText(page, ".sandbox-account:nth-child(3)", "Débito · Pendente");
+  await expectText(page, ".sandbox-account:nth-child(3)", "Tipo de movimento não informado");
   await expectText(page, "#sandbox-message", "Somente leitura até");
   await checkWidth(page);
+  await page.route("**/api/sandbox/query", route => route.fulfill({json: {
+    mode: "DEMO", lastUpdatedAt: "2026-06-30T12:00:00Z",
+    accounts: [{number: 1, type: null, balanceMinor: null, currency: null, movements: []}]
+  }}));
+  try {
+    await page.click("#sandbox-query");
+    await expectText(page, "#sandbox-results", "Conta de tipo não informado");
+  } finally {
+    await page.unroute("**/api/sandbox/query");
+  }
   await page.route("**/api/sandbox/query", route => route.fulfill({status: 409}));
   try {
     await page.click("#sandbox-query");

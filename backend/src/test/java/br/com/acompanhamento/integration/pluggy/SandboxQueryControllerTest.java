@@ -101,6 +101,10 @@ class SandboxQueryControllerTest {
         assertEquals("0", view.accounts().getFirst().movements().getFirst().amountMinor());
         assertEquals("-9223372036854775808", view.accounts().getFirst().movements().get(1).amountMinor());
         assertEquals("POSTED", view.accounts().getFirst().movements().getFirst().status());
+        assertEquals("BANK", view.accounts().getFirst().type());
+        assertEquals("DEBIT", view.accounts().getFirst().movements().getFirst().type());
+        assertNull(view.accounts().getFirst().movements().get(1).type());
+        assertNull(view.accounts().getLast().type());
         assertEquals("2026-06-12", view.accounts().getFirst().movements().getFirst().date());
         assertNull(view.accounts().getFirst().movements().get(1).date());
         assertNull(view.accounts().getFirst().movements().get(1).status());
@@ -200,9 +204,15 @@ class SandboxQueryControllerTest {
             mvc.perform(post("/api/sandbox/query").session(session).with(csrf()).header("X-Ledger-Context", CONTEXT)).andExpect(status().isOk())
                     .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                     .andExpect(jsonPath("$.accounts[0].balanceMinor").value("0"))
+                    .andExpect(jsonPath("$.accounts[0].type").value("BANK"))
                     .andExpect(jsonPath("$.accounts[0].id").doesNotExist())
                     .andExpect(jsonPath("$.accounts[0].movements[0].amountMinor").value("-4750"))
+                    .andExpect(jsonPath("$.accounts[0].movements[0].type").value("DEBIT"))
+                    .andExpect(jsonPath("$.accounts[0].movements[1].type").value("CREDIT"))
+                    .andExpect(jsonPath("$.accounts[1].type").value("CREDIT"))
                     .andExpect(jsonPath("$.accounts[1].balanceMinor").doesNotExist())
+                    .andExpect(jsonPath("$.accounts[1].movements[0].type").doesNotExist())
+                    .andExpect(jsonPath("$.accounts[1].movements[1].type").value("DEBIT"))
                     .andExpect(jsonPath("$.accounts[1].movements[0].id").doesNotExist());
             mvc.perform(delete("/api/sandbox/consent").session(session).with(csrf()).header("X-Ledger-Context", CONTEXT)).andExpect(status().isOk());
             mvc.perform(post("/api/sandbox/query").session(session).with(csrf()).header("X-Ledger-Context", CONTEXT)).andExpect(status().isForbidden());
@@ -227,10 +237,10 @@ class SandboxQueryControllerTest {
 
     private static PluggySandboxClient.Snapshot snapshot() {
         UUID id = UUID.fromString("00000000-0000-4000-8000-000000000099");
-        var first = new PluggySandboxClient.Movement(id, Optional.of(0L), Optional.of("BRL"), Optional.of("2026-06-12"), Optional.of("POSTED"));
-        var second = new PluggySandboxClient.Movement(id, Optional.of(Long.MIN_VALUE), Optional.of("BRL"), Optional.of(id.toString()), Optional.of(id.toString()));
-        var account = new PluggySandboxClient.Account(id, Optional.of(Long.MAX_VALUE), Optional.of("BRL"), List.of(first, second));
-        var unknown = new PluggySandboxClient.Account(id, Optional.empty(), Optional.of("unrecognized"), List.of());
+        var first = new PluggySandboxClient.Movement(id, Optional.of(0L), Optional.of("BRL"), Optional.of("2026-06-12"), Optional.of("POSTED"), Optional.of("DEBIT"));
+        var second = new PluggySandboxClient.Movement(id, Optional.of(Long.MIN_VALUE), Optional.of("BRL"), Optional.of(id.toString()), Optional.of(id.toString()), Optional.of(id.toString()));
+        var account = new PluggySandboxClient.Account(id, Optional.of(Long.MAX_VALUE), Optional.of("BRL"), List.of(first, second), Optional.of("BANK"));
+        var unknown = new PluggySandboxClient.Account(id, Optional.empty(), Optional.of("unrecognized"), List.of(), Optional.of(id.toString()));
         return new PluggySandboxClient.Snapshot(NOW, List.of(account, unknown));
     }
 
