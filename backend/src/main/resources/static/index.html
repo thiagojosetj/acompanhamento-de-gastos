@@ -458,6 +458,15 @@
                   <label for="pocket-repeat">Repita a senha</label>
                   <input type="password" autocomplete="new-password" id="pocket-repeat" maxlength="256" spellcheck="false">
                   <button class="button primary" id="pocket-create" type="button">Criar cofre neste aparelho</button>
+                  <details id="pocket-recovery">
+                    <summary>Já tenho uma cópia do cofre</summary>
+                    <p>Escolha uma cópia sua deste diário. Só é possível recuperar em um navegador sem cofre. Nenhuma pendência será enviada ao diário nesta etapa.</p>
+                    <label for="pocket-file">Arquivo .claracofre</label>
+                    <input id="pocket-file" type="file" accept=".claracofre">
+                    <label for="pocket-restore-key">Senha usada na cópia</label>
+                    <input id="pocket-restore-key" type="password" maxlength="256" autocomplete="off" spellcheck="false">
+                    <button class="button primary" id="pocket-restore" type="button">Recuperar cópia</button>
+                  </details>
                 </div>
                 <div id="pocket-saved" hidden>
                   <button class="button primary" id="pocket-import" type="button">Preparar lote do aparelho</button>

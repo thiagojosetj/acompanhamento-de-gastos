@@ -205,7 +205,7 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
     try {
       const registration = await navigator.serviceWorker?.getRegistration("/");
       if (registration?.active?.scriptURL !== location.origin + "/clara-worker.js") return;
-      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v1"});
+      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v2"});
       link.hidden = cache?.status !== 200 || cache.url !== location.origin + "/bolso.html";
     } catch { /* Login stays available when the browser blocks offline storage. */ }
   }
@@ -3748,8 +3748,9 @@ function resolvePendingForms(pending, status) {
 let pocketVersion = 0;
 function resetPocket() {
   pocketVersion++;
-  for (const name of ["create", "import", "clean", "remove", "disable"]) byId("pocket-" + name).onclick = null;
-  for (const name of ["key", "repeat"]) byId("pocket-" + name).value = "";
+  for (const name of ["create", "restore", "import", "clean", "remove", "disable"]) byId("pocket-" + name).onclick = null;
+  for (const name of ["key", "repeat", "restore-key", "file"]) byId("pocket-" + name).value = "";
+  byId("pocket-recovery").open = false;
   for (const name of ["tools", "new", "saved", "open", "disable"]) byId("pocket-" + name).hidden = true;
   byId("pocket-setup").disabled = false;
   byId("pocket-setup").hidden = false;
@@ -3757,7 +3758,11 @@ function resetPocket() {
 }
 
 document.addEventListener?.("visibilitychange", () => {
-  if (document.hidden) resetPocket();
+  if (!document.hidden) return;
+  // Android may hide the page while a system file picker is open.
+  if (byId("pocket-recovery").open && !byId("pocket-restore").disabled) {
+    for (const name of ["key", "repeat", "restore-key"]) byId("pocket-" + name).value = "";
+  } else resetPocket();
 });
 if (typeof window !== "undefined") window.addEventListener?.("pagehide", resetPocket);
 

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const worker = fs.readFileSync(path.join(__dirname, "../../main/resources/static/clara-worker.js"), "utf8");
 const origin = "https://clara.example";
-const version = "clara-bolso-v1";
+const version = "clara-bolso-v2";
 const assets = new Map([
   ["/bolso.html", "text/html"], ["/bolso.css", "text/css"],
   ["/bolso.js", "text/javascript"], ["/clara-pocket-store.js", "application/javascript"]
@@ -192,6 +192,18 @@ test("repair accepts only fixed messages from the Clara window and restores miss
   assert.equal(request.request.url, origin + "/bolso.js");
   assert.equal(request.options.credentials, "omit");
   assert.equal(request.options.redirect, "error");
+});
+
+test("upgrade prepares the new capture before retiring the old cache", async () => {
+  const sw = harness({active:true, existing:["clara-bolso-v1"]});
+  const reply = await sw.message({type:"CLARA_CHECK_VERSION"}, {type:"window", url:origin + "/#pocket-heading"});
+  assert.equal(reply.type, version);
+  assert.equal(sw.calls.length, 0);
+  await sw.life("install");
+  assert.equal(sw.stores.get(version).size, 4);
+  assert.ok(sw.stores.has("clara-bolso-v1"));
+  await sw.life("activate");
+  assert.equal(sw.stores.has("clara-bolso-v1"), false);
 });
 
 test("a delayed repair cannot reopen an offline cache deleted in another tab", async () => {

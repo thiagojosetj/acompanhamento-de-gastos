@@ -5,6 +5,7 @@
   const storageKey = "clara-pocket-v1";
   const version = 1;
   const maximumCipherBytes = 131072;
+  const backupLimit = maximumCipherBytes * 2 + 256;
   const iterations = 600000;
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   const kinds = new Set(["EXPENSE", "INCOME", "CARD_PURCHASE", "INVOICE_PAYMENT", "OWN_TRANSFER", "INVESTMENT_MOVEMENT"]);
@@ -132,6 +133,14 @@
     };
   }
 
+  function canonicalEnvelope(raw) {
+    requireCondition(typeof raw === "string" && raw.length <= backupLimit && !/[^\x20-\x7e]/.test(raw));
+    const envelope = parseEnvelope(raw);
+    const canonical = JSON.stringify({version, salt: hex(envelope.salt), iv: hex(envelope.iv), ciphertext: hex(envelope.ciphertext)});
+    requireCondition(raw === canonical);
+    return envelope;
+  }
+
   async function encrypt(owner, rows, key, salt) {
     const iv = randomBytes(12);
     const bytes = encoder().encode(JSON.stringify({owner, rows}));
@@ -142,12 +151,15 @@
     } finally { bytes.fill(0); }
   }
 
-  async function decrypt(envelope, key) {
+  async function decrypt(envelope, key, strict = false) {
     const bytes = new Uint8Array(await root.crypto.subtle.decrypt(cipherParameters(envelope.iv), key, envelope.ciphertext));
     try {
-      const content = JSON.parse(decoder().decode(bytes));
+      const text = decoder().decode(bytes);
+      const content = JSON.parse(text);
       requireCondition(exactKeys(content, ["owner", "rows"]) && content.owner !== null && canonicalOwner(content.owner) === content.owner);
-      return {owner: content.owner, rows: validatedRows(content.rows)};
+      const rows = validatedRows(content.rows);
+      if (strict) requireCondition(text === JSON.stringify({owner: content.owner, rows}));
+      return {owner: content.owner, rows};
     } finally { bytes.fill(0); }
   }
 
@@ -188,6 +200,12 @@
     return Object.freeze({
       belongsTo(owner) { return state !== null && canonicalOwner(owner) === state.owner; },
       entries() { return state === null ? [] : state.rows.map(row => ({...row})); },
+      backup() {
+        requireOpen();
+        requireCurrent(state);
+        canonicalEnvelope(state.raw);
+        return state.raw;
+      },
       save,
       close() { state = null; },
       destroy
@@ -221,7 +239,30 @@
     return makeSession({...content, key, salt: envelope.salt, raw});
   }
 
-  const api = Object.freeze({exists: () => readStored() !== null, create, unlock});
+  async function restore(ownerUuid, password, raw, current) {
+    const owner = canonicalOwner(ownerUuid);
+    requireCondition(owner !== null && validPassword(password) && typeof current === "function" && current() === true,
+      "Informe o titular e a senha válidos em uma sessão atual.");
+    let content;
+    try {
+      const envelope = canonicalEnvelope(raw);
+      const key = await derive(password, envelope.salt);
+      content = await decrypt(envelope, key, true);
+    } catch (_) { throw new Error("Senha incorreta ou cópia inválida."); }
+    requireCondition(content.owner === owner, "A cópia pertence a outro diário.");
+    return locked(async () => {
+      requireCondition(current() === true, "A sessão mudou. Restauração cancelada.");
+      requireUnchanged(null);
+      const salt = randomBytes(16);
+      const key = await derive(password, salt);
+      const replacement = await encrypt(owner, content.rows, key, salt);
+      requireCondition(current() === true, "A sessão mudou. Restauração cancelada.");
+      replaceStored(null, replacement);
+      return makeSession({owner, rows: content.rows, key, salt, raw: replacement});
+    });
+  }
+
+  const api = Object.freeze({exists: () => readStored() !== null, create, unlock, restore, backupLimit});
   root.ClaraPocket = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(globalThis);

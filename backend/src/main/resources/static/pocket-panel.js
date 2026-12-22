@@ -4,7 +4,7 @@
   const field = name => document.getElementById("pocket-" + name);
   const files = ["/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"];
   const script = "/clara-worker.js";
-  const cacheName = "clara-bolso-v1";
+  const cacheName = "clara-bolso-v2";
   const withSetupLock = task => navigator.locks.request("clara-offline-setup", {mode: "exclusive"}, task);
 
   function ourWorker(registration) {
@@ -29,7 +29,7 @@
     return true;
   }
 
-  function requestRepair(worker) {
+  function requestWorker(worker, type, expected, timeout) {
     if (worker.scriptURL !== new URL(script, location.origin).href) throw new Error();
     return new Promise((resolve, reject) => {
       const channel = new MessageChannel();
@@ -38,9 +38,9 @@
         channel.port1.close();
         if (ok) resolve(); else reject(new Error());
       };
-      const timer = setTimeout(() => finish(false), 20000);
-      channel.port1.onmessage = event => finish(event.data?.type === "CLARA_REPAIRED_V1" && event.data.ok === true);
-      try { worker.postMessage({type: "CLARA_REPAIR_V1"}, [channel.port2]); }
+      const timer = setTimeout(() => finish(false), timeout);
+      channel.port1.onmessage = event => finish(event.data?.type === expected && event.data.ok === true);
+      try { worker.postMessage({type}, [channel.port2]); }
       catch { finish(false); }
     });
   }
@@ -60,16 +60,22 @@
     }
     if (!current()) return;
     ourWorker(registration);
-    if (registration.active?.state !== "activated") throw new Error();
+    const active = registration.active;
+    const ready = () => active?.state === "activated" && registration.active === active
+      && !registration.installing && !registration.waiting
+      && (!navigator.serviceWorker.controller || navigator.serviceWorker.controller === active);
+    if (!ready()) throw new Error();
+    await requestWorker(active, "CLARA_CHECK_VERSION", cacheName, 4000);
+    if (!current() || !ready()) throw new Error();
     if (!await cacheComplete()) {
       if (!current()) return;
       const latest = await navigator.serviceWorker.getRegistration("/");
       ourWorker(latest);
       if (!current()) return;
-      if (!latest?.active || latest.active.state !== "activated") throw new Error();
-      await requestRepair(latest.active);
+      if (latest?.active !== active || !ready()) throw new Error();
+      await requestWorker(active, "CLARA_REPAIR_V1", "CLARA_REPAIRED_V1", 20000);
     }
-    if (!current() || !await cacheComplete()) throw new Error();
+    if (!current() || !await cacheComplete() || !ready()) throw new Error();
   }
 
   async function disable(current) {
@@ -119,6 +125,7 @@
     if (!ctx.current()) return;
     await (ctx.loadStore ? ctx.loadStore() : import("/clara-pocket-store.js"));
     if (!ctx.current()) return;
+    if (typeof root.ClaraPocket.restore !== "function" || !Number.isSafeInteger(root.ClaraPocket.backupLimit)) throw new Error();
     const message = field("feedback");
     let running = false;
     function refresh() {
@@ -134,13 +141,14 @@
     }
     refresh();
     message.textContent = "Tela offline disponível neste navegador.";
-    const buttons = ["create", "import", "clean", "remove", "disable"].map(field);
+    const buttons = ["create", "restore", "import", "clean", "remove", "disable"].map(field);
     const lock = active => { running = active; for (const button of buttons) button.disabled = active; };
     lock(false);
     async function operate(action) {
       if (!ctx.current() || running) return;
-      const password = field("key").value, repeat = field("repeat").value;
-      field("key").value = field("repeat").value = "";
+      const password = field(action === "restore" ? "restore-key" : "key").value, repeat = field("repeat").value;
+      const file = action === "restore" ? field("file").files?.[0] : null;
+      field("key").value = field("repeat").value = field("restore-key").value = "";
       let session;
       lock(true);
       message.textContent = "Conferindo…";
@@ -163,9 +171,28 @@
           return;
         }
         if (!await verify(ctx)) return;
+        if (action === "restore") {
+          if (field("file").files?.[0] !== file) throw new Error();
+          if (!file || !file.size || file.size > root.ClaraPocket.backupLimit) {
+            message.textContent = "Selecione uma cópia .claracofre válida.";
+            return;
+          }
+          const raw = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer());
+          if (!ctx.current() || field("file").files?.[0] !== file) throw new Error();
+          session = await root.ClaraPocket.restore(ctx.owner, password, raw,
+            () => ctx.current() && field("file").files?.[0] === file);
+          if (!ctx.current()) return;
+          field("file").value = "";
+          field("recovery").open = false;
+          refresh();
+          message.textContent = "Cópia recuperada neste aparelho. Confira as pendências antes de importar.";
+          return;
+        }
         if (action === "create") {
           session = await root.ClaraPocket.create(ctx.owner, password);
           if (!ctx.current()) return;
+          field("file").value = "";
+          field("recovery").open = false;
           refresh();
           message.textContent = "Cofre criado. Abra a captura offline e teste com o aparelho desconectado.";
           return;

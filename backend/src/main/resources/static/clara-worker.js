@@ -1,7 +1,7 @@
 /* Offline pocket only. The authenticated application always uses the network. */
 "use strict";
 
-const CACHE_NAME = "clara-bolso-v1";
+const CACHE_NAME = "clara-bolso-v2";
 const OWN_CACHE = /^clara-bolso-v[0-9]+$/;
 const NETWORK_TIMEOUT_MS = 4000;
 const ASSETS = new Map([
@@ -77,7 +77,7 @@ function repairAssets() {
 async function installAssets() {
   // An update must be able to activate even when the old cache was evicted.
   // Leave recovery to the explicit setup request after activation.
-  if (self.registration?.active && !await completeCache()) return;
+  if (self.registration?.active && !await caches.has("clara-bolso-v1") && !await completeCache()) return;
   // Version names are immutable. An existing complete cache belongs to that version.
   // Never overwrite it while a worker of that version could still be serving clients.
   if (await caches.has(CACHE_NAME)) {
@@ -139,10 +139,15 @@ self.addEventListener("install", event => event.waitUntil(installAssets()));
 self.addEventListener("message", event => {
   const source = event.source;
   if (event.origin !== self.location.origin || source?.type !== "window"
-      || ![self.location.origin + "/", self.location.origin + "/index.html"].includes(source.url)
-      || !event.data || Object.keys(event.data).length !== 1 || event.data.type !== "CLARA_REPAIR_V1"
+      || ![self.location.origin + "/", self.location.origin + "/index.html"].includes(source.url?.split("#")[0])
+      || !event.data || Object.keys(event.data).length !== 1
       || event.ports?.length !== 1) return;
   const port = event.ports[0];
+  if (event.data.type === "CLARA_CHECK_VERSION") {
+    event.waitUntil(Promise.resolve().then(() => port.postMessage({type: CACHE_NAME, ok: true})));
+    return;
+  }
+  if (event.data.type !== "CLARA_REPAIR_V1") return;
   event.waitUntil(repairAssets().then(() => port.postMessage({type: "CLARA_REPAIRED_V1", ok: true}),
     () => port.postMessage({type: "CLARA_REPAIRED_V1", ok: false})));
 });
