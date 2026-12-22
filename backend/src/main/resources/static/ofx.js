@@ -1,0 +1,190 @@
+/* Local, deliberately restricted OFX reader. No network or storage access. */
+(function (root) {
+  "use strict";
+  class OfxError extends Error {
+    constructor(code) { super(code); this.name = "OfxError"; this.code = code; }
+  }
+  const fail = code => { throw new OfxError(code); };
+  const children = {
+    OFX: ["SIGNONMSGSRSV1", "BANKMSGSRSV1"],
+    SIGNONMSGSRSV1: ["SONRS"], SONRS: ["STATUS", "DTSERVER", "LANGUAGE", "FI", "INTU.BID"],
+    STATUS: ["CODE", "SEVERITY", "MESSAGE"], FI: ["ORG", "FID"],
+    BANKMSGSRSV1: ["STMTTRNRS"], STMTTRNRS: ["TRNUID", "STATUS", "STMTRS"],
+    STMTRS: ["CURDEF", "BANKACCTFROM", "BANKTRANLIST", "LEDGERBAL", "AVAILBAL"],
+    BANKACCTFROM: ["BANKID", "BRANCHID", "ACCTID", "ACCTTYPE"],
+    BANKTRANLIST: ["DTSTART", "DTEND", "STMTTRN"],
+    STMTTRN: ["TRNTYPE", "DTPOSTED", "DTUSER", "TRNAMT", "FITID", "NAME", "MEMO", "CHECKNUM", "REFNUM"],
+    LEDGERBAL: ["BALAMT", "DTASOF"], AVAILBAL: ["BALAMT", "DTASOF"]
+  };
+  const entity = {amp: "&", lt: "<", gt: ">", quot: '"', apos: "'"};
+  function decodeText(text) {
+    return text.replace(/&([^;\s<&]*);|&/g, (all, key) => {
+      if (!key || !Object.hasOwn(entity, key)) fail("ENTITY");
+      return entity[key];
+    });
+  }
+  function parseTree(source, xml) {
+    const root = {tag: "", nodes: [], text: ""}, stack = [root];
+    const tokens = source.match(/<[^<>]*>|[^<>]+|[<>]/g) || [];
+    for (const token of tokens) {
+      if (!token.startsWith("<")) {
+        const top = stack.at(-1);
+        if (children[top.tag] || top === root) {
+          if (token.trim()) fail("STRUCTURE");
+        } else top.text += token;
+        continue;
+      }
+      const match = /^<(\/?)([A-Z][A-Z0-9_.]*)>$/.exec(token);
+      if (!match) fail("STRUCTURE");
+      const [, closing, tag] = match;
+      let top = stack.at(-1);
+      // OFX 1.x permits omitted end tags on scalar elements only.
+      if (!xml && top !== root && !children[top.tag] && !(closing && tag === top.tag)) {
+        stack.pop(); top = stack.at(-1);
+      }
+      if (closing) {
+        if (stack.length === 1 || top.tag !== tag) fail("STRUCTURE");
+        stack.pop();
+      } else {
+        if (stack.length > 12 || (top === root ? tag !== "OFX" : !children[top.tag]?.includes(tag))) fail("STRUCTURE");
+        if (tag !== "STMTTRN" && top.nodes.some(node => node.tag === tag)) fail("DUPLICATE_FIELD");
+        const node = {tag, nodes: [], text: ""}; top.nodes.push(node); stack.push(node);
+      }
+    }
+    if (!xml && stack.length > 1 && !children[stack.at(-1).tag]) stack.pop();
+    if (stack.length !== 1 || root.nodes.length !== 1) fail("STRUCTURE");
+    return root.nodes[0];
+  }
+  function one(node, tag, required = true) {
+    const found = node?.nodes.filter(item => item.tag === tag) || [];
+    if (found.length !== 1) {
+      if (!required && !found.length) return null;
+      fail("MISSING_FIELD");
+    }
+    return found[0];
+  }
+  function scalar(node, tag, required = true) {
+    const field = one(node, tag, required);
+    if (!field) return "";
+    const value = decodeText(field.text.trim());
+    if (!value || /[\x00-\x1f\x7f]/.test(value)) fail("EMPTY_FIELD");
+    return value;
+  }
+  function status(node) {
+    const st = one(node, "STATUS");
+    if (scalar(st, "CODE") !== "0" || scalar(st, "SEVERITY") !== "INFO") fail("STATUS");
+  }
+  function civilDate(raw) {
+    const m = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,3})?(?:\[[+-]?\d{1,2}(?:\.\d{1,2})?(?::[A-Za-z0-9+-]{1,12})?\])?)?$/.exec(raw);
+    if (!m) fail("DATE");
+    const [, y, mo, d, h, mi, s] = m, year = Number(y), month = Number(mo), day = Number(d);
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (year < 1 || year > 9998 || month < 1 || month > 12 || day < 1 || day > days[month - 1]
+        || (h !== undefined && (+h > 23 || +mi > 59 || +s > 59))) fail("DATE");
+    return `${y}-${mo}-${d}`;
+  }
+  function amount(raw, type) {
+    const m = /^([+-]?)(\d{1,9})(?:\.(\d{1,2}))?$/.exec(raw);
+    if (!m) fail("AMOUNT");
+    const cents = BigInt(m[2]) * 100n + BigInt((m[3] || "").padEnd(2, "0"));
+    if (!cents || cents > 99999999999n || (type === "DEBIT" ? m[1] !== "-" : m[1] === "-")) fail("AMOUNT");
+    return (type === "DEBIT" ? "-" : "") + cents.toString();
+  }
+  function decode(bytes, encoding) {
+    if (!(bytes instanceof ArrayBuffer) && !(bytes instanceof Uint8Array)) fail("INPUT");
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (!data.length || data.length > 65536) fail("SIZE");
+    if (encoding !== undefined && !["utf-8", "windows-1252"].includes(encoding)) fail("ENCODING");
+    // Header declarations are ASCII. Latin decoding here only inspects declarations.
+    const prefix = new TextDecoder("windows-1252").decode(data.subarray(
+      data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf ? 3 : 0, Math.min(data.length, 1024)));
+    const xml = /^\uFEFF?\s*<\?xml\b/i.test(prefix);
+    let declared;
+    if (xml) {
+      const m = /^\uFEFF?\s*<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']([^"']+)["'])?\s*\?>/i.exec(prefix);
+      if (!m) fail("ENCODING");
+      declared = m[1]?.toLowerCase();
+    } else {
+      const header = prefix.slice(0, prefix.indexOf("<") < 0 ? 0 : prefix.indexOf("<"));
+      const version = /^VERSION:(1\d\d)\s*$/m.exec(header);
+      if (!version || !/^OFXHEADER:100\s*$/m.test(header) || !/^DATA:OFXSGML\s*$/m.test(header)) fail("HEADER");
+      const enc = /^ENCODING:([^\r\n]+)\s*$/m.exec(header)?.[1]?.trim().toUpperCase();
+      const charset = /^CHARSET:([^\r\n]+)\s*$/m.exec(header)?.[1]?.trim().toUpperCase();
+      if (enc === "UTF-8" && (charset === "NONE" || !charset)) declared = "utf-8";
+      else if (enc === "USASCII" && charset === "1252") declared = "windows-1252";
+      else fail("ENCODING");
+    }
+    if (declared && !["utf-8", "windows-1252"].includes(declared)) fail("ENCODING");
+    if (encoding && declared && encoding !== declared) fail("ENCODING");
+    let text;
+    try { text = new TextDecoder(encoding || declared || "utf-8", {fatal: true}).decode(data); }
+    catch { fail("ENCODING"); }
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) fail("STRUCTURE");
+    if (xml) {
+      text = text.replace(/^\s*<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'][^"']+["'])?\s*\?>/i, "");
+      text = text.replace(/^\s*<\?OFX\s+[^<>?]*\?>/i, "");
+    } else text = text.slice(text.indexOf("<"));
+    if (/<!|<\?/.test(text)) fail("ENTITY");
+    return {text, xml};
+  }
+  async function parse(bytes, options = {}) {
+    const {text, xml} = decode(bytes, options.encoding);
+    const ofx = parseTree(text, xml);
+    function validateFields(node) {
+      if (children[node.tag]) {
+        if (!node.nodes.length) fail("EMPTY_FIELD");
+        node.nodes.forEach(validateFields);
+      } else {
+        const value = decodeText(node.text.trim());
+        if (!value || /[\x00-\x1f\x7f]/.test(value)) fail("EMPTY_FIELD");
+      }
+    }
+    validateFields(ofx);
+    const signon = one(ofx, "SIGNONMSGSRSV1", false);
+    if (signon) status(one(signon, "SONRS"));
+    const response = one(one(ofx, "BANKMSGSRSV1"), "STMTTRNRS");
+    scalar(response, "TRNUID");
+    status(response);
+    const statement = one(response, "STMTRS");
+    if (scalar(statement, "CURDEF") !== "BRL") fail("CURRENCY");
+    const account = one(statement, "BANKACCTFROM");
+    if (scalar(account, "ACCTTYPE") !== "CHECKING") fail("ACCOUNT");
+    const bank = scalar(account, "BANKID"), branch = scalar(account, "BRANCHID", false), number = scalar(account, "ACCTID");
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(bank) || !/^[A-Za-z0-9._-]{1,80}$/.test(number)
+        || (branch && !/^[A-Za-z0-9._-]{1,80}$/.test(branch))) fail("ACCOUNT");
+    const list = one(statement, "BANKTRANLIST");
+    const start = civilDate(scalar(list, "DTSTART")), end = civilDate(scalar(list, "DTEND"));
+    if (start > end) fail("DATE");
+    const rows = list.nodes.filter(node => node.tag === "STMTTRN");
+    if (!rows.length || rows.length > 200) fail("COUNT");
+    const seen = new Set(), parsed = [];
+    for (const row of rows) {
+      const fit = scalar(row, "FITID"), type = scalar(row, "TRNTYPE");
+      if (fit.length > 255 || seen.has(fit)) fail("FITID");
+      seen.add(fit);
+      if (!["DEBIT", "CREDIT"].includes(type)) fail("TYPE");
+      const date = civilDate(scalar(row, "DTPOSTED"));
+      if (date < start || date > end) fail("DATE");
+      const description = scalar(row, "NAME", false) || scalar(row, "MEMO", false);
+      if (!description || description.length > 120 || /[,"\x00-\x1f\x7f]/.test(description)) fail("DESCRIPTION");
+      const amountMinor = amount(scalar(row, "TRNAMT"), type);
+      parsed.push({fit, date, description, amountMinor, type});
+    }
+    const crypto = root.crypto || (typeof require === "function" ? require("node:crypto").webcrypto : null);
+    if (!crypto?.subtle) fail("CRYPTO");
+    const encoder = new TextEncoder();
+    const transactions = [];
+    for (const row of parsed) {
+      const material = encoder.encode(JSON.stringify(["clara-ofx-v1", bank, branch, number, row.fit]));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
+      const id = "ofx_" + Array.from(digest.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("");
+      transactions.push({id, date: row.date, description: row.description, amountMinor: row.amountMinor, type: row.type});
+    }
+    if (new Set(transactions.map(row => row.id)).size !== transactions.length) fail("FITID");
+    return {currency: "BRL", transactions};
+  }
+  const api = {parse, OfxError};
+  root.ClaraOfx = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})(globalThis);
