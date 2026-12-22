@@ -445,9 +445,12 @@ class ClaraLocal {
                 connection.setReadTimeout(5000);
             }
             int csrfStatus = csrf.getResponseCode();
+            if (transientGatewayStatus(csrfStatus)) throw new java.io.IOException("HTTPS ainda indisponivel.");
             var cookies = csrf.getHeaderFields().entrySet().stream().filter(entry -> "Set-Cookie".equalsIgnoreCase(entry.getKey()))
                     .flatMap(entry -> entry.getValue().stream()).toList();
-            check(remoteHttpReady(csrfStatus, anonymous.getResponseCode(), cookies));
+            int anonymousStatus = anonymous.getResponseCode();
+            if (transientGatewayStatus(anonymousStatus)) throw new java.io.IOException("HTTPS ainda indisponivel.");
+            check(remoteHttpReady(csrfStatus, anonymousStatus, cookies));
         } finally {
             csrf.disconnect();
             anonymous.disconnect();
@@ -456,6 +459,10 @@ class ClaraLocal {
 
     static boolean remoteHttpReady(int csrfStatus, int anonymousStatus, List<String> cookies) {
         return csrfStatus == 200 && anonymousStatus == 401 && secureSessionCookie(cookies);
+    }
+
+    static boolean transientGatewayStatus(int status) {
+        return status == 502 || status == 503 || status == 504;
     }
 
     private String capture(List<String> args, String input, int maximum) throws Exception {
