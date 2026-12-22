@@ -1,5 +1,24 @@
 # Clara no Android por cabo USB
 
+## Ligação USB assistida
+
+No ZIP para Windows, o assistente fica na raiz da pasta Clara, ao lado de `Abrir-Diario.cmd`. Para acesso ao diário persistente já iniciado, use `Abrir-Android-USB.cmd`. Verifique a origem do SDK antes de autorizar a ligação. O assistente usa a seleção USB, a lista e o encaminhamento reverso da [CLI oficial do ADB](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md). Não é necessário executar o script PowerShell do repositório. Os dois caminhos são alternativos e não devem ser executados juntos.
+
+O atalho opcional `scripts/android/Abrir-Android-USB.cmd` usa Java 21 e o ADB já instalado no SDK Android padrão ou em `ANDROID_HOME`. Não instala programas, altera políticas ou abre aplicativos no telefone.
+
+Abra primeiro o diário Windows na porta local 18181. Conecte apenas um Android físico por USB, autorize a depuração no aparelho e execute o atalho. Digite SIM no console para iniciar. No Chrome do telefone, abra `http://localhost:18181/`. Use dados fictícios e mantenha o diário aberto. Pressione Enter para encerrar. A sessão termina também após duas horas.
+
+O assistente verifica a página Clara e a resposta 401 da API local, exige um único transporte USB identificado e cria o encaminhamento com `--no-rebind`. Na saída, confere novamente o aparelho e o destino antes de remover o vínculo. Se a identidade ou o destino mudar, a remoção automática é recusada. Uma falha durante a criação pode deixar o resultado incerto. Confira manualmente antes de repetir.
+
+Para conferir, use o `adb.exe` do SDK com `reverse --list` no aparelho correto. Remova manualmente apenas um vínculo comprovadamente criado para esta sessão com `reverse --remove tcp:18181`. Não use `--remove-all`. O encaminhamento não possui identificador de proprietário, portanto evite ferramentas concorrentes que usem a mesma porta. Desconecte o cabo e desative a depuração USB se não precisar dela.
+
+Os testes em `ClaraAndroidTest.java` usam uma ponte falsa e não acessam dispositivos. A validação física depende do titular.
+
+O assistente usa `adb -d get-serialno` para selecionar USB e exige correspondência com o único dispositivo autorizado de `devices -l`. O marcador `usb:` pode estar ausente conforme o backend do ADB. Em caso de identidade ambígua, emulador ou transporte de rede, a conexão é recusada.
+
+A cada cinco segundos o assistente revalida o diário local e o vínculo. Em caso de falha, encerra a sessão e tenta remover apenas o vínculo confirmado. A limpeza também é tentada uma única vez no encerramento do processo. A remoção é conferida depois do comando. Encerramento forçado pode impedir a limpeza. O atalho exige JDK 21 e não aceita argumentos.
+
+
 Esta opção serve para desenvolvimento e testes com dados fictícios. O diário continua no computador e precisa estar aberto em `127.0.0.1:18181`. O script não instala aplicativos, não abre o navegador do telefone e não expõe o servidor à rede local.
 
 ## Conectar

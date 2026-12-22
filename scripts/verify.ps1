@@ -45,6 +45,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Report checks failed.' }
     & python -B (Join-Path $repo 'scripts/preview/test-sandbox.py')
     if ($LASTEXITCODE -ne 0) { throw 'Sandbox launcher tests failed.' }
+    & python -B (Join-Path $repo 'scripts/android/test-assistant.py')
+    if ($LASTEXITCODE -ne 0) { throw 'USB assistant tests failed.' }
     $pitStart = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') org.pitest:pitest-maven:mutationCoverage
     if ($LASTEXITCODE -ne 0) { throw 'Mutation analysis failed.' }

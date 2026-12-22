@@ -89,6 +89,13 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 </div>
 </section>
 <section class="backup">
+<h2>Abra o diário do PC no Android</h2>
+<p>Para um ensaio com dados fictícios, abra <code>Abrir-Diario.cmd</code> e deixe a janela aberta. O assistente usa o ADB do Android SDK Platform-Tools oficial já instalado na pasta padrão do SDK ou indicado em <code>ANDROID_HOME</code>. Conecte apenas um Android de confiança por cabo, habilite a depuração USB e autorize o computador.</p>
+<ol>
+<li>Abra <code>Abrir-Android-USB.cmd</code> e confirme com <strong>SIM</strong>. Esse atalho é para o diário persistente local. Não o use junto com o atalho da prévia.</li>
+<li>Aguarde a confirmação do vínculo. No Android, entre em <code>http://localhost:18181/</code> no Chrome usando as credenciais exibidas na janela do diário.</li>
+<li>Ao terminar, saia no celular e pressione Enter na janela do assistente antes de fechar o diário. Aguarde a confirmação, desligue a depuração USB e desconecte o cabo. Se o vínculo não for removido, confira <code>docs/ANDROID_USB.md</code>. Uma conexão dura até duas horas.</li>
+</ol>
 <h2>Experimente no Android com cabo USB</h2>
 <p>Use apenas um Android de confiança e dados inventados. O PC precisa do Android SDK Platform-Tools oficial. O atalho mostra as instruções para a porta temporária da prévia. Nenhum comando é executado no telefone pela Clara.</p>
 <ol>
