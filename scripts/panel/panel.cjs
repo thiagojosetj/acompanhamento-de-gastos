@@ -635,6 +635,53 @@ async function checkCsv(page) {
   await checkWidth(page);
   await checkCsvDuplicateWarning(page);
   assert.equal(writes, 2);
+  await checkCsvAccount(page);
+}
+
+async function checkCsvAccount(page) {
+  const account = "10000000-0000-0000-0000-000000000001";
+  const body = "id,date,description,amount_minor,kind\nconta-01,2026-10-15,Teste de conta,3981,EXPENSE";
+  await selectMonth(page, "2026-10");
+  await expectText(page, "#account-report-status", "Nenhum gasto");
+  await page.fill("#csv-input", body);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "novo");
+  await page.selectOption("#csv-account", account);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-message", "Aplique ao lote");
+  assert.ok(await page.isDisabled("#csv-apply"));
+  await page.click("#csv-account-apply");
+  assert.ok(await page.isDisabled("#csv-apply"));
+  assert.ok((await page.inputValue("#csv-input")).endsWith("," + account));
+  page.once("dialog", dialog => dialog.accept());
+  await page.setInputFiles("#csv-file", {name:"exemplo.csv", mimeType:"text/csv", buffer:Buffer.from(body)});
+  await expectText(page, "#csv-message", "Arquivo lido localmente");
+  assert.equal(await page.inputValue("#csv-account"), "");
+  assert.equal(await page.textContent("#csv-account-message"), "");
+  await page.selectOption("#csv-account", account);
+  await page.click("#csv-account-apply");
+  await page.selectOption("#csv-account", "");
+  await page.click("#csv-account-apply");
+  assert.equal(await page.inputValue("#csv-input"), body);
+  await page.selectOption("#csv-account", account);
+  await page.click("#csv-account-apply");
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "Principal fictícia");
+  await checkWidth(page);
+  await page.click("#csv-apply");
+  await expectText(page, "#csv-message", "Importação confirmada");
+  await expectText(page, "#account-report-list", "Principal fictícia");
+  await expectText(page, "#account-report-list", "39,81");
+  await page.waitForFunction(id => document.querySelector("#csv-account").value === id, account);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "Vínculo existente preservado");
+  await page.fill("#csv-input", body);
+  assert.equal(await page.inputValue("#csv-account"), "");
+  assert.equal(await page.textContent("#csv-account-message"), "");
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "já importado");
+  await selectMonth(page, "2026-01");
+  await expectValue(page, "#expenses", "- R$ 19,00");
 }
 
 async function checkGoalDraft(page) {

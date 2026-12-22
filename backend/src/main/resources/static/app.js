@@ -236,6 +236,8 @@ function showLogin() {
   if (!closingFromTab && ledgerOwnerToken) bankTab?.postMessage("session-ended");
   resetSandbox();
   byId("csv-input").value = "";
+  byId("csv-account").value = "";
+  byId("csv-account-message").textContent = "";
   byId("csv-file").value = "";
   cancelCsvFileRead();
   byId("csv-preview").disabled = false;
@@ -266,6 +268,7 @@ function showLogin() {
   authenticated = false;
   categories = null;
   accounts = null;
+  refreshCsvAccounts();
   accountVersion++;
   uncertainAccounts.clear();
   pendingAccountAssignments.clear();
@@ -703,6 +706,7 @@ function assignmentFilter(id, entries, label, all, none, unavailable) {
 function refreshAccountFilter() {
   assignmentFilter("filter-account", accounts, entry => (entry.kind === "WALLET" ? "Carteira" : "Conta") + " · " + entry.name,
     "Todas as contas", "Sem conta informada", "Contas indisponíveis");
+  refreshCsvAccounts();
 }
 
 function refreshCategoryFilter() {
@@ -2815,6 +2819,7 @@ async function changeAccount(action, payload, options = {}) {
   byId("form-message").textContent = "";
   accountVersion++;
   accounts = null;
+  refreshCsvAccounts();
   byId("balance-coverage").textContent = "A confirmar";
   byId("accounts-status").textContent = "Confirmando contas. Atualize a lista se necessário.";
   byId("account-list").replaceChildren();
@@ -3047,6 +3052,7 @@ function hideLedgerUntilResolved() {
   clearEvolution("Evolução não confirmada. Resolva a operação pendente e atualize o mês.");
   clearGoals("Metas não confirmadas; resolva a operação pendente.");
   accounts = null; byId("account-list").replaceChildren(); byId("accounts-status").textContent = "Contas não confirmadas; resolva a operação pendente.";
+  refreshCsvAccounts();
   markCategoryReportUncertain();
 }
 
@@ -3560,7 +3566,91 @@ function clearCsvPreview(message) {
   byId("csv-message").textContent = message;
 }
 
-// Editing the text invalidates the preview but still allows the submitted batch to report its result.
+function canonicalCsvAccount(value) {
+  return typeof value === "string" && value.length === 36
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+
+function csvAccountBody(body) {
+  if (typeof body !== "string") return null;
+  const lines = body.split("\n"), trailing = lines.at(-1) === "";
+  if (trailing) lines.pop();
+  const base = "id,date,description,amount_minor,kind";
+  const linked = lines[0] === base + ",account_id";
+  if ((!linked && lines[0] !== base) || lines.length < 2 || lines.length > 201) return null;
+  let accountId = null;
+  for (const line of lines.slice(1)) {
+    const fields = line.split(",");
+    if (fields.length !== (linked ? 6 : 5) || fields.some(field => !field || /[\x00-\x1f\x7f"]/.test(field))) return null;
+    if (linked) {
+      if (!canonicalCsvAccount(fields[5]) || (accountId !== null && accountId !== fields[5])) return null;
+      accountId = fields[5];
+    }
+  }
+  return {lines, trailing, linked, accountId, base};
+}
+
+function availableCsvAccount(id) {
+  return canonicalCsvAccount(id) && Array.isArray(accounts)
+    ? accounts.find(account => account.id === id && account.kind === "ACCOUNT" && account.currency === "BRL") || null : null;
+}
+
+function applyCsvAccount(body, accountId) {
+  const parsed = csvAccountBody(body);
+  if (!parsed || (accountId !== "" && !canonicalCsvAccount(accountId))) return null;
+  const lines = [parsed.base + (accountId ? ",account_id" : "")];
+  for (const line of parsed.lines.slice(1)) {
+    const fields = line.split(",").slice(0, 5);
+    if (accountId) fields.push(accountId);
+    lines.push(fields.join(","));
+  }
+  const result = lines.join("\n") + (parsed.trailing ? "\n" : "");
+  return new TextEncoder().encode(result).length <= 65536 ? result : null;
+}
+
+function refreshCsvAccounts() {
+  const select = byId("csv-account");
+  const previous = select.value || csvAccountBody(byId("csv-input").value)?.accountId;
+  if (!Array.isArray(accounts)) {
+    select.replaceChildren();
+    select.value = "";
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  const option = (value, label) => {
+    const node = document.createElement("option");
+    node.value = value; node.textContent = label; return node;
+  };
+  const choices = (Array.isArray(accounts) ? accounts : []).filter(account => availableCsvAccount(account.id));
+  select.replaceChildren(option("", "Sem vínculo"), ...choices.map(account => option(account.id, account.name)));
+  select.value = choices.some(account => account.id === previous) ? previous : "";
+}
+
+byId("csv-account-apply").addEventListener("click", () => {
+  const message = byId("csv-account-message"), input = byId("csv-input"), id = byId("csv-account").value;
+  if (!ledgerOwnerToken || ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled) {
+    message.textContent = "Finalize a operação pendente antes de alterar o lote."; return;
+  }
+  if (id && !availableCsvAccount(id)) { message.textContent = "Escolha uma conta disponível."; return; }
+  const result = applyCsvAccount(input.value, id);
+  if (result === null) { message.textContent = "Confira o CSV e a coluna de conta antes de aplicar."; return; }
+  input.value = result;
+  input.dispatchEvent(new Event("input", {bubbles:true}));
+  message.textContent = id ? "Conta aplicada ao lote em edição. Confira a nova prévia." : "Lote sem vínculo. Confira a nova prévia.";
+});
+
+function resetCsvAccountSelection() {
+  const parsed = csvAccountBody(byId("csv-input").value);
+  byId("csv-account").value = parsed?.linked && availableCsvAccount(parsed.accountId) ? parsed.accountId : "";
+  byId("csv-account-message").textContent = "";
+}
+
+byId("csv-account").addEventListener("change", () => {
+  clearCsvPreview("Confira a seleção de conta antes da prévia.");
+  byId("csv-account-message").textContent = "Use Aplicar conta ao lote para modificar o CSV.";
+});
+
 function invalidateCsvAttempt(message) {
   csvAttemptVersion++;
   if (byId("csv-input").value || byId("csv-message").textContent) clearCsvPreview(message);
@@ -3649,9 +3739,9 @@ byId("pocket-setup").addEventListener("click", async () => {
 
 function matchesCsvPreview(rows, body) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 200) return false;
-  const lines = body.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  if (lines.length !== rows.length + 1 || lines[0] !== "id,date,description,amount_minor,kind") return false;
+  const parsed = csvAccountBody(body);
+  if (!parsed || parsed.lines.length !== rows.length + 1 || (parsed.linked && !availableCsvAccount(parsed.accountId))) return false;
+  const lines = parsed.lines;
   const ids = new Set();
   return rows.every((row, index) => {
     if (!row || !["NEW", "REPEATED", "CONFLICT"].includes(row.state)
@@ -3660,9 +3750,11 @@ function matchesCsvPreview(rows, body) {
         || typeof row.date !== "string" || !validBalanceDate(row.date)
         || typeof row.description !== "string" || !row.description || row.description.length > 120 || /[,"]/.test(row.description)
         || !Number.isSafeInteger(row.amountMinor) || row.amountMinor < 1 || row.amountMinor > 99999999999
-        || typeof row.kind !== "string" || !Object.hasOwn(kinds, row.kind)) return false;
+        || typeof row.kind !== "string" || !Object.hasOwn(kinds, row.kind)
+        || (parsed.linked ? row.accountId !== parsed.accountId : row.accountId != null)) return false;
     ids.add(row.id);
-    return lines[index + 1] === [row.id, row.date, row.description, row.amountMinor, row.kind].join(",");
+    return lines[index + 1] === [row.id, row.date, row.description, row.amountMinor, row.kind,
+      ...(parsed.linked ? [row.accountId] : [])].join(",");
   });
 }
 
@@ -3674,6 +3766,7 @@ async function canConfirmCsv(pending, body) {
 
 byId("csv-input").addEventListener("input", () => {
   cancelCsvFileRead();
+  resetCsvAccountSelection();
   clearCsvPreview(byId("csv-preview").disabled ? "Aguarde o resultado do lote anterior." : "Confira uma nova prévia antes de importar.");
 });
 byId("csv-file").addEventListener("change", async () => {
@@ -3697,6 +3790,7 @@ byId("csv-file").addEventListener("change", async () => {
     const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes).replace(/\r\n/g, "\n");
     if (text.includes("\r")) throw new Error();
     input.value = text;
+    resetCsvAccountSelection();
     clearCsvPreview("Arquivo lido localmente. Confira o conteúdo e solicite uma prévia.");
   } catch (error) {
     if (current()) clearCsvPreview("Não foi possível carregar o arquivo. Verifique UTF-8, tamanho e quebras de linha.");
@@ -3707,6 +3801,15 @@ byId("csv-file").addEventListener("change", async () => {
 byId("csv-preview").addEventListener("click", async () => {
   if (byId("csv-preview").disabled) return;
   if (csvFileReading) { byId("csv-message").textContent = "Aguarde a leitura do arquivo local."; return; }
+  const selection = csvAccountBody(byId("csv-input").value);
+  if (selection?.linked && !availableCsvAccount(selection.accountId)) {
+    clearCsvPreview("A conta não está disponível. Aguarde a atualização das contas ou confira o lote.");
+    return;
+  }
+  if (selection && (selection.accountId || "") !== byId("csv-account").value) {
+    clearCsvPreview("Confira a conta escolhida. Aplique ao lote ou restaure a seleção original antes de conferir a prévia.");
+    return;
+  }
   clearCsvPreview("Validando prévia…");
   const session = sessionVersion, owner = ledgerOwnerToken, body = byId("csv-input").value, version = csvPreviewVersion;
   const current = () => session === sessionVersion && owner === ledgerOwnerToken
@@ -3725,6 +3828,8 @@ byId("csv-preview").addEventListener("click", async () => {
     if (!matchesCsvPreview(rows, body)) throw new Error("A prévia não corresponde ao conteúdo enviado. Confira novamente.");
     const canConfirm = await canConfirmCsv(pending, body);
     if (!current()) return;
+    const destination = selection?.linked ? availableCsvAccount(selection.accountId) : null;
+    if (selection?.linked && !destination) throw new Error("A conta não está disponível. Atualize o mês e confira o lote.");
     if (ledgerRefreshRequired || ledgerExternalResolved || pending !== localStorage.getItem(key)) {
       throw new Error("A operação mudou. Atualize o mês e confira uma nova prévia.");
     }
@@ -3732,6 +3837,11 @@ byId("csv-preview").addEventListener("click", async () => {
       const item = document.createElement("li");
       const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
       item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
+      if (row.accountId) {
+        item.textContent += row.state === "NEW"
+          ? " · Conta a atribuir: " + destination.name
+          : " · Vínculo existente preservado";
+      }
       if (row.possibleDuplicate) {
         item.textContent += " · Possível duplicata";
         if (!pending) {
@@ -3745,6 +3855,7 @@ byId("csv-preview").addEventListener("click", async () => {
             const lines = body.split("\n");
             lines.splice(index + 1, 1);
             byId("csv-input").value = lines.join("\n");
+            resetCsvAccountSelection();
             cancelCsvFileRead();
             clearCsvPreview("Linha retirada do CSV. Confira uma nova prévia antes de importar.");
             byId("csv-input").focus();
@@ -3775,6 +3886,10 @@ byId("csv-warning-accept").addEventListener("change", () => {
 byId("csv-apply").addEventListener("click", async () => {
   if (!csvPreview || csvPreview.body !== byId("csv-input").value || byId("csv-apply").disabled
       || (csvPreview.requiresAcknowledgement && !byId("csv-warning-accept").checked)) return;
+  const accountColumn = csvAccountBody(csvPreview.body);
+  if (!accountColumn || (accountColumn.linked && !availableCsvAccount(accountColumn.accountId))) {
+    clearCsvPreview("A conta não está disponível. Atualize a lista e confira uma nova prévia."); return;
+  }
   const {body, pending} = csvPreview;
   clearCsvPreview("Confirmando importação…");
   const session = sessionVersion, version = csvPreviewVersion, attempt = csvAttemptVersion;
