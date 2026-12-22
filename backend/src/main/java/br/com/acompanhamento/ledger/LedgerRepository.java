@@ -21,6 +21,12 @@ public class LedgerRepository {
     @org.springframework.transaction.annotation.Transactional
     public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind) {
+        return insert(id, requestId, owner, date, description, amountMinor, kind, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
+            long amountMinor, Transaction.Kind kind, UUID accountId) {
         // Imported rows also receive request IDs; reserve that identity under the same lock.
         LedgerOperationController.lock(jdbc, owner, requestId);
         LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
@@ -30,10 +36,10 @@ public class LedgerRepository {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
         }
         jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
-                + "original_occurred_on, original_description, original_amount_minor, original_kind) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
+                + "original_occurred_on, original_description, original_amount_minor, original_kind, account_id) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, request_id) WHERE request_id IS NOT NULL DO NOTHING",
                 id, requestId, owner, date, description, amountMinor, kind.name(),
-                date, description, amountMinor, kind.name());
+                date, description, amountMinor, kind.name(), accountId);
         return jdbc.queryForObject("SELECT id, original_occurred_on, original_description, original_amount_minor, original_kind, deleted_at FROM manual_transactions "
                 + "WHERE owner_id = ? AND request_id = ?", (rs, row) -> {
                     if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getObject("original_occurred_on", LocalDate.class))
