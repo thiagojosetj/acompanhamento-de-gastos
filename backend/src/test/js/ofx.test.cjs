@@ -123,3 +123,61 @@ test("enforces byte and transaction limits", async () => {
   await bad(bytes(xml(statement(rows))), "COUNT");
   assert.equal((await parse(bytes(xml(statement(rows.slice(0, rows.lastIndexOf("<STMTTRN>"))))))).transactions.length, 200);
 });
+
+function cardStatement(rows = transaction(), {currency = "BRL", account = "card-fake-abc", key = ""} = {}) {
+  const status = aggregate("STATUS", leaf("CODE", "0") + leaf("SEVERITY", "INFO"));
+  const card = aggregate("CCACCTFROM", leaf("ACCTID", account) + (key ? leaf("ACCTKEY", key) : ""));
+  const list = aggregate("BANKTRANLIST", leaf("DTSTART", "20260601") + leaf("DTEND", "20260630") + rows);
+  return aggregate("OFX", aggregate("CREDITCARDMSGSRSV1", aggregate("CCSTMTTRNRS",
+    leaf("TRNUID", "0") + status + aggregate("CCSTMTRS", leaf("CURDEF", currency) + card + list))));
+}
+
+test("card OFX keeps debits, credits and payments signed without exposing identifiers", async () => {
+  const rows = transaction() + transaction({id:"fake-2", type:"CREDIT", amount:"+10.01"})
+    + transaction({id:"fake-3", type:"PAYMENT", amount:"27.55"});
+  const result = await parse(bytes(xml(cardStatement(rows))));
+  assert.equal(result.accountType, "CREDIT_CARD");
+  assert.equal(result.currency, "BRL");
+  assert.deepEqual(result.transactions.map(({type, amountMinor}) => [type, amountMinor]),
+    [["DEBIT", "-1234"], ["CREDIT", "1001"], ["PAYMENT", "2755"]]);
+  assert.ok(result.transactions.every(row => /^ofx_card_[a-f0-9]{32}$/.test(row.id)));
+  assert.doesNotMatch(JSON.stringify(result), /card-fake-abc|fake-[123]/);
+});
+
+test("card IDs are stable and scoped separately from current-account IDs", async () => {
+  const id = async (body) => (await parse(bytes(xml(body)))).transactions[0].id;
+  const first = await id(cardStatement());
+  assert.equal(first, await id(cardStatement(transaction({name:"Outro comércio"}))));
+  assert.notEqual(first, await id(cardStatement(undefined, {account:"card-fake-def"})));
+  assert.notEqual(first, await id(cardStatement(undefined, {key:"key-fake"})));
+  assert.notEqual(first, await id(cardStatement(transaction({id:"fake-2"}))));
+  assert.notEqual(first, await id(statement()));
+  const hash = require("node:crypto").createHash("sha256")
+    .update(JSON.stringify(["clara-ofx-v1", "999", "001", "123-4", "fake-1"])).digest("hex");
+  assert.equal(await id(statement()), "ofx_" + hash.slice(0, 32));
+});
+
+test("card SGML supports omitted scalar closing tags", async () => {
+  const body = cardStatement().replace(/<\/([A-Z0-9_.]+)>/g, (tag, name) =>
+    ["OFX", "CREDITCARDMSGSRSV1", "CCSTMTTRNRS", "STATUS", "CCSTMTRS", "CCACCTFROM", "BANKTRANLIST", "STMTTRN"].includes(name) ? tag : "");
+  const header = "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\nENCODING:UTF-8\nCHARSET:NONE\n";
+  assert.equal((await parse(bytes(header + body))).transactions[0].amountMinor, "-1234");
+});
+
+test("card refuses mixed statements, accounts, currencies, pending and suspect transaction types or signs", async () => {
+  for (const body of [
+    cardStatement().replace("</OFX>", statement().slice(5)),
+    cardStatement().replace("</CCACCTFROM>", "</CCACCTFROM><CCACCTFROM><ACCTID>other</ACCTID></CCACCTFROM>"),
+    cardStatement().replace("</CCSTMTTRNRS>", "</CCSTMTTRNRS><CCSTMTTRNRS></CCSTMTTRNRS>"),
+    cardStatement(undefined, {currency:"USD"}), cardStatement(undefined, {account:""}),
+    cardStatement(undefined, {account:"****1234"}),
+    cardStatement().replace("</BANKTRANLIST>", "</BANKTRANLIST><BANKTRANLISTP></BANKTRANLISTP>"),
+    cardStatement(transaction({extra: leaf("CORRECTFITID", "old-fake")})),
+    cardStatement(transaction({type:"XFER"})), cardStatement(transaction({type:"DEBIT", amount:"1"})),
+    cardStatement(transaction({type:"CREDIT", amount:"-1"})),
+    cardStatement(transaction({type:"PAYMENT", amount:"-1"})),
+    cardStatement(transaction({name:"Compra card-fake-abc"})),
+    cardStatement(transaction({name:"Compra fake-1"}))
+  ]) await bad(bytes(xml(body)));
+  await bad(bytes(xml(statement(transaction({type:"PAYMENT",amount:"1"})))), "TYPE");
+});

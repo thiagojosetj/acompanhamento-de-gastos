@@ -799,7 +799,7 @@ async function checkOfx(page) {
   await page.fill("#csv-input", "");
   let leaked = false;
   page.on("request", req => {
-    if (/FICTICIA-01|fake-0[12]|STMTTRN|BANKACCTFROM/.test(req.url() + (req.postData() || ""))) leaked = true;
+    if (/FICTICIA-01|fake-0[12]|CARTAO-EXEMPLO|card-fake-[123]|STMTTRN|BANKACCTFROM|CCACCTFROM/.test(req.url() + (req.postData() || ""))) leaked = true;
   });
   const file = {name: "exemplo.ofx", mimeType: "application/x-ofx",
     buffer: readFileSync(join(__dirname, "synthetic-statement.xml"))};
@@ -822,6 +822,43 @@ async function checkOfx(page) {
     await page.click("#csv-preview");
     await expectText(page, "#csv-list", state);
     assert.equal(await page.locator("#csv-list > li").filter({hasText: state}).count(), 2);
+    if (state === "novo") {
+      await page.click("#csv-apply");
+      await expectText(page, "#csv-message", "Importação confirmada");
+      await page.fill("#csv-input", "");
+    }
+  }
+  await page.fill("#csv-input", "");
+  const rows = [
+    ["DEBIT", "-43.21", "Compra fictícia"],
+    ["CREDIT", "10.00", "Crédito fictício"],
+    ["PAYMENT", "50.00", "Pagamento fictício"]
+  ].map(([type, amount, name], i) =>
+    `<STMTTRN><TRNTYPE>${type}</TRNTYPE><DTPOSTED>20260705</DTPOSTED><TRNAMT>${amount}</TRNAMT><FITID>card-fake-${i+1}</FITID><NAME>${name}</NAME></STMTTRN>`).join("");
+  const cardFile = {name: "cartao.ofx", mimeType: "application/x-ofx", buffer: Buffer.from(
+    '<?xml version="1.0" encoding="UTF-8"?><OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><TRNUID>0</TRNUID><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS><CCSTMTRS><CURDEF>BRL</CURDEF><CCACCTFROM><ACCTID>CARTAO-EXEMPLO</ACCTID></CCACCTFROM><BANKTRANLIST><DTSTART>20260701</DTSTART><DTEND>20260731</DTEND>' +
+    rows + '</BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>')};
+  for (const state of ["novo", "já importado"]) {
+    await page.setInputFiles("#ofx-file", cardFile);
+    await page.waitForSelector("#ofx-kind-2");
+    await expectText(page, "#ofx-message", "Cartão de crédito");
+    assert.doesNotMatch(await page.locator("#ofx-rows").innerText(), /CARTAO-EXEMPLO|card-fake-/);
+    for (const [i, expected] of [["0", ["", "CARD_PURCHASE", "SKIP"]], ["1", ["", "SKIP"]], ["2", ["", "SKIP"]]]) {
+      assert.deepEqual(await page.locator("#ofx-kind-" + i).evaluate(select => Array.from(select.options, o => o.value)), expected);
+    }
+    await expectText(page, "#ofx-amount-0", "− R$ 43,21");
+    await expectText(page, "#ofx-amount-1", "+ R$ 10,00");
+    await page.selectOption("#ofx-kind-0", "CARD_PURCHASE");
+    await page.selectOption("#ofx-kind-1", "SKIP");
+    assert.ok(await page.isDisabled("#ofx-prepare"));
+    await page.selectOption("#ofx-kind-2", "SKIP");
+    await expectText(page, "#ofx-count", "No lote: 1");
+    await checkWidth(page);
+    await page.click("#ofx-prepare");
+    assert.match(await page.inputValue("#csv-input"), /^id,date,description,amount_minor,kind\nofx_card_[a-f0-9]{32},2026-07-05,Compra fictícia,4321,CARD_PURCHASE$/);
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", state);
+    assert.equal(await page.locator("#csv-list > li").count(), 1);
     if (state === "novo") {
       await page.click("#csv-apply");
       await expectText(page, "#csv-message", "Importação confirmada");
