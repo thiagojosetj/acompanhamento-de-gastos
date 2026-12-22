@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#335f4d">
+  <title>Clara · Captura offline</title>
+  <link rel="stylesheet" href="/bolso.css">
+  <script defer src="/clara-pocket-store.js"></script>
+  <script defer src="/bolso.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <span class="brand"><span aria-hidden="true">✳</span> clara.</span>
+      <a id="pocket-back" href="/">Voltar ao diário</a>
+    </header>
+    <section class="intro">
+      <p class="eyebrow">SEU ESPAÇO LOCAL</p>
+      <h1>Captura offline<span>.</span></h1>
+      <p>Guarde lançamentos neste dispositivo para conferir depois no diário.</p>
+    </section>
+    <section id="pocket-login" class="card">
+      <h2>Abrir cofre</h2>
+      <p id="pocket-setup" hidden>Para criar o cofre, abra Mais seções → Captura offline no painel.</p>
+      <form id="pocket-login-form">
+        <label for="pocket-password">Senha do cofre</label>
+        <input id="pocket-password" type="password" minlength="12" maxlength="256" autocomplete="current-password" required>
+        <button type="submit" id="pocket-unlock">Desbloquear</button>
+      </form>
+    </section>
+    <div id="pocket-workspace" hidden>
+      <section class="card">
+        <div class="section-head"><h2>Novo lançamento</h2><button type="button" id="pocket-lock" class="secondary">Bloquear</button></div>
+        <form id="pocket-entry-form">
+          <label for="pocket-date">Data</label>
+          <input id="pocket-date" type="date" min="0001-01-01" max="9998-12-31" required>
+          <label for="pocket-description">Descrição</label>
+          <input id="pocket-description" maxlength="120" autocomplete="off" required>
+          <label for="pocket-amount">Valor (R$)</label>
+          <input id="pocket-amount" type="text" inputmode="decimal" maxlength="15" placeholder="0,00" autocomplete="off" required>
+          <label for="pocket-kind">Tipo</label>
+          <select id="pocket-kind" required>
+            <option value="EXPENSE">Despesa</option>
+            <option value="INCOME">Receita</option>
+            <option value="CARD_PURCHASE">Compra no cartão</option>
+            <option value="INVOICE_PAYMENT">Pagamento de fatura</option>
+            <option value="OWN_TRANSFER">Transferência própria</option>
+            <option value="INVESTMENT_MOVEMENT">Movimento de investimento</option>
+          </select>
+          <button id="pocket-add" type="submit">Guardar lançamento</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Pendências</h2>
+        <p id="pocket-count"></p>
+        <ul id="pocket-list"></ul>
+      </section>
+    </div>
+    <p id="pocket-status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

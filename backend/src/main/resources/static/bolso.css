@@ -1,0 +1,29 @@
+:root { font-family: system-ui, sans-serif; color: #26372f; background: #f3f6f1; color-scheme: light; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.shell { max-width: 660px; margin: auto; padding: 22px 18px calc(24px + env(safe-area-inset-bottom, 0px)); }
+.top, .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { font-weight: 780; font-size: 28px; letter-spacing: -1.5px; }
+.brand span, h1 span { color: #356d52; }
+a { color: #285c44; font-weight: 650; }
+.top a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
+.intro { margin: 28px 0 22px; }
+.eyebrow { font-size: 11px; letter-spacing: 1.5px; font-weight: 750; color: #53695e; }
+h1 { font-size: clamp(32px, 8vw, 44px); letter-spacing: -1.7px; margin: 8px 0; line-height: 1.12; }
+h2 { font-size: 21px; letter-spacing: -.5px; margin: 0; }
+p { line-height: 1.5; color: #53695e; }
+.card { background: white; border: 1px solid #dce7dd; border-radius: 18px; padding: 20px; margin-bottom: 14px; box-shadow: 0 4px 18px #335f4d0b; }
+form { display: grid; gap: 8px; margin-top: 14px; }
+label { font-size: 14px; font-weight: 650; margin-top: 5px; }
+input, select, button { font: inherit; min-height: 46px; border-radius: 9px; }
+input, select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #cbd9ce; background: #fff; color: #26372f; }
+button { padding: 10px 15px; border: 0; background: #356d52; color: white; font-weight: 700; cursor: pointer; }
+form button { margin-top: 8px; }
+button.secondary, .remove { background: #edf4ed; color: #285c44; }
+button:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid #356d52; outline-offset: 3px; }
+#pocket-list { list-style: none; margin: 10px 0 0; padding: 0; }
+#pocket-list li { display: grid; gap: 6px; border-top: 1px solid #dce7dd; padding: 12px 0; overflow-wrap: anywhere; }
+.remove { justify-self: start; }
+#pocket-status { min-height: 1.5em; font-size: 14px; }
