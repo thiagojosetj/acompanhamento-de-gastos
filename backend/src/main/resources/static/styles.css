@@ -312,7 +312,7 @@
 .sheet-panel .sheet-check { background: #f7f5eb; color: #574720; margin: 14px 0 6px; }
 #sheet-loaded:not(:empty) { color: #205037; background: #edf5ef; font-weight: 650; }
 #sheet-review { width: 100%; justify-content: center; white-space: normal; height: auto; }
-#sheet-loaded:empty, #sheet-status:empty, #ofx-message:empty { display: none; }
+#sheet-loaded:empty, #sheet-status:empty, #ofx-message:empty { margin: 0; padding: 0; min-height: 0; }
 #ofx-help, #ofx-message, #ofx-count, .ofx-progress { font-size: 14px; line-height: 1.5; }
 #ofx-message { color: #374f42; }
 .ofx-progress { margin-top: 18px; color: #25543b; font-weight: 650; }

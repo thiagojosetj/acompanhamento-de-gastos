@@ -23,4 +23,6 @@ pwsh -NoProfile -File scripts/quality/check-web.ps1
 
 ## Leitura no telefone
 
+As áreas de aviso permanecem na página mesmo antes da escolha de arquivo para que leitores de tela possam acompanhar a primeira mensagem.
+
 Ao escolher o arquivo, confira a quantidade de movimentos na mensagem verde. O controle passa a exibir **Trocar planilha**. O nome do arquivo não fica na tela. No cartão, a explicação sobre créditos e pagamentos fica acima do seletor para que a escolha **Deixar de fora** caiba na tela estreita.

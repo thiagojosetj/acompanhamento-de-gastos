@@ -838,6 +838,10 @@ async function checkBankSheets(page) {
   };
   page.on("request", watch);
   await page.click("#sheet-panel summary");
+  for (const id of ["#sheet-loaded", "#sheet-status", "#ofx-message"]) {
+    assert.equal(await page.getAttribute(id, "role"), "status");
+    assert.notEqual(await page.locator(id).evaluate(node => getComputedStyle(node).display), "none");
+  }
   const legacy = {name: "extrato-antigo.csv", mimeType: "text/csv", buffer: Buffer.from(
     "NUNCA-ENVIAR\r\nResumo fictício\r\nData;Descrição;Valor\r\n18/11/2026;Café de teste;-5,20", "latin1")};
   await page.setInputFiles("#sheet-file", legacy);
