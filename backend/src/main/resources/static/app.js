@@ -3139,6 +3139,7 @@ function clearOfx() {
   byId("ofx-count").textContent = "";
   byId("ofx-reviewed").textContent = "";
   byId("ofx-progress").value = 0;
+  byId("ofx-progress").max = 1;
   byId("ofx-next").hidden = true;
   byId("ofx-next").onclick = null;
   byId("ofx-message").textContent = "";

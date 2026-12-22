@@ -795,6 +795,7 @@ async function run() {
     await page.click("#logout");
     await page.waitForSelector("#username");
     assert.equal(await page.locator("#ofx-rows > li").count(), 0);
+    assert.deepEqual(await page.locator("#ofx-progress").evaluate(bar => [bar.value, bar.max]), [0, 1]);
     for (const id of ["transaction-list", "account-report-list", "evolution-list", "goal-list", "csv-list"]) {
       assert.equal(await page.locator("#" + id + " > li").count(), 0);
     }
