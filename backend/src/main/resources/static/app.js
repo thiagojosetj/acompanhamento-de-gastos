@@ -3899,3 +3899,35 @@ async function loadCategoryReservation() {
 }
 byId("category-recovery-load").addEventListener("click",loadCategoryReservation);
 byId("category-recovery-retry").addEventListener("click",async()=>{if(categoryRecoveryPayload)await writeCategory(categoryRecoveryPayload);});
+
+// Atalhos móveis preservam os campos existentes e o histórico de navegação.
+(() => {
+if (typeof document.addEventListener !== "function") return;
+const mobileNav = byId("mobile-nav");
+const appView = byId("app-view");
+function updateMobileEditing() {
+  const active = document.activeElement;
+  const editing = !!active && (active.matches("input, select, textarea, [contenteditable=true]") ||
+    !!document.querySelector("dialog[open]"));
+  appView.classList.toggle("mobile-nav-editing", editing);
+}
+document.addEventListener("focusin", updateMobileEditing);
+document.addEventListener("focusout", () => setTimeout(updateMobileEditing, 0));
+new MutationObserver(updateMobileEditing).observe(byId("field-edit-dialog"), {attributes:true, attributeFilter:["open"]});
+mobileNav.addEventListener("click", event => {
+  const link = event.target.closest("a[data-mobile-destination]");
+  if (!link) return;
+  const target = document.querySelector(link.getAttribute("href"));
+  if (!target) return;
+  event.preventDefault();
+  if (link.dataset.mobileDestination === "mais") byId("more-sections").open = true;
+  if (target.matches("input")) target.focus();
+  else {
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"start"});
+  }
+  if (target.matches("input")) target.scrollIntoView({block:"center"});
+});
+
+})();

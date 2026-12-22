@@ -194,7 +194,33 @@ async function checkSandbox(page) {
   await expectText(page, "#expenses", "R$");
 }
 
+async function checkMobileNavigation(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width: 390, height: 844});
+  try {
+    const nav = page.locator("#mobile-nav");
+    await nav.waitFor({state:"visible"});
+    assert.equal(await nav.locator("a").count(), 5);
+    await nav.locator('[data-mobile-destination="mais"]').click();
+    assert.equal(await page.locator("#more-sections").evaluate(el => el.open), true);
+    await nav.locator('[data-mobile-destination="adicionar"]').click();
+    assert.equal(await page.locator("#description").evaluate(el => el === document.activeElement), true);
+    assert.equal(await nav.isVisible(), false);
+    await page.locator("#description").blur();
+    await nav.waitFor({state:"visible"});
+    await nav.locator('[data-mobile-destination="lancamentos"]').click();
+    assert.equal(await page.locator("#transactions-heading").evaluate(el => el === document.activeElement), true);
+    await nav.locator('[data-mobile-destination="extrato"]').click();
+    assert.equal(await page.locator("#ofx-heading").evaluate(el => el === document.activeElement), true);
+    await nav.locator('[data-mobile-destination="inicio"]').click();
+    assert.equal(await page.locator("#overview-heading").evaluate(el => el === document.activeElement), true);
+  } finally {
+    if (viewport) await page.setViewportSize(viewport);
+  }
+}
+
 async function checkFilters(page) {
+  await checkMobileNavigation(page);
   const rows = page.locator("#transaction-list > li");
   await selectMonth(page, "2025-12");
   await expectValue(page, "#expenses", "R$ 75,00");
