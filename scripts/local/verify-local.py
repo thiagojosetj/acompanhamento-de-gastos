@@ -158,7 +158,7 @@ def exercise(config, create=False):
 def run(folder):
     require(os.name == 'nt', 'Windows')
     folder = folder.resolve(strict=True)
-    required = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Exemplo-BTG-Agosto-2026.csv',
+    required = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Abrir-Bancos.cmd', 'Exemplo-BTG-Agosto-2026.csv',
                 'Exemplo-Rico-Agosto-2026.csv', 'Exemplo-XP-Agosto-2026.csv', 'docs/EXEMPLOS_BANCARIOS.md')
     require(all((folder / name).is_file() for name in required), 'Pacote')
     # Never contact a service that was already listening on the fixed port.
