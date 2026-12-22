@@ -30,11 +30,11 @@ O [guia de entrada](../README.md) apresenta um exemplo com dados fictícios. O [
 | Gastos | Filtros combinados, composição do total, categorias, contas e evolução de até 12 meses | Só os registros disponíveis entram no cálculo |
 | Cartões | Compras, estornos, parcelas previstas, faturas, vencimentos e vínculos de pagamento | Previsão e vencimento não confirmam o pagamento |
 | Planejamento | Limites por categoria, filtros por situação, metas e recorrências mensais | Sem entrega de notificações externas |
-| Importação | Prévia, conflitos e confirmação do CSV próprio | Formatos de bancos e conexões reais continuam fora do fluxo |
-| Instalação web | Manifesto, ícones e indicação do modo de janela independente | Instalação e abertura a conferir em navegadores e aparelhos reais. Requer acesso ao servidor |
+| Importação | CSV próprio, OFX em reais, planilha com colunas mapeadas, alertas de duplicidade e conta opcional para itens novos | Layouts reais de BTG, Rico e XP a confirmar. Consulta da Pluggy restrita ao ambiente de teste |
+| Instalação web | Manifesto, atalhos, ajuda de instalação, captura offline opcional, cópia cifrada e retorno manual ao diário | Instalação e abertura a conferir no aparelho físico. A consulta ao diário exige o servidor |
 | Validação | Portão local, CI de PRs e revisão de capturas fictícias em ensaio isolado | Restauração pessoal e HTTPS privado no celular dependem do titular |
 
-Continuam em aberto a validação da instalação como PWA, o modo offline, a sincronização, o suporte a múltiplos usuários e a hospedagem. A preparação de instalação não inclui service worker ou cache offline. A pesquisa de cobertura e condições está em [INTEGRACOES.md](INTEGRACOES.md). Antes de usar dados reais, reveja recuperação, retenção, proteção do dispositivo e segurança.
+Continuam em aberto a validação da instalação como PWA no telefone, a sincronização automática, o suporte a múltiplos usuários e a hospedagem. O service worker guarda somente os quatro recursos públicos da captura. A pesquisa de cobertura e condições está em [INTEGRACOES.md](INTEGRACOES.md). Antes de usar dados reais, reveja recuperação, retenção, proteção do dispositivo e segurança.
 
 ## Preparação de proteção e integração
 

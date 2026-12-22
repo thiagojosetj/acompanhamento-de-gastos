@@ -2,6 +2,8 @@
 
 ## Desenvolvimento manual autorizado nesta sessão
 
+Em 22/12/2026, a continuação manual priorizou o celular e a importação de extratos. O dono delegou a escolha da solução para uso sem o PC ligado. A decisão foi manter um aplicativo web instalável com captura offline opcional. Nesta rodada, cada integração na `main` exige revisão técnica independente do commit e CI aprovada. A revisão por agente ocorre no fluxo de trabalho e não implica aprovação formal de outra conta do GitHub. A autorização não inicia rotinas de publicação autônoma, conexão a bancos reais ou instalação no telefone.
+
 Na sessão manual de 21/12/2026, o dono também autorizou integrar na `main` os PRs desta rodada depois da revisão por agente e da CI aprovada. Conferir o commit revisado e o resultado de cada integração. Essa autorização se limita à sessão manual.
 
 Em 21/12/2026, o dono pediu desenvolvimento manual em etapas pequenas com commits frequentes, envio das branches ao GitHub, abertura de PRs e revisão por agentes. Pediu também o uso de modelos mais econômicos em tarefas adequadas. Acompanhar o limite de uso combinado para esta sessão. A preferência por entregas frequentes não altera o isolamento dos testes, a revisão nem a proteção dos dados.
