@@ -1187,6 +1187,31 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void csvAccountSelectionHonorsAppliedReceiptAfterUnusedAccountIsDeleted() throws Exception {
+        String header = "id,date,description,amount_minor,kind";
+        String row = "existing,2026-01-01,Synthetic original,123,EXPENSE";
+        UUID account = UUID.randomUUID();
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(header + "\n" + row)).andExpect(status().isNoContent());
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic unused', 'ACCOUNT')", account, alice);
+        String selected = header + ",account_id\n" + row + "," + account;
+        String endpoint = "/api/manual-csv/" + UUID.randomUUID();
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        assertEquals(null, importedAccount(alice, "existing"));
+        assertEquals(1, jdbc.update("DELETE FROM manual_accounts WHERE owner_id = ? AND id = ?", alice, account));
+
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected + "\n")).andExpect(status().isConflict());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf())
+                .contentType("text/csv").content(selected)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(selected)).andExpect(status().isNotFound());
+        assertEquals(null, importedAccount(alice, "existing"));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM ledger_operations WHERE owner_id = ?", Long.class, alice));
+    }
+
+    @Test
     void csvAccountSelectionRejectsForeignMissingAndDeletedAccountsEqually() throws Exception {
         UUID foreign = UUID.randomUUID(), missing = UUID.randomUUID(), removable = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic private', 'ACCOUNT'), " +

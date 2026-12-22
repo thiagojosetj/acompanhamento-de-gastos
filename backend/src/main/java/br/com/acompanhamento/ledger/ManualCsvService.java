@@ -110,7 +110,6 @@ public class ManualCsvService {
         if (!previous.isEmpty()) {
             String[] receipt = previous.get(0);
             if (!"APPLIED".equals(receipt[0]) || !"IMPORT".equals(receipt[1]) || !digest.equals(receipt[2])) throw new ResponseStatusException(HttpStatus.CONFLICT);
-            requireAccount(owner, accountId, true);
             return;
         }
         Boolean legacy = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id = ? AND request_id = ?)", Boolean.class, owner, operation);
