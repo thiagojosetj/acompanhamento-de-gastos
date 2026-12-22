@@ -1147,6 +1147,123 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void csvAccountSelectionLinksOnlyNewRowsAndPreservesIdempotentReceipts() throws Exception {
+        String header = "id,date,description,amount_minor,kind";
+        UUID account = UUID.randomUUID(), another = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic first', 'ACCOUNT'), " +
+                "(?, ?, 'Synthetic second', 'WALLET')", account, alice, another, alice);
+        String old = "old,2026-01-01,Synthetic original,123,EXPENSE";
+        String added = "new,2026-01-02,Synthetic new,456,INCOME";
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(header + "\n" + old)).andExpect(status().isNoContent());
+        String selected = header + ",account_id\n" + old + "," + account + "\n" + added + "," + account;
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(selected))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("REPEATED"))
+                .andExpect(jsonPath("$[1].state").value("NEW"))
+                .andExpect(jsonPath("$[0].accountId").value(account.toString()))
+                .andExpect(jsonPath("$[1].accountId").value(account.toString()));
+        UUID operation = UUID.randomUUID();
+        String endpoint = "/api/manual-csv/" + operation;
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        assertEquals(null, importedAccount(alice, "old"));
+        assertEquals(account, importedAccount(alice, "new"));
+        assertEquals(0L, jdbc.queryForObject("SELECT t.revision FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id=c.owner_id AND t.id=c.transaction_id WHERE c.owner_id=? AND c.external_id='new'", Long.class, alice));
+
+        String switched = selected.replace(account.toString(), another.toString());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(switched)).andExpect(status().isConflict());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(switched))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("REPEATED"))
+                .andExpect(jsonPath("$[1].state").value("REPEATED")).andExpect(jsonPath("$[1].accountId").value(another.toString()));
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(switched)).andExpect(status().isNoContent());
+        assertEquals(null, importedAccount(alice, "old"));
+        assertEquals(account, importedAccount(alice, "new"));
+        assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf())
+                .contentType("text/csv").content(header + "\n" + added))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].accountId").doesNotExist())
+                .andExpect(jsonPath("$[0]", org.hamcrest.Matchers.aMapWithSize(7)));
+    }
+
+    @Test
+    void csvAccountSelectionHonorsAppliedReceiptAfterUnusedAccountIsDeleted() throws Exception {
+        String header = "id,date,description,amount_minor,kind";
+        String row = "existing,2026-01-01,Synthetic original,123,EXPENSE";
+        UUID account = UUID.randomUUID();
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(header + "\n" + row)).andExpect(status().isNoContent());
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic unused', 'ACCOUNT')", account, alice);
+        String selected = header + ",account_id\n" + row + "," + account;
+        String endpoint = "/api/manual-csv/" + UUID.randomUUID();
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        assertEquals(null, importedAccount(alice, "existing"));
+        assertEquals(1, jdbc.update("DELETE FROM manual_accounts WHERE owner_id = ? AND id = ?", alice, account));
+
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected)).andExpect(status().isNoContent());
+        mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(selected + "\n")).andExpect(status().isConflict());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf())
+                .contentType("text/csv").content(selected)).andExpect(status().isNotFound());
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(selected)).andExpect(status().isNotFound());
+        assertEquals(null, importedAccount(alice, "existing"));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM ledger_operations WHERE owner_id = ?", Long.class, alice));
+    }
+
+    @Test
+    void csvAccountSelectionRejectsForeignMissingAndDeletedAccountsEqually() throws Exception {
+        UUID foreign = UUID.randomUUID(), missing = UUID.randomUUID(), removable = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic private', 'ACCOUNT'), " +
+                "(?, ?, 'Synthetic removable', 'ACCOUNT')", foreign, bob, removable, alice);
+        String selected = "id,date,description,amount_minor,kind,account_id\na,2026-01-01,Synthetic,123,EXPENSE,";
+        for (UUID account : java.util.List.of(foreign, missing)) {
+            var preview = mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf())
+                    .contentType("text/csv").content(selected + account)).andExpect(status().isNotFound()).andReturn();
+            org.junit.jupiter.api.Assertions.assertFalse(preview.getResponse().getContentAsString().contains(account.toString()));
+            var applied = mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                    .contentType("text/csv").content(selected + account)).andExpect(status().isNotFound()).andReturn();
+            org.junit.jupiter.api.Assertions.assertFalse(applied.getResponse().getContentAsString().contains(account.toString()));
+            org.junit.jupiter.api.Assertions.assertFalse(applied.getResponse().getContentAsString().contains(bob));
+        }
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(selected + removable))
+                .andExpect(status().isOk());
+        jdbc.update("DELETE FROM manual_accounts WHERE owner_id = ? AND id = ?", alice, removable);
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(selected + removable)).andExpect(status().isNotFound());
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM ledger_operations WHERE owner_id = ?", Long.class, alice));
+    }
+
+    @Test
+    void csvAccountSelectionRollsBackNewLinkedRowsWhenALaterRowConflicts() throws Exception {
+        UUID account = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_accounts (id, owner_id, name, kind) VALUES (?, ?, 'Synthetic selected', 'ACCOUNT')", account, alice);
+        String header = "id,date,description,amount_minor,kind,account_id\n";
+        String original = "existing,2026-01-01,Synthetic original,123,EXPENSE," + account;
+        mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf())
+                .contentType("text/csv").content(header + original)).andExpect(status().isNoContent());
+        String conflict = header + "new,2026-01-01,Synthetic new,321,EXPENSE," + account + "\n"
+                + original.replace("Synthetic original", "Changed description");
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(conflict))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("NEW")).andExpect(jsonPath("$[1].state").value("CONFLICT"))
+                .andExpect(jsonPath("$[1].accountId").value(account.toString()));
+        UUID failed = UUID.randomUUID();
+        mvc.perform(put("/api/manual-csv/" + failed).with(user(alice)).with(csrf()).contentType("text/csv").content(conflict))
+                .andExpect(status().isConflict());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM ledger_operations WHERE owner_id = ? AND id = ?", Long.class, alice, failed));
+        assertEquals(account, importedAccount(alice, "existing"));
+    }
+
+    private UUID importedAccount(String owner, String externalId) {
+        return jdbc.queryForObject("SELECT t.account_id FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id"
+                + " AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ?", UUID.class, owner, externalId);
+    }
+
+    @Test
     void receiptFailureRollsBackAssignment() throws Exception {
         UUID transaction = UUID.randomUUID(), category = UUID.randomUUID(), operation = UUID.randomUUID();
         jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES (?, ?, '2024-01-01', 'synthetic', 100, 'EXPENSE')", transaction, alice);

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -101,6 +102,38 @@ class ManualCsvTest {
         assertEquals(2, rows.size());
         assertEquals(1234, rows.get(0).amountMinor());
         assertEquals("Almoco", rows.get(0).description());
+        assertNull(rows.getFirst().accountId());
+    }
+
+    @Test
+    void parsesOneCanonicalAccountForTheEntireExtendedBatch() {
+        UUID account = UUID.fromString("1234abcd-1234-4000-8000-123456789abc");
+        String extended = "id,date,description,amount_minor,kind,account_id\n";
+        var csv = new StringBuilder(extended);
+        for (int i = 0; i < 200; i++) csv.append(i).append(",2026-01-01,Synthetic,1,EXPENSE,").append(account).append('\n');
+        var rows = ManualCsv.parse(csv.toString());
+        assertEquals(200, rows.size());
+        assertTrue(rows.stream().allMatch(row -> account.equals(row.accountId())));
+        assertEquals("Row[redacted]", rows.getFirst().toString());
+        csv.append("extra,2026-01-01,Synthetic,1,EXPENSE,").append(account);
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(csv.toString()));
+    }
+
+    @Test
+    void rejectsMixedDialectsAccountsAndNoncanonicalAccountIdentifiers() {
+        String extended = "id,date,description,amount_minor,kind,account_id\n";
+        String account = "1234abcd-1234-4000-8000-123456789abc";
+        String first = "a,2026-01-01,Synthetic,1,EXPENSE";
+        String second = "b,2026-01-01,Synthetic,1,EXPENSE";
+        for (String invalid : new String[]{"", "1-2-3-4-5", account.toUpperCase(java.util.Locale.ROOT),
+                " " + account, account + " ", account + ",extra"}) {
+            assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(extended + first + "," + invalid));
+        }
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(HEADER + first + "," + account));
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(extended + first));
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(extended + first + "," + account + "\n" + second));
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(extended + first + "," + account + "\n" + second + "," + UUID.randomUUID()));
+        assertThrows(IllegalArgumentException.class, () -> ManualCsv.parse(extended.replace("account_id", "AccountId") + first + "," + account));
     }
     @Test void rejectsAmbiguousOrInvalidInput() {
         for (String row : new String[] {"a,2026-02-30,A,1,EXPENSE", "a,2026-01-01,A,1.5,EXPENSE", "a,2026-01-01,A,0,EXPENSE", "a,2026-01-01,A,100000000000,EXPENSE", "a,2026-01-01,\"A,B\",1,EXPENSE", "a,2026-01-01,A,1,UNKNOWN", "a,2026-01-01,A,01,EXPENSE"}) {

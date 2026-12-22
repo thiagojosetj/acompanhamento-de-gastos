@@ -1,9 +1,11 @@
 package br.com.acompanhamento.ledger;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +23,8 @@ public class ManualCsvService {
     public List<Preview> preview(String owner, List<ManualCsv.Row> rows) {
         if (rows.isEmpty()) return List.of();
         List<ManualCsv.Row> input = List.copyOf(rows);
+        UUID accountId = batchAccount(input);
+        requireAccount(owner, accountId, false);
         // Only the number of placeholders depends on the batch. Every value is a bound parameter.
         String values = String.join(", ", Collections.nCopies(input.size(), "(?::integer, ?::text, ?::date, ?::bigint, ?::text)"));
         List<Object> parameters = new ArrayList<>();
@@ -68,15 +72,37 @@ public class ManualCsvService {
                     && row.kind().name().equals(rs.getString("original_kind"));
             String state = isNew ? "NEW" : repeated ? "REPEATED" : "CONFLICT";
             return new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(),
-                    state, rs.getBoolean("possible_duplicate"));
+                    state, rs.getBoolean("possible_duplicate"), accountId);
         }, parameters.toArray()));
     }
 
     public record Preview(String id, String date, String description, long amountMinor, String kind, String state,
-            boolean possibleDuplicate) { }
+            boolean possibleDuplicate, @JsonInclude(JsonInclude.Include.NON_NULL) UUID accountId) {
+        public Preview(String id, String date, String description, long amountMinor, String kind, String state,
+                boolean possibleDuplicate) {
+            this(id, date, description, amountMinor, kind, state, possibleDuplicate, null);
+        }
+    }
+
+    private static UUID batchAccount(List<ManualCsv.Row> rows) {
+        UUID account = rows.isEmpty() ? null : rows.getFirst().accountId();
+        if (rows.stream().anyMatch(row -> !Objects.equals(account, row.accountId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        return account;
+    }
+
+    private void requireAccount(String owner, UUID accountId, boolean lock) {
+        if (accountId == null) return;
+        String sql = "SELECT id FROM manual_accounts WHERE owner_id = ? AND id = ?" + (lock ? " FOR KEY SHARE" : "");
+        if (jdbc.query(sql, (rs, index) -> rs.getObject("id", UUID.class), owner, accountId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
 
     @Transactional
     public void apply(String owner, UUID operation, String digest, List<ManualCsv.Row> rows) {
+        UUID accountId = batchAccount(rows);
         LedgerOperationController.lock(jdbc, owner, operation);
         LedgerOperationController.rejectOtherReservations(jdbc, owner, operation, "none");
         var previous = jdbc.query("SELECT status, action, payload->>'sha256' FROM ledger_operations WHERE owner_id = ? AND id = ?",
@@ -89,6 +115,7 @@ public class ManualCsvService {
         Boolean legacy = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id = ? AND request_id = ?)", Boolean.class, owner, operation);
         if (Boolean.TRUE.equals(legacy)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 23)) IS NULL", Boolean.class, owner);
+        requireAccount(owner, accountId, true);
         UUID first = null;
         for (ManualCsv.Row row : rows) {
             var existing = jdbc.query("SELECT t.id, t.original_occurred_on, t.original_description, t.original_amount_minor, t.original_kind, t.deleted_at FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ? FOR UPDATE OF t",
@@ -98,7 +125,9 @@ public class ManualCsvService {
                     }, owner, row.id());
             UUID id;
             if (existing.isEmpty()) {
-                id = ledger.insert(UUID.randomUUID(), UUID.randomUUID(), owner, row.date(), row.description(), row.amountMinor(), row.kind());
+                UUID newId = UUID.randomUUID();
+                id = ledger.insert(newId, UUID.randomUUID(), owner, row.date(), row.description(), row.amountMinor(), row.kind(), accountId);
+                if (accountId != null && !id.equals(newId)) throw new ResponseStatusException(HttpStatus.CONFLICT);
                 jdbc.update("INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id) VALUES (?, ?, ?)", owner, row.id(), id);
             } else id = existing.get(0);
             if (first == null) first = id;
