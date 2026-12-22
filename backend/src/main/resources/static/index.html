@@ -68,6 +68,7 @@
             <a href="#transfer-heading">Transferências</a>
             <a href="#categories-heading">Categorias</a>
             <a href="#accounts-heading">Contas e carteiras</a>
+            <a href="#sandbox-heading">Banco de teste</a>
           </div>
         </details>
       </nav>
@@ -380,6 +381,19 @@
               <p id="category-message" class="message" role="alert"></p>
             </form>
             <ul id="category-list" class="category-list"></ul>
+          </section>
+          <section class="categories-panel" aria-labelledby="sandbox-heading">
+            <h2 id="sandbox-heading" tabindex="-1">Banco de teste</h2>
+            <p>Teste a consulta de saldos e movimentos fictícios. Nada será adicionado ao diário.</p>
+            <div class="entry-form">
+              <button id="sandbox-status" type="button" class="text-button">Verificar disponibilidade</button>
+              <p id="sandbox-mode"></p>
+              <button id="sandbox-consent" type="button" class="button primary" hidden>Autorizar leitura por 5 minutos</button>
+              <button id="sandbox-query" type="button" class="button primary" hidden>Consultar saldos e movimentos</button>
+              <button id="sandbox-revoke" type="button" class="text-button" hidden>Revogar e limpar</button>
+            </div>
+            <p id="sandbox-message" role="status" class="message"></p>
+            <div id="sandbox-results"></div>
           </section>
           <section class="categories-panel" aria-labelledby="accounts-heading">
             <h2 id="accounts-heading" tabindex="-1">Contas e carteiras</h2>

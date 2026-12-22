@@ -135,7 +135,9 @@ class ClaraPreview {
         var appStarted = new CompletableFuture<String>();
         var env = Map.of("DB_URL", "jdbc:postgresql://127.0.0.1:" + dbPort + "/postgres",
                 "DB_USERNAME", dbUser, "DB_PASSWORD", dbPassword,
-                "APP_USERNAME", username, "APP_PASSWORD", password);
+                "APP_USERNAME", username, "APP_PASSWORD", password,
+                "SPRING_PROFILES_ACTIVE", "sandbox-demo",
+                "CLARA_SANDBOX_ENABLED", "true", "CLARA_SANDBOX_OWNER", username);
         System.out.println("Iniciando Clara...");
         synchronized (this) {
             ensureOpen();
