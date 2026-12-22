@@ -1,5 +1,7 @@
 # Conferência do painel no navegador
 
+Antes de iniciar o navegador, rode `pwsh -NoProfile -File scripts/quality/check-web.ps1`. A mesma etapa do portão confere a sintaxe de todos os módulos JavaScript de produção e da demonstração, depois executa os arquivos `*.test.cjs` sob `backend/src/test/js`. Os novos testes de importação e acesso pelo celular entram nessa lista pelo nome de arquivo. A falta de uma das duas suítes originais interrompe a verificação.
+
 O [ensaio local](../scripts/panel/verify.py) usa o JAR de produção gerado por [`scripts/verify.ps1`](../scripts/verify.ps1). É uma verificação adicional. O portão dos PRs continua independente do Playwright.
 
 ## Como executar
