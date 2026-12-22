@@ -311,6 +311,53 @@
 #ofx-actions button { width: 100%; justify-content: center; margin-top: 6px; }
 #ofx-next { color: #22563a; background: #edf5ef; border-radius: 8px; }
 
+.phone-title, .summary-mark { display: none; }
+#panel-nav { margin-top: 20px; }
+@media (max-width: 700px) {
+  .app-shell main { padding-top: 16px; }
+  .page-heading { margin: 0 0 10px; gap: 10px; }
+  .heading-copy { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .heading-copy :is(.eyebrow, .desktop-title, p) { display: none; }
+  .phone-title { display: inline; }
+  .page-heading h1 { font-size: clamp(19px, 5.6vw, 25px); margin: 0; letter-spacing: -.7px; }
+  .quick-add { margin: 0; padding: 0 8px; min-height: 44px; display: inline-flex; align-items: center;
+    font-size: 13px; color: #23563e; background: #e4efe7; border-radius: 12px; }
+  .month-navigation { width: 100%; gap: 3px 6px; grid-template-columns: 44px minmax(0,1fr) 44px; }
+  .month-navigation .month-arrow, .month-navigation .month-control { border-color: #d9e4db; }
+  .month-navigation .month-control { text-align: center; padding: 4px 8px; display: grid; place-items: center; }
+  .month-control span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .month-control input { margin: 0; height: 36px; color: #1e4634; font-size: 16px; text-align: center; }
+  .month-actions button, #logout { min-height: 44px; }
+  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .summary-grid .summary-card { min-height: 0; padding: 15px; border-radius: 17px; }
+  .summary-card .card-top { font-size: 10px; letter-spacing: 1px; line-height: 1.35; }
+  .summary-card strong { font-variant-numeric: tabular-nums; font-size: 20px; margin: 10px 0 6px; }
+  .summary-card .card-foot { padding-top: 10px; font-size: 12px; }
+  .summary-card a.card-foot { min-height: 44px; display: flex; gap: 10px; align-items: center; }
+  .summary-grid .main-card { position: relative; isolation: isolate; overflow: hidden;
+    grid-column: 1 / -1; background: linear-gradient(118deg, #173f33, #2e604c); padding: 20px 20px 9px; }
+  .main-card .card-icon { display: none; }
+  .main-card .summary-mark { position: absolute; z-index: -1; width: 190px; height: 190px;
+    top: -50px; right: -77px; display: block; color: #c6e0ab; opacity: .17; pointer-events: none; }
+  .main-card .card-top { color: #d4eac8; font-size: 11px; }
+  .main-card strong { font-size: clamp(28px, 8.3vw, 38px); letter-spacing: -1px; }
+  .main-card p { color: #e1efe7; max-width: 90%; }
+  .main-card .card-foot { color: #fff; justify-content: space-between; }
+  .summary-grid article:nth-child(2) { grid-column: 1 / -1; display: grid; column-gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); align-items: center; }
+  .summary-grid article:nth-child(2) strong { margin: 0; text-align: right; color: #28583f; }
+  .summary-grid article:nth-child(2) p { grid-column: 1 / -1; margin-top: 3px; }
+  .summary-grid article:nth-child(2) :is(.card-foot, .soft-icon) { display: none; }
+  #panel-nav { margin-top: 14px; padding-block: 6px; }
+  #panel-nav a, #section-toggle { min-height: 44px; }
+}
+@media (max-width: 345px) {
+  .app-shell main { padding-inline: 12px; }
+  .summary-grid .summary-card:not(.main-card) { padding: 12px; }
+  .summary-grid .summary-card .soft-icon { display: none; }
+}
+@media (forced-colors: active) { .summary-mark { display: none; } }
+
 /* Atalhos móveis */
 #mobile-nav { display: none; }
 @media (max-width: 700px) {
