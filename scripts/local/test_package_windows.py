@@ -38,6 +38,14 @@ def jar_entries():
 
 
 class PackageWindowsTest(unittest.TestCase):
+    def test_sandbox_launcher_is_separate_and_has_no_parameter_for_credentials(self):
+        self.assertIn('Consultar-Sandbox.cmd', package.PREVIEW_FILES)
+        launcher = Path(__file__).resolve().parents[1] / 'preview' / 'Consultar-Sandbox.cmd'
+        content = launcher.read_text(encoding='ascii')
+        self.assertIn('call .\\Abrir-Clara.cmd --pluggy-sandbox', content)
+        self.assertNotIn('%*', content)
+        self.assertNotIn('CLARA_SANDBOX_', content)
+
     def test_private_mobile_launcher_and_checks_are_explicit_distribution_inputs(self):
         self.assertIn('Abrir-Celular.cmd', package.LOCAL_FILES)
         self.assertIn('ClaraTailnet.ps1', package.LOCAL_FILES)

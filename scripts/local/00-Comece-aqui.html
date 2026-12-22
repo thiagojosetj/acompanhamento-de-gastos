@@ -103,6 +103,9 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 <p>Se a prévia oferecer <strong>Banco de teste</strong>, verifique se aparece <strong>Demonstração local</strong>. Autorize, consulte os saldos fictícios e escolha <strong>Revogar e limpar</strong>. Esses saldos não alteram o diário.</p>
 </section>
 <section class="backup">
+<h2>Consulta opcional ao sandbox da Pluggy</h2>
+<p>Para experimentar sem chaves, escolha <code>Abrir-Clara.cmd</code> e use o banco fictício local. Se você já tem uma aplicação Pluggy exclusiva para testes e um item de sandbox, use <code>Consultar-Sandbox.cmd</code> no PC. O atalho exige confirmação e pede o ID do item fictício, o Client ID e o Client Secret com entrada oculta. Nunca informe dados de contas reais ou senha de banco.</p>
+<p>Em <strong>Banco de teste</strong>, confira se o modo é <strong>Sandbox Pluggy</strong>, autorize a leitura e consulte. As requisições ao provedor só começam ao consultar. <strong>Revogar e limpar</strong> encerra o acesso desta sessão. A chave da aplicação continua válida no provedor. Saia do painel e pressione Enter na janela para fechar o servidor.</p>
 <h2>Guarde uma cópia do diário persistente</h2>
 <p>Com a Clara fechada, abra <code>Salvar-Copia.cmd</code>. Defina uma frase secreta exclusiva com pelo menos 12 caracteres e guarde-a separadamente. Sem ela, a cópia não pode ser recuperada. Os arquivos ficam em <code>%LOCALAPPDATA%\ClaraDiario-v1\copias</code>.</p>
 <p>Para conferir uma cópia que você mesmo criou, use <code>Restaurar-Copia.cmd</code>. Selecione o arquivo e informe a frase secreta. Abra <code>Abrir-Recuperado.cmd</code> para conferir os valores. A recuperação exige uma pasta nova e mantém o diário original intacto.</p>
