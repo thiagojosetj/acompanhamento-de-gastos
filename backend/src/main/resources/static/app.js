@@ -3716,7 +3716,7 @@ byId("pocket-setup").addEventListener("click", async () => {
   message.textContent = "Preparando a tela de captura neste navegador…";
   try {
     if (!owner) throw new Error();
-    await Promise.all([import("/clara-pocket-store.js"), import("/pocket-panel.js")]);
+    await import("/pocket-panel.js");
     if (!current()) return;
     await globalThis.ClaraPocketPanel.start({
       owner, current, reset: resetPocket, fetchLedger, csrf, matchesCsvPreview,
@@ -3731,7 +3731,7 @@ byId("pocket-setup").addEventListener("click", async () => {
       }
     });
   } catch {
-    if (current()) message.textContent = "Não foi possível preparar. Confira sua sessão, a conexão e o armazenamento. Use HTTPS privado ou localhost em navegador compatível.";
+    if (current()) message.textContent = "Não foi possível preparar. Confira a conexão e a sessão. Se o worker estiver desatualizado, feche as abas da Clara, reabra após a atualização do navegador e tente novamente. O cofre foi preservado.";
   } finally {
     if (current()) byId("pocket-setup").disabled = false;
   }
