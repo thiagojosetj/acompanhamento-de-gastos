@@ -836,6 +836,31 @@ async function checkBankSheets(page) {
   };
   page.on("request", watch);
   await page.click("#sheet-panel summary");
+  const legacy = {name: "extrato-antigo.csv", mimeType: "text/csv", buffer: Buffer.from(
+    "NUNCA-ENVIAR\r\nResumo fictício\r\nData;Descrição;Valor\r\n18/11/2026;Café de teste;-5,20", "latin1")};
+  await page.setInputFiles("#sheet-file", legacy);
+  await expectText(page, "#sheet-status", "UTF-8");
+  await page.click("#sheet-advanced summary");
+  await page.selectOption("#sheet-encoding", "windows-1252");
+  await page.selectOption("#sheet-skip-lines", "2");
+  await page.setInputFiles("#sheet-file", legacy);
+  await expectText(page, "#sheet-status", "2 linhas iniciais ignoradas");
+  await page.selectOption("#sheet-bank", "btg");
+  await page.selectOption("#sheet-source", "account");
+  await page.fill("#sheet-alias", "apelido-teste");
+  await page.selectOption("#sheet-date", "0");
+  await page.selectOption("#sheet-description", "1");
+  await page.selectOption("#sheet-amount", "2");
+  await page.selectOption("#sheet-id", "-1");
+  await page.click("#sheet-review");
+  await expectText(page, "#ofx-rows", "Café de teste");
+  await checkWidth(page);
+  await page.selectOption("#sheet-skip-lines", "1");
+  assert.ok(await page.isHidden("#ofx-actions"));
+  assert.ok(await page.isHidden("#sheet-mapping"));
+  await page.click("#sheet-clear");
+  assert.equal(await page.inputValue("#sheet-encoding"), "utf-8");
+  assert.equal(await page.inputValue("#sheet-skip-lines"), "0");
   for (const [bank, source, sign, type] of [
     ["btg", "account", "-", "EXPENSE"], ["rico", "card-negative", "-", "CARD_PURCHASE"],
     ["xp", "card-positive", "", "CARD_PURCHASE"]

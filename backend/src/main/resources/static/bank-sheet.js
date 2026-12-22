@@ -61,15 +61,25 @@
     return {headers: headers.map(header => header.trim()), rows};
   }
 
-  function read(bytes) {
+  function read(bytes, options = {}) {
     if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > 65536) fail("FORMAT");
+    if (!options || typeof options !== "object") fail("FORMAT");
+    const encoding = options.encoding === undefined ? "utf-8" : options.encoding;
+    const skipLines = options.skipLines === undefined ? 0 : options.skipLines;
+    if (encoding !== "utf-8" && encoding !== "windows-1252") fail("ENCODING");
+    if (!Number.isInteger(skipLines) || skipLines < 0 || skipLines > 10) fail("FORMAT");
+    const prefix = new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength));
+    const utf8Bom = prefix[0] === 0xef && prefix[1] === 0xbb && prefix[2] === 0xbf;
+    const utf16Bom = (prefix[0] === 0xff && prefix[1] === 0xfe) || (prefix[0] === 0xfe && prefix[1] === 0xff);
+    if (utf16Bom || utf8Bom && encoding !== "utf-8") fail("ENCODING");
     let text;
-    try { text = new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+    try { text = new TextDecoder(encoding, {fatal: true}).decode(bytes); }
     catch (_) { fail("ENCODING"); }
     text = text.replace(/\r\n/g, "\n");
     if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\uFEFF]/.test(text)) fail("FORMAT");
-    const lines = text.split("\n");
+    let lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
+    lines = lines.slice(skipLines);
     if (lines.length < 2 || lines.length > 201 || lines.some(line => !line.trim())) fail("FORMAT");
     const candidates = [";", ",", "\t"].map(delimiter => tableWithDelimiter(lines, delimiter)).filter(Boolean);
     if (candidates.length !== 1) fail("FORMAT");

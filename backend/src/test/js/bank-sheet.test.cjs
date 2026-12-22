@@ -86,6 +86,43 @@ test("rejects malformed, empty, ambiguous, excessive and invalid UTF-8 input wit
   assert.deepEqual(quoted.rows, [["1", 'aspas "duplas"', "3"]]);
 });
 
+test("Windows-1252 is explicit, preserves accents and refuses incompatible BOMs", async () => {
+  const encoded = Uint8Array.from(Buffer.from("Data;Descrição;Valor\r\n1/2/2026;Café;12,34\r\n", "latin1")).buffer;
+  assert.throws(() => sheet.read(encoded), error("ENCODING"));
+  const table = sheet.read(encoded, {encoding: "windows-1252"});
+  assert.deepEqual(table.headers, ["Data", "Descrição", "Valor"]);
+  assert.deepEqual(table.rows, [["1/2/2026", "Café", "12,34"]]);
+  const parsed = await sheet.parse(table, options());
+  assert.equal(parsed.transactions[0].description, "Café");
+  assert.equal(parsed.transactions[0].amountMinor, "1234");
+  const utf8 = bytes("\uFEFFData;Descrição;Valor\n1/2/2026;Café;12,34");
+  assert.throws(() => sheet.read(utf8, {encoding: "windows-1252"}), error("ENCODING"));
+  assert.deepEqual(sheet.read(utf8, {encoding: "utf-8"}).rows, [["1/2/2026", "Café", "12,34"]]);
+  assert.throws(() => sheet.read(Uint8Array.of(0xff, 0xfe, 0x41, 0).buffer, {encoding: "windows-1252"}), error("ENCODING"));
+  assert.throws(() => sheet.read(bytes("A;B\nC;D"), {encoding: "iso-8859-1"}), error("ENCODING"));
+});
+
+test("skips only the requested physical prefix and still rejects ambiguous or excessive tables", () => {
+  const prefix = "Movimentos de exemplo\r\n\r\nPeríodo selecionado\r\n";
+  const data = "Data;Descrição;Valor\r\n1/2/2026;Café;12,34\r\n";
+  const full = bytes(prefix + data);
+  assert.throws(() => sheet.read(full), error("FORMAT"));
+  assert.throws(() => sheet.read(full, {skipLines: 2}), error("FORMAT"));
+  assert.deepEqual(sheet.read(full, {skipLines: 3}), read(data));
+  assert.throws(() => sheet.read(full, {skipLines: 4}), error("FORMAT"));
+  for (const skipLines of [-1, 11, 1.5, "3", null]) assert.throws(() => sheet.read(full, {skipLines}), error("FORMAT"));
+  const ten = "Título\n".repeat(10);
+  const twoHundred = "Data;Descrição;Valor\n" + "1/2/2026;Café;12,34\n".repeat(200);
+  assert.equal(sheet.read(bytes(ten + twoHundred), {skipLines: 10}).rows.length, 200);
+  assert.throws(() => sheet.read(bytes(ten + twoHundred + "1/2/2026;Café;12,34\n"), {skipLines: 10}), error("FORMAT"));
+  assert.throws(() => sheet.read(bytes("x".repeat(65536) + "\n" + data), {skipLines: 1}), error("FORMAT"));
+  assert.throws(() => sheet.read(bytes("Título\na;b,c\n1;2,3"), {skipLines: 1}), error("FORMAT"));
+  assert.throws(() => sheet.read(bytes("Título\na;a;c\n1;2;3"), {skipLines: 1}), error("FORMAT"));
+  assert.throws(() => sheet.read(bytes("Título\na;b;c\n1;\"a\nb\";3"), {skipLines: 1}), error("FORMAT"));
+  assert.throws(() => sheet.read(Uint8Array.from([0xff, 10, ...new Uint8Array(bytes(data))]).buffer,
+    {skipLines: 1}), error("ENCODING"));
+});
+
 test("rejects invalid mappings, dates, descriptions, identifiers and non-BRL amounts", async () => {
   const good = rows([["2026-02-28", "Movimento", "1,00"]]);
   for (const override of [{alias: ""}, {alias: "a".repeat(33)}, {alias: "x\n"}, {bank: "outro"}, {source: "other"},
