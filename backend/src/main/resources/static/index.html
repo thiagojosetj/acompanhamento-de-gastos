@@ -84,6 +84,7 @@
           <summary id="section-toggle">Mais seções</summary>
           <div>
             <a href="#account-report-heading">Gastos por conta</a>
+            <a href="#pocket-heading">Captura offline</a>
             <a href="#category-report-heading">Gastos por categoria</a>
             <a href="#goal-heading">Metas</a>
             <a href="#refund-heading">Estornos</a>
@@ -416,6 +417,32 @@
             <button type="button" id="transfer-link" class="button primary" disabled>Vincular lançamentos</button>
             <p id="transfer-status" role="status"></p><ul id="transfer-list" aria-label="Transferências vinculadas"></ul>
             <button type="button" id="transfer-links-prev" class="text-button" disabled>Vínculos anteriores</button><button type="button" id="transfer-links-next" class="text-button" disabled>Mais vínculos</button>
+          </section>
+          <section class="categories-panel" aria-labelledby="pocket-heading">
+            <h2 id="pocket-heading" tabindex="-1">Captura offline</h2>
+            <p>Guarde lançamentos neste navegador mesmo com o PC desligado. Quando voltar a se conectar, confira o lote antes de importar.</p>
+            <p class="pocket-note">Use o endereço fixo do seu diário. A prévia descartável muda de endereço e de usuário a cada sessão. Limpar os dados do navegador ou perder a senha pode causar perda dos rascunhos.</p>
+            <div class="entry-form">
+              <button class="button primary" id="pocket-setup" type="button">Preparar neste aparelho</button>
+              <a id="pocket-open" href="/bolso.html" hidden>Abrir captura offline</a>
+              <div id="pocket-tools" hidden>
+                <p id="pocket-instructions"></p>
+                <label for="pocket-key">Senha exclusiva do cofre</label>
+                <input type="password" autocomplete="new-password" id="pocket-key" minlength="12" maxlength="256" spellcheck="false">
+                <div id="pocket-new" hidden>
+                  <label for="pocket-repeat">Repita a senha</label>
+                  <input type="password" autocomplete="new-password" id="pocket-repeat" maxlength="256" spellcheck="false">
+                  <button class="button primary" id="pocket-create" type="button">Criar cofre neste aparelho</button>
+                </div>
+                <div id="pocket-saved" hidden>
+                  <button class="button primary" id="pocket-import" type="button">Preparar lote do aparelho</button>
+                  <button class="text-button" id="pocket-clean" type="button">Conferir e limpar já importados</button>
+                  <button class="text-button" id="pocket-remove" type="button">Remover cofre vazio</button>
+                </div>
+              </div>
+              <button id="pocket-disable" class="text-button" type="button" hidden>Desativar acesso offline</button>
+              <p id="pocket-feedback" role="status"></p>
+            </div>
           </section>
           <section class="categories-panel" aria-labelledby="categories-heading">
             <h2 id="categories-heading" tabindex="-1">Categorias</h2>

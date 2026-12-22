@@ -211,6 +211,17 @@
   text-decoration: none;
 }
 
+.pocket-note, #pocket-instructions, #pocket-feedback {
+  color: #456052; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.pocket-note { padding: 12px; background: #f5f7ef; border-radius: 10px; margin-top: 12px; }
+:is(#pocket-new, #pocket-saved, #pocket-tools):not([hidden]) { display: grid; gap: 10px; }
+[aria-labelledby="pocket-heading"] :is(button, a, input) {
+  min-height: 46px; width: 100%; max-width: 100%; height: auto; white-space: normal;
+  overflow-wrap: anywhere; text-align: center; justify-content: center;
+}
+#pocket-open:not([hidden]) { display: grid; align-items: center; border-radius: 10px; background: #e2f0e5; color: #1f5039; font-weight: 650; }
+#pocket-remove, #pocket-disable { color: #804133; }
 #panel-nav {
   display: flex;
   flex-wrap: wrap;

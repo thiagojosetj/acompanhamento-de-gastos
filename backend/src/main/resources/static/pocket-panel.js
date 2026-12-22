@@ -1,0 +1,176 @@
+/* Optional bridge. Only the authenticated page can load this script. */
+(function (root) {
+  "use strict";
+  const field = name => document.getElementById("pocket-" + name);
+  const files = ["/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"];
+  const script = "/clara-worker.js";
+  const cacheName = "clara-bolso-v1";
+
+  function ourWorker(registration) {
+    if (!registration) return;
+    const absolute = new URL(script, location.origin).href;
+    if (registration.scope !== location.origin + "/" ||
+        [registration.installing, registration.waiting, registration.active]
+          .some(worker => worker && worker.scriptURL !== absolute)) throw new Error();
+  }
+
+  async function install(current) {
+    if (!root.isSecureContext || !navigator.locks || !root.crypto?.subtle) throw new Error();
+    ourWorker(await navigator.serviceWorker.getRegistration("/"));
+    if (!current()) return;
+    const registration = await navigator.serviceWorker.register(script, {scope: "/", updateViaCache: "none"});
+    ourWorker(registration);
+    for (let attempt = 0; attempt < 100 && current(); attempt++) {
+      if (registration.active?.state === "activated") break;
+      if (!registration.installing && !registration.waiting && !registration.active) throw new Error();
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!current()) return;
+    ourWorker(registration);
+    if (registration.active?.state !== "activated" || !await caches.has(cacheName)) throw new Error();
+    const cache = await caches.open(cacheName);
+    for (const path of files) {
+      const response = await cache.match(path);
+      if (response?.status !== 200 || response.url !== location.origin + path ||
+          !(await response.arrayBuffer()).byteLength) throw new Error();
+    }
+  }
+
+  async function disable(current) {
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    ourWorker(registration);
+    if (!current()) return;
+    if (registration && !await registration.unregister()) throw new Error();
+    for (const name of await caches.keys()) {
+      if (/^clara-bolso-v[0-9]+$/.test(name)) await caches.delete(name);
+    }
+  }
+
+  function csv(entries) {
+    const body = ["id,date,description,amount_minor,kind", ...entries.map(row =>
+      [row.id, row.date, row.description, row.amountMinor, row.kind].join(","))].join("\n");
+    if (new TextEncoder().encode(body).length > 65536) throw new Error();
+    return body;
+  }
+
+  async function verify(ctx) {
+    if (!ctx.current()) return false;
+    const response = await ctx.fetchLedger("/api/csrf", {cache: "no-store"});
+    if (!response.ok || response.redirected) throw new Error();
+    return ctx.current();
+  }
+
+  async function clean(ctx, session, entries, body) {
+    const headers = {...await ctx.csrf(), "Content-Type": "text/csv"};
+    if (!ctx.current() || ctx.busy()) throw new Error();
+    const response = await ctx.fetchLedger("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
+    if (!response.ok || !ctx.current()) throw new Error();
+    const rows = await response.json();
+    if (!ctx.current() || !ctx.matchesCsvPreview(rows, body)) throw new Error();
+    const remaining = entries.filter((_, i) => rows[i].state !== "REPEATED");
+    const count = entries.length - remaining.length;
+    if (!count) return "Nenhum item idêntico já importado. O cofre foi preservado.";
+    if (ctx.busy() || !root.confirm("Remover do cofre " + count + " item(ns) idêntico(s) já importado(s)? " +
+        remaining.length + " ficarão no aparelho.")) return "O cofre foi preservado.";
+    if (!await verify(ctx) || ctx.busy()) throw new Error();
+    await session.save(remaining);
+    return "Itens já importados removidos do aparelho. Restam " + remaining.length + " no cofre.";
+  }
+
+  async function start(ctx) {
+    if (!await verify(ctx)) return;
+    await install(ctx.current);
+    if (!ctx.current()) return;
+    const message = field("feedback");
+    let running = false;
+    function refresh() {
+      const saved = root.ClaraPocket.exists();
+      field("setup").hidden = true;
+      field("tools").hidden = field("disable").hidden = false;
+      field("new").hidden = saved;
+      field("saved").hidden = field("open").hidden = !saved;
+      field("key").autocomplete = saved ? "current-password" : "new-password";
+      field("instructions").textContent = saved
+        ? "Use a senha a cada operação. Preparar copia o lote para revisão. Conferir e limpar envia os itens para comparação com o diário e pede sua confirmação antes de remover cópias."
+        : "Crie uma senha diferente da senha do diário, com 12 a 128 caracteres e sem espaços nas pontas. Não há recuperação.";
+    }
+    refresh();
+    message.textContent = "Tela offline disponível neste navegador.";
+    const buttons = ["create", "import", "clean", "remove", "disable"].map(field);
+    const lock = active => { running = active; for (const button of buttons) button.disabled = active; };
+    lock(false);
+    async function operate(action) {
+      if (!ctx.current() || running) return;
+      const password = field("key").value, repeat = field("repeat").value;
+      field("key").value = field("repeat").value = "";
+      let session;
+      lock(true);
+      message.textContent = "Conferindo…";
+      try {
+        if (action === "disable") {
+          if (!root.confirm("Desativar o acesso offline neste navegador? O cofre permanece salvo. Para voltar a usá-lo, prepare novamente quando estiver online.")) {
+            message.textContent = "Acesso mantido.";
+            return;
+          }
+          await disable(ctx.current);
+          if (ctx.current()) {
+            ctx.reset();
+            message.textContent = "Acesso offline desativado. Feche as abas da Clara. O conteúdo do cofre foi preservado.";
+          }
+          return;
+        }
+        if (password.trim() !== password || [...password].length < 12 || [...password].length > 128 ||
+            (action === "create" && password !== repeat)) {
+          message.textContent = "Confira a senha de 12 a 128 caracteres e a repetição ao criar.";
+          return;
+        }
+        if (!await verify(ctx)) return;
+        if (action === "create") {
+          session = await root.ClaraPocket.create(ctx.owner, password);
+          if (!ctx.current()) return;
+          refresh();
+          message.textContent = "Cofre criado. Abra a captura offline e teste com o aparelho desconectado.";
+          return;
+        }
+        session = await root.ClaraPocket.unlock(password);
+        if (!ctx.current()) return;
+        if (!session.belongsTo(ctx.owner)) {
+          message.textContent = "O cofre pertence a outro diário. Volte à conta que o criou.";
+          return;
+        }
+        const entries = session.entries();
+        if (action === "remove") {
+          if (entries.length) { message.textContent = "Ainda há itens no cofre. Confira-os antes de remover."; return; }
+          if (!root.confirm("Remover o cofre vazio deste aparelho?")) { message.textContent = "Cofre mantido."; return; }
+          if (!await verify(ctx)) return;
+          await session.destroy();
+          if (ctx.current()) { refresh(); message.textContent = "Cofre vazio removido."; }
+          return;
+        }
+        if (!entries.length) { message.textContent = "O cofre está vazio."; return; }
+        const body = csv(entries);
+        if (ctx.busy()) { message.textContent = "Finalize a operação do diário antes de continuar."; return; }
+        if (action === "clean") {
+          const result = await clean(ctx, session, entries, body);
+          if (ctx.current()) message.textContent = result;
+          return;
+        }
+        if (!await verify(ctx) || ctx.busy()) throw new Error();
+        if (ctx.staged() && ctx.staged() !== body && !root.confirm("Substituir o conteúdo CSV atual pelo lote do aparelho?")) {
+          message.textContent = "O lote atual foi mantido.";
+          return;
+        }
+        if (!ctx.current() || ctx.busy()) return;
+        ctx.stage(body);
+        message.textContent = "Lote preparado. Após confirmar a importação, volte para conferir e limpar os itens já importados.";
+      } catch {
+        if (ctx.current()) message.textContent = "Operação não concluída. Confira a senha, a conexão e o cofre. Se outra aba mudou os dados, atualize a página.";
+      } finally {
+        session?.close();
+        if (ctx.current()) lock(false);
+      }
+    }
+    for (const button of buttons) button.onclick = () => operate(button.id.slice(7));
+  }
+  root.ClaraPocketPanel = {start};
+})(globalThis);
