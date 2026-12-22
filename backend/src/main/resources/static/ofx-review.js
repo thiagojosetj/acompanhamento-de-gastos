@@ -2,11 +2,16 @@
 (function (root) {
   "use strict";
   const labels = {
-    EXPENSE: "Despesa", INCOME: "Receita", OWN_TRANSFER: "Transferência própria",
+    EXPENSE: "Despesa", INCOME: "Receita", CARD_PURCHASE: "Compra no cartão", OWN_TRANSFER: "Transferência própria",
     INVOICE_PAYMENT: "Pagamento de fatura", INVESTMENT_MOVEMENT: "Movimento de investimento",
     SKIP: "Deixar de fora"
   };
-  function choices(type) {
+  function choices(type, card = false) {
+    if (card) {
+      if (type === "DEBIT") return ["CARD_PURCHASE", "SKIP"];
+      if (type === "CREDIT" || type === "PAYMENT") return ["SKIP"];
+      throw new Error("Movimento de cartão desconhecido.");
+    }
     if (type !== "DEBIT" && type !== "CREDIT") throw new Error("Direção desconhecida.");
     return [...(type === "DEBIT" ? ["EXPENSE", "INVOICE_PAYMENT"] : ["INCOME"]),
       "OWN_TRANSFER", "INVESTMENT_MOVEMENT", "SKIP"];
@@ -15,11 +20,13 @@
     if (!Array.isArray(rows) || !rows.length || rows.length > 200 || types.length !== rows.length)
       throw new Error("Confira a lista de movimentos.");
     const result = ["id,date,description,amount_minor,kind"], ids = new Set();
+    if (rows.some(row => row.id.startsWith("ofx_card_")) && rows.some(row => !row.id.startsWith("ofx_card_")))
+      throw new Error("Confira um extrato por vez.");
     rows.forEach((row, index) => {
-      const type = types[index];
-      if (!choices(row.type).includes(type)) throw new Error("Escolha o tratamento de cada movimento.");
+      const type = types[index], card = /^ofx_card_[a-f0-9]{32}$/.test(row.id);
+      if (!choices(row.type, card).includes(type)) throw new Error("Escolha o tratamento de cada movimento.");
       if (type === "SKIP") return;
-      if (!/^ofx_[a-f0-9]{32}$/.test(row.id) || ids.has(row.id) || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+      if (!(card || /^ofx_[a-f0-9]{32}$/.test(row.id)) || ids.has(row.id) || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
           || !row.description || row.description.length > 120 || /[\x00-\x1f\x7f",]/.test(row.description)
           || row.description.trim() !== row.description || !/^-?[1-9][0-9]{0,10}$/.test(row.amountMinor)
           || (row.type === "DEBIT") !== row.amountMinor.startsWith("-")) throw new Error("Movimento inválido.");

@@ -3289,7 +3289,8 @@ byId("ofx-file").addEventListener("change", async () => {
   try {
     const [bytes] = await Promise.all([file.arrayBuffer(), import("/ofx.js"), import("/ofx-review.js")]);
     if (!current()) return;
-    const {transactions} = await globalThis.ClaraOfx.parse(bytes);
+    const {transactions, accountType} = await globalThis.ClaraOfx.parse(bytes);
+    const card = accountType === "CREDIT_CARD";
     if (!current()) return;
     const review = globalThis.ClaraOfxReview;
     const decisions = transactions.map(() => "");
@@ -3325,7 +3326,11 @@ byId("ofx-file").addEventListener("change", async () => {
       amount.id = "ofx-amount-" + index;
       select.setAttribute("aria-describedby", amount.id);
       select.add(new Option("Escolha o tipo", ""));
-      for (const value of review.choices(row.type)) select.add(new Option(review.labels[value], value));
+      for (const value of review.choices(row.type, card)) {
+        const text = card && row.type !== "DEBIT"
+          ? "Deixar de fora - crédito ou pagamento de fatura" : review.labels[value];
+        select.add(new Option(text, value));
+      }
       select.addEventListener("change", () => {
         if (current()) { decisions[index] = select.value; count(); }
       });
@@ -3335,7 +3340,9 @@ byId("ofx-file").addEventListener("change", async () => {
     byId("ofx-rows").replaceChildren(...rows);
     byId("ofx-actions").hidden = false;
     count();
-    message.textContent = "Confira cada movimento. Preparar o lote não envia nem grava os lançamentos.";
+    message.textContent = card
+      ? "Cartão de crédito: confirme somente compras. Créditos, estornos e pagamentos ficam fora do lote para evitar duplicação. Preparar não envia nem grava."
+      : "Confira cada movimento. Preparar o lote não envia nem grava os lançamentos.";
     prepare.onclick = () => {
       if (!current()) return;
       if (ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled) {
@@ -3364,7 +3371,7 @@ byId("ofx-file").addEventListener("change", async () => {
       CRYPTO: "Use o acesso privado HTTPS ou o endereço local do aplicativo."
     };
     message.textContent = Object.hasOwn(errors, error?.code) ? errors[error.code] :
-      "Não foi possível ler todo o extrato. Confira a sessão e use um OFX de uma conta corrente em reais com débitos e créditos.";
+      "Não foi possível ler todo o extrato. Confira a sessão e use um OFX de uma conta corrente ou de um cartão de crédito em reais.";
   }
 });
 

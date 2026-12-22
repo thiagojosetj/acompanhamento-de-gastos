@@ -6,11 +6,14 @@
   }
   const fail = code => { throw new OfxError(code); };
   const children = {
-    OFX: ["SIGNONMSGSRSV1", "BANKMSGSRSV1"],
+    OFX: ["SIGNONMSGSRSV1", "BANKMSGSRSV1", "CREDITCARDMSGSRSV1"],
     SIGNONMSGSRSV1: ["SONRS"], SONRS: ["STATUS", "DTSERVER", "LANGUAGE", "FI", "INTU.BID"],
     STATUS: ["CODE", "SEVERITY", "MESSAGE"], FI: ["ORG", "FID"],
     BANKMSGSRSV1: ["STMTTRNRS"], STMTTRNRS: ["TRNUID", "STATUS", "STMTRS"],
     STMTRS: ["CURDEF", "BANKACCTFROM", "BANKTRANLIST", "LEDGERBAL", "AVAILBAL"],
+    CREDITCARDMSGSRSV1: ["CCSTMTTRNRS"], CCSTMTTRNRS: ["TRNUID", "STATUS", "CCSTMTRS"],
+    CCSTMTRS: ["CURDEF", "CCACCTFROM", "BANKTRANLIST", "LEDGERBAL", "AVAILBAL"],
+    CCACCTFROM: ["ACCTID", "ACCTKEY"],
     BANKACCTFROM: ["BANKID", "BRANCHID", "ACCTID", "ACCTTYPE"],
     BANKTRANLIST: ["DTSTART", "DTEND", "STMTTRN"],
     STMTTRN: ["TRNTYPE", "DTPOSTED", "DTUSER", "TRNAMT", "FITID", "NAME", "MEMO", "CHECKNUM", "REFNUM"],
@@ -175,16 +178,24 @@
     validateFields(ofx);
     const signon = one(ofx, "SIGNONMSGSRSV1", false);
     if (signon) status(one(signon, "SONRS"));
-    const response = one(one(ofx, "BANKMSGSRSV1"), "STMTTRNRS");
+    const bankMessage = one(ofx, "BANKMSGSRSV1", false);
+    const cardMessage = one(ofx, "CREDITCARDMSGSRSV1", false);
+    if (Boolean(bankMessage) === Boolean(cardMessage)) fail("ACCOUNT");
+    const card = Boolean(cardMessage);
+    const response = one(cardMessage || bankMessage, card ? "CCSTMTTRNRS" : "STMTTRNRS");
     scalar(response, "TRNUID");
     status(response);
-    const statement = one(response, "STMTRS");
+    const statement = one(response, card ? "CCSTMTRS" : "STMTRS");
     if (scalar(statement, "CURDEF") !== "BRL") fail("CURRENCY");
-    const account = one(statement, "BANKACCTFROM");
-    if (scalar(account, "ACCTTYPE") !== "CHECKING") fail("ACCOUNT");
-    const bank = scalar(account, "BANKID"), branch = scalar(account, "BRANCHID", false), number = scalar(account, "ACCTID");
-    if (!/^[A-Za-z0-9._-]{1,80}$/.test(bank) || !/^[A-Za-z0-9._-]{1,80}$/.test(number)
-        || (branch && !/^[A-Za-z0-9._-]{1,80}$/.test(branch))) fail("ACCOUNT");
+    const account = one(statement, card ? "CCACCTFROM" : "BANKACCTFROM");
+    if (!card && scalar(account, "ACCTTYPE") !== "CHECKING") fail("ACCOUNT");
+    const bank = card ? "" : scalar(account, "BANKID");
+    const branch = card ? "" : scalar(account, "BRANCHID", false);
+    const key = card ? scalar(account, "ACCTKEY", false) : "";
+    const number = scalar(account, "ACCTID");
+    const validIdentifier = value => /^[A-Za-z0-9._-]{1,80}$/.test(value);
+    if ((!card && !validIdentifier(bank)) || !validIdentifier(number)
+        || (branch && !validIdentifier(branch)) || (key && !validIdentifier(key))) fail("ACCOUNT");
     const list = one(statement, "BANKTRANLIST");
     const start = civilDate(scalar(list, "DTSTART")), end = civilDate(scalar(list, "DTEND"));
     if (start > end) fail("DATE");
@@ -195,11 +206,12 @@
       const fit = scalar(row, "FITID"), type = scalar(row, "TRNTYPE");
       if (fit.length > 255 || seen.has(fit)) fail("FITID");
       seen.add(fit);
-      if (!["DEBIT", "CREDIT"].includes(type)) fail("TYPE");
+      if (!["DEBIT", "CREDIT", ...(card ? ["PAYMENT"] : [])].includes(type)) fail("TYPE");
       const date = civilDate(scalar(row, "DTPOSTED"));
       if (date < start || date > end) fail("DATE");
       const description = scalar(row, "NAME", false) || scalar(row, "MEMO", false);
       if (!description || description.length > 120 || /[,"\x00-\x1f\x7f]/.test(description)) fail("DESCRIPTION");
+      if (card && [number, key, fit].some(identifier => identifier && description.includes(identifier))) fail("DESCRIPTION");
       const amountMinor = amount(scalar(row, "TRNAMT"), type);
       parsed.push({fit, date, description, amountMinor, type});
     }
@@ -208,13 +220,14 @@
     const encoder = new TextEncoder();
     const transactions = [];
     for (const row of parsed) {
-      const material = encoder.encode(JSON.stringify(["clara-ofx-v1", bank, branch, number, row.fit]));
+      const identity = card ? ["clara-ofx-card-v1", number, key, row.fit] : ["clara-ofx-v1", bank, branch, number, row.fit];
+      const material = encoder.encode(JSON.stringify(identity));
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
-      const id = "ofx_" + Array.from(digest.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("");
+      const id = (card ? "ofx_card_" : "ofx_") + Array.from(digest.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("");
       transactions.push({id, date: row.date, description: row.description, amountMinor: row.amountMinor, type: row.type});
     }
     if (new Set(transactions.map(row => row.id)).size !== transactions.length) fail("FITID");
-    return {currency: "BRL", transactions};
+    return card ? {currency: "BRL", accountType: "CREDIT_CARD", transactions} : {currency: "BRL", transactions};
   }
   const api = {parse, OfxError};
   root.ClaraOfx = api;
