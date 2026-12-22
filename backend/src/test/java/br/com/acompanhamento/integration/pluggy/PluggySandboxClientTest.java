@@ -9,6 +9,12 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +34,9 @@ class PluggySandboxClientTest {
     private boolean zeroTotalMultiPage;
     private boolean authorizationHeaderSeen;
     private String accountTypeJson = "";
+    private static final Instant NOW = Instant.parse("2026-12-01T13:00:00Z");
+    private final MutableClock clock = new MutableClock();
+    private int expireOnCall;
 
     @BeforeEach
     void setup() throws IOException {
@@ -66,6 +75,109 @@ class PluggySandboxClientTest {
         assertFalse(result.accounts().getFirst().transactions().getFirst().toString().contains("1234"));
         assertEquals(4, calls);
         assertTrue(authorizationHeaderSeen);
+    }
+
+    @Test
+    void rejectsExpiredOrInvalidExplicitConsentBeforeReadingProducts() {
+        String item = itemStatus;
+        for (String expiry : List.of("\"2026-12-01T12:59:59Z\"", "\"" + NOW + "\"", "\"\"",
+                "\"invalid-date\"", "42", "{}")) {
+            itemStatus = withFields(item, "\"consentExpiresAt\":" + expiry);
+            calls = 0;
+            assertThrows(PluggySandboxClient.PluggyException.class, () -> timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+            assertEquals(2, calls);
+        }
+    }
+
+    @Test
+    void acceptsMissingNullAndFutureConsentExpiry() {
+        String item = itemStatus;
+        for (String expiry : List.of("null", "\"2026-12-01T13:01:00Z\"")) {
+            itemStatus = withFields(item, "\"consentExpiresAt\":" + expiry);
+            calls = 0;
+            assertEquals(1, timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().size());
+            assertEquals(4, calls);
+        }
+        itemStatus = item;
+        assertEquals(1, timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().size());
+    }
+
+    @Test
+    void rechecksDeadlineBeforeEveryAccountAndTransactionPageAndAfterLastResponse() {
+        itemStatus = withFields(itemStatus, "\"consentExpiresAt\":\"2026-12-01T13:01:00Z\"");
+        multiAccount = true;
+        transactionResponse = "{\"results\":[],\"next\":\"?accountId=" + ACCOUNT + "&after=cursor1\"}";
+        for (int sent = 2; sent <= 6; sent++) {
+            calls = 0;
+            clock.now = NOW;
+            int completed = sent;
+            assertThrows(PluggySandboxClient.PluggyException.class, () -> timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret", () -> {
+                if (calls == completed) clock.now = NOW.plusSeconds(60);
+            }));
+            assertEquals(completed, calls);
+        }
+        calls = 0;
+        clock.now = NOW;
+        expireOnCall = 7;
+        assertThrows(PluggySandboxClient.PluggyException.class, () -> timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(7, calls);
+    }
+
+    @Test
+    void rejectsExplicitlyMissingOrFailedRelevantProductsBeforeReading() {
+        String item = itemStatus;
+        for (String fields : List.of(
+                "\"products\":[]",
+                "\"products\":[\"ACCOUNTS\"]",
+                "\"products\":[\"TRANSACTIONS\",\"INVESTMENTS\"]",
+                "\"products\":[\"ACCOUNTS\",\"TRANSACTIONS\",false]",
+                "\"products\":\"ACCOUNTS\"",
+                "\"statusDetail\":{\"accounts\":null}",
+                "\"statusDetail\":{\"transactions\":null}",
+                "\"statusDetail\":{\"accounts\":{\"isUpdated\":false}}",
+                "\"statusDetail\":{\"transactions\":{\"isUpdated\":false}}",
+                "\"statusDetail\":{\"creditCards\":{\"isUpdated\":false}}",
+                "\"products\":[\"ACCOUNTS\",\"TRANSACTIONS\",\"CREDIT_CARDS\"],\"statusDetail\":{\"creditCards\":null}",
+                "\"statusDetail\":{\"transactions\":{\"isUpdated\":\"true\"}}",
+                "\"statusDetail\":{\"transactions\":{\"isUpdated\":true,\"warnings\":[{\"code\":\"005\",\"providerMessage\":\"synthetic-private-text\"}]}}",
+                "\"statusDetail\":{\"accounts\":{\"warnings\":[{\"code\":\"004\"}]}}")) {
+            itemStatus = withFields(item, fields);
+            calls = 0;
+            var error = assertThrows(PluggySandboxClient.PluggyException.class, () -> timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret"));
+            assertFalse(error.toString().contains("synthetic-private-text"));
+            assertEquals(2, calls);
+        }
+    }
+
+    @Test
+    void acceptsOmittedOptionalMetadataAndApplicableProductCoverage() {
+        String item = itemStatus;
+        for (String fields : List.of(
+                "\"products\":null,\"statusDetail\":null",
+                "\"products\":[\"ACCOUNTS\",\"TRANSACTIONS\"],\"statusDetail\":{\"creditCards\":null}",
+                "\"products\":[\"CREDIT_CARDS\",\"TRANSACTIONS\"],\"statusDetail\":{\"accounts\":null,\"creditCards\":{\"isUpdated\":true}}",
+                "\"statusDetail\":{\"accounts\":{},\"transactions\":{\"warnings\":[{\"code\":\"unknown\"}]},\"investments\":{\"isUpdated\":false}}")) {
+            itemStatus = withFields(item, fields);
+            calls = 0;
+            assertEquals(1, timedClient().fetch(ITEM, "synthetic-id", "synthetic-secret").accounts().size());
+            assertEquals(4, calls);
+        }
+    }
+
+    private static String withFields(String item, String fields) {
+        return item.substring(0, item.length() - 1) + "," + fields + "}";
+    }
+
+    private PluggySandboxClient timedClient() {
+        return PluggySandboxClient.forLoopbackTest(URI.create("http://localhost:" + server.getAddress().getPort()),
+                Duration.ofSeconds(10), 10000, 500, clock);
+    }
+
+    private static final class MutableClock extends Clock {
+        private volatile Instant now = NOW;
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
+        @Override public Instant instant() { return now; }
     }
 
     @Test
@@ -216,6 +328,7 @@ class PluggySandboxClientTest {
 
     private void handle(HttpExchange exchange) throws IOException {
         calls++;
+        if (calls == expireOnCall) clock.now = NOW.plusSeconds(60);
         String path = exchange.getRequestURI().getPath();
         if (!path.equals("/auth")) authorizationHeaderSeen |= "synthetic-token".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"));
         String body;
