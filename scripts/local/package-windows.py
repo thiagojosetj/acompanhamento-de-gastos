@@ -22,6 +22,7 @@ LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Rest
                'Abrir-Recuperado.cmd', 'Abrir-Celular.cmd', 'ClaraLocal.java', 'ClaraTailnet.ps1',
                '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv')
 PREVIEW_FILES = ('Abrir-Clara.cmd', 'ClaraPreview.java', 'Consultar-Sandbox.cmd')
+ANDROID_FILES = ('Abrir-Android-USB.cmd', 'ClaraAndroid.java')
 WINDOWS_RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$', re.I)
 
 
@@ -219,7 +220,7 @@ def build(root, postgres, destination):
     example = checked_file(root / 'scripts' / 'panel' / 'synthetic-statement.xml')
     android = checked_file(root / 'scripts' / 'preview' / 'Abrir-Previa-Android.cmd')
     sources = [checked_file(root / 'scripts' / folder / name) for folder, names in (
-        ('local', LOCAL_FILES), ('preview', PREVIEW_FILES)) for name in names]
+        ('local', LOCAL_FILES), ('preview', PREVIEW_FILES), ('android', ANDROID_FILES)) for name in names]
     with postgres.open('rb') as pg_stream, app.open('rb') as app_stream, tempfile.TemporaryDirectory() as work:
         verify_postgres_digest(pg_stream)
         temporary = Path(work)
@@ -241,6 +242,7 @@ def build(root, postgres, destination):
                     for path in (driver, finance, android, *sources):
                         output.write(path, 'Clara/' + path.name)
                     output.write(example, 'Clara/Exemplo-Julho-2026.ofx')
+                    output.write(checked_file(root / 'docs' / 'ANDROID_USB.md'), 'Clara/docs/ANDROID_USB.md')
                     app_stream.seek(0)
                     with output.open('Clara/app.jar', 'w') as outgoing:
                         shutil.copyfileobj(app_stream, outgoing, length=1024 * 1024)

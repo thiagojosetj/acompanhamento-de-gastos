@@ -38,6 +38,11 @@ def jar_entries():
 
 
 class PackageWindowsTest(unittest.TestCase):
+    def test_assisted_usb_only_ships_the_windows_launcher_and_java_source(self):
+        self.assertEqual(set(package.ANDROID_FILES), {'Abrir-Android-USB.cmd', 'ClaraAndroid.java'})
+        for name in package.ANDROID_FILES:
+            self.assertTrue((Path(__file__).resolve().parents[1] / 'android' / name).is_file())
+
     def test_sandbox_launcher_is_separate_and_has_no_parameter_for_credentials(self):
         self.assertIn('Consultar-Sandbox.cmd', package.PREVIEW_FILES)
         launcher = Path(__file__).resolve().parents[1] / 'preview' / 'Consultar-Sandbox.cmd'
