@@ -1,8 +1,22 @@
 # Clara · Acompanhamento de Gastos
 
-Diário financeiro local em português, com valores em reais. O painel mostra de onde vem o gasto do mês e permite conferir os registros que formam cada total. O usuário informa os dados manualmente ou importa um CSV no formato do projeto.
+Diário financeiro local em português, com valores em reais. O painel mostra os lançamentos que formam cada total. Registre gastos no celular, importe extratos OFX e planilhas de conta ou cartão e confira o relatório por conta.
 
 O aplicativo funciona no computador do operador com um usuário configurado por ambiente. Ele não inicia pagamentos nem se conecta a contas bancárias reais.
+
+## No celular
+
+Com o [diário persistente no Windows](docs/PACOTE_WINDOWS.md) aberto, conecte pelo [endereço HTTPS privado](docs/ACESSO_REMOTO.md) ou, no Android, use o assistente local por cabo. Abra **Usar no celular** na tela de entrada. A [instalação](docs/INSTALAR_CLARA.md) é opcional.
+
+Para anotar sem o PC ligado, configure **Mais seções → Captura offline** no aparelho. O cofre tem uma senha própria e aceita até 100 pendências. [Guarde uma cópia delas](docs/COPIA_COFRE.md) antes de trocar de dispositivo. Acesse o mesmo diário quando a conexão voltar e [confira a prévia](docs/CAPTURA.md). O envio exige ação do usuário.
+
+## Contas e cartões
+
+- Comece pelos [arquivos fictícios de BTG, Rico e XP](docs/EXEMPLOS_BANCARIOS.md). Eles servem para ensaiar a conferência. Os formatos efetivamente exportados podem variar.
+- Para CSV e TSV, abra **Extrato → Importar planilha CSV do banco**. Escolha a instituição, a origem, o sentido do valor das compras e as colunas. Veja [opções de leitura](docs/LEITURA_BANCARIA.md) e [limites de reconhecimento](docs/PLANILHAS.md).
+- Para OFX, escolha um extrato em reais de uma conta corrente ou cartão por vez. Confira cada movimento. No cartão, deixe créditos e pagamentos fora das compras. Evite registrar o mesmo gasto em formatos diferentes.
+- Em **Importação manual**, é possível [aplicar uma conta](docs/ESCOLHER_CONTA.md) aos movimentos novos do lote. Confira o nome, os avisos de duplicidade e a seleção antes de confirmar.
+- A [consulta de teste da Pluggy](docs/SANDBOX_WINDOWS.md) é opcional e isolada. Nenhuma credencial bancária deve ser enviada ao projeto.
 
 ## Por onde começar
 

@@ -1,5 +1,26 @@
 # Estado vivo
 
+## Acesso pelo celular e extratos em 22/12/2026
+
+O diário persistente segue no Windows. No telefone, o caminho escolhido foi manter a Clara como aplicativo web instalável. O modo de bolso guarda até 100 anotações por navegador com senha própria enquanto o PC estiver desligado. A consulta do histórico, a prévia e a gravação no diário exigem conexão ao PC. A instalação da tela é opcional e a importação exige confirmação.
+
+| Área | Implementação desta rodada | Como conferir |
+| --- | --- | --- |
+| Acesso | PRs #45, #48, #49, #52, #55, #59 e #62. Testes do painel, navegação compacta, resumo mensal, acesso HTTPS privado e assistente USB para Android | [Pacote do Windows](PACOTE_WINDOWS.md) e [acesso remoto](ACESSO_REMOTO.md) |
+| Extratos | PRs #46, #50, #53, #57, #60, #66, #68, #69, #71, #72 e #74. OFX de conta e cartão, planilhas por mapeamento, alerta de duplicidade e conta opcional para movimentos novos | [Exercício com BTG, Rico e XP](EXEMPLOS_BANCARIOS.md), [opções de leitura](LEITURA_BANCARIA.md) e [atribuição de conta](ESCOLHER_CONTA.md) |
+| Consulta | PRs #47, #51, #54, #56, #58 e #61. Demonstração local e consulta opcional de uma aplicação de teste isolada, tipos de conta, prazo de consentimento e revogação | [Consulta de teste no Windows](SANDBOX_WINDOWS.md) |
+| Captura | PRs #63 a #65, #67, #70, #73 e #75. Cofre local, tela pública sem dados financeiros, bloqueio, recuperação dos arquivos, cópia e importação verificadas | [Instalar](INSTALAR_CLARA.md), [capturar](CAPTURA.md), [reparar](REPARAR_CAPTURA.md) e [recuperar a cópia](COPIA_COFRE.md) |
+
+Os testes usam dados inventados. A compatibilidade com os arquivos de cada banco depende de cabeçalhos, moeda e formato do extrato. Nenhuma conta real foi consultada. A simulação de um ambiente bancário não inicia sincronização automática. O CSV original de cinco colunas continua aceito.
+
+### Verificação
+
+O ensaio combinado até o PR #68 usou PostgreSQL 17 descartável no Windows, Java 21, Maven, PMD, Node e verificação dos relatórios do PIT. Passaram 532 testes Java e 437 testes JavaScript. O PIT registrou 1.969 mutações detectadas, 131 sobreviventes, 44 sem cobertura e uma com tempo excedido. Esses números são do ensaio intermediário. Cada PR tem seus próprios relatórios no GitHub.
+
+Nos incrementos seguintes, o painel em Edge verificou detecção de movimentos repetidos, vínculos de conta, leitura de texto acentuado, interrupção da rede, retorno ao diário, recuperação de recurso ausente, download e restauração do cofre. A rotina também verifica a recusa da senha incorreta e a preservação dos identificadores. O empacotamento passou em 16 testes, o assistente de sandbox em 34 verificações e o assistente USB em testes com dispositivos simulados.
+
+Antes do uso pessoal, validar no aparelho a instalação, a reconexão e a recuperação de uma cópia fictícia. A validação física, a comparação com layouts efetivamente exportados e uma integração de produção com provedor autorizado continuam pendentes. Não compartilhar credenciais, extratos ou cópias no repositório.
+
 ## Diário manual e distribuição para Windows em 21/12/2026
 
 O trabalho partiu da `main` em `07597ea` (PR #25). Os [PRs #26 a #35](https://github.com/thiagojosetj/acompanhamento-de-gastos/pulls?q=is%3Apr+is%3Amerged+base%3Amain+created%3A2026-12-21) entraram na base após revisão e CI. O diário mostra subtotais da seleção, detalhamento por categoria e comparação entre meses. O painel separa faturas com valor desconhecido, destaca limites atingidos e permite escolher o CSV local. Também chegaram a preparação para instalação web, o atalho para o diário, a prévia descartável no Windows e a correção da espera nos testes de gravação.
