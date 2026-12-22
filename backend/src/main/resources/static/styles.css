@@ -92,6 +92,8 @@
 #field-edit-dialog::backdrop { background: rgb(0 0 0 / 45%); }
 #field-edit-form { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 #field-edit-dialog :focus-visible { outline: 3px solid #287454; outline-offset: 2px; }
+#field-edit-retained { margin-bottom: 20px; overflow-wrap: anywhere; }
+#field-edit-retained-heading:focus-visible { outline: 3px solid #287454; outline-offset: 2px; }
 .evolution-shortcuts, #budget-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .evolution-shortcuts button, #evolution-load, #budget-filters button {
   border: 1px solid #c8d9cf;

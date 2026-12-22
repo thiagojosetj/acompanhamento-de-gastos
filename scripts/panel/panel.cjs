@@ -640,9 +640,23 @@ async function checkFieldEdits(page) {
   await page.click("#field-edit-save");
   await button("Renomear Categoria renomeada").waitFor();
   await open("Renomear Principal fictícia", "Principal fictícia");
+  let recorded;
+  await page.route(host + "/api/ledger-operations/*/account", async route => {
+    const response = await route.fetch({maxRedirects: 0});
+    recorded = response.status();
+    await route.abort();
+  }, {times: 1});
   await input.fill("Reserva local");
   await input.press("Enter");
+  await expectText(page, "#field-edit-retained-message", "Rascunho preservado");
+  assert.equal(recorded, 204);
+  assert.equal(await page.inputValue("#field-edit-retained-value"), "Reserva local");
+  await expectText(page, "#field-edit-retained-context", "Principal fictícia");
+  await checkWidth(page);
+  await page.click("#refresh-month");
   await button("Renomear Reserva local").waitFor();
+  assert.ok(await page.isHidden("#field-edit-retained"));
+  assert.equal(await page.inputValue("#field-edit-retained-value"), "");
   await checkWidth(page);
 }
 

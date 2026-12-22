@@ -45,6 +45,7 @@ const pendingBudgetMutations = new Set();
 const budgetFilters = ["all", "above", "at", "below", "unset"];
 let budgetRows = null;
 let fieldEditDraft = null;
+let fieldEditRetained = null;
 let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
@@ -157,6 +158,7 @@ let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
   closeFieldEdit("none");
+  clearFieldEditRetained(false);
   byId("balance-coverage").textContent = "—";
   byId("more-sections").open = false;
   recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
@@ -734,6 +736,7 @@ function markBudgetUncertain() {
 }
 
 function openFieldEdit(options) {
+  if (fieldEditRetained) { byId("field-edit-retained-heading").focus(); return; }
   if (fieldEditDraft || !options.trigger.isConnected || !ledgerOwnerToken || ledgerHasPendingOperation() || !options.current()) return;
   fieldEditDraft = {...options, session: sessionVersion, owner: ledgerOwnerToken, month: byId("month").value, version: requestVersion};
   byId("field-edit-title").textContent = options.title;
@@ -759,6 +762,21 @@ function closeFieldEdit(focus = "trigger") {
   if (focus === "trigger" && draft.trigger.isConnected) draft.trigger.focus();
   else if (focus !== "none") byId(draft.heading).focus();
 }
+
+function clearFieldEditRetained(restoreFocus = true) {
+  const draft = fieldEditRetained;
+  if (!draft) return;
+  const panel = byId("field-edit-retained");
+  const hadFocus = restoreFocus && document.activeElement && panel.contains(document.activeElement);
+  fieldEditRetained = null;
+  panel.hidden = true;
+  byId("field-edit-retained-context").textContent = "";
+  byId("field-edit-retained-value").value = "";
+  byId("field-edit-retained-message").textContent = "";
+  if (hadFocus) byId(draft.heading).focus();
+}
+
+byId("field-edit-discard").addEventListener("click", () => clearFieldEditRetained());
 
 function fieldEditName(raw) {
   const name = raw.trim();
@@ -789,10 +807,21 @@ byId("field-edit-form").addEventListener("submit", async event => {
   let value;
   try { value = draft.parse(input.value); }
   catch (error) { message.textContent = error.message; input.setAttribute("aria-invalid", "true"); input.focus(); return; }
+  const payload = draft.payload(value);
+  const retained = {session: draft.session, owner: draft.owner, action: draft.action, payload, operation: null, heading: draft.heading};
+  fieldEditRetained = retained;
+  byId("field-edit-retained-context").textContent = `${draft.title} · ${draft.context}`;
+  byId("field-edit-retained-value").value = input.value;
+  byId("field-edit-retained-message").textContent = "Conferindo a operação…";
+  byId("field-edit-retained").hidden = false;
   closeFieldEdit();
-  const pending = draft.save(value), heading = byId(draft.heading);
+  const pending = draft.save(payload), heading = byId(draft.heading);
   if (!draft.trigger.isConnected) heading.focus();
   await pending;
+  if (fieldEditRetained === retained) {
+    byId("field-edit-retained-message").textContent = "Rascunho preservado. Confira os dados atuais e o resultado da operação antes de editar novamente.";
+    if (document.activeElement === heading) byId("field-edit-retained-heading").focus();
+  }
   if (draft.session === sessionVersion && draft.owner === ledgerOwnerToken && document.activeElement === heading) {
     const buttons = byId(draft.list).querySelectorAll("button[data-field-edit-key]");
     Array.from(buttons).find(button => button.getAttribute("data-field-edit-key") === draft.key)?.focus();
@@ -892,7 +921,8 @@ function renderBudgets(budgets, groups, month) {
       title: "Definir limite mensal", context: `${label} · ${month}`, label: "Limite em reais (zero é permitido)",
       value: budget.amountMinor === null ? "" : balanceInput(budget.amountMinor), inputMode: "decimal", parse: fieldEditBudget,
       current: () => budgetRows === nodes && month === byId("month").value,
-      save: amountMinor => saveBudget(month, budget.categoryId, amountMinor, budget.revision)}));
+      action: "BUDGET_SET", payload: amountMinor => ({month, categoryId: budget.categoryId, amountMinor, revision: budget.revision}),
+      save: payload => saveBudget(payload.month, payload.categoryId, payload.amountMinor, payload.revision)}));
     const clear = document.createElement("button"); clear.type = "button"; clear.className = "text-button"; clear.textContent = "Remover limite";
     clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
     clear.hidden = budget.amountMinor === null;
@@ -2497,7 +2527,8 @@ function renderAccounts() {
     edit.addEventListener("click", () => openFieldEdit({trigger: edit, heading: "accounts-heading", list: "account-list", key: account.id,
       title: account.kind === "ACCOUNT" ? "Renomear conta" : "Renomear carteira", context: account.name, label: "Novo nome", value: account.name,
       inputMode: "text", parse: fieldEditName, current: () => version === accountVersion && loadingAccountVersion !== accountVersion && accounts?.includes(account),
-      save: name => changeAccount("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind})}));
+      action: "ACCOUNT_EDIT", payload: name => ({action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind}),
+      save: payload => changeAccount("ACCOUNT_EDIT", payload)}));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button";
     remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${account.name}`);
     remove.addEventListener("click", async () => {
@@ -2637,7 +2668,8 @@ function renderCategories() {
       openFieldEdit({trigger: rename, heading: "categories-heading", list: "category-list", key: category.id,
         title: "Renomear categoria", context: categoryLabel(category), label: "Novo nome", value: category.name, inputMode: "text", parse: fieldEditName,
         current: () => version === categoryVersion && categories?.includes(category),
-        save: name => writeCategory({action:"CATEGORY_RENAME",categoryId:category.id,revision:category.revision,name,parentId:null})});
+        action: "CATEGORY_RENAME", payload: name => ({action:"CATEGORY_RENAME",categoryId:category.id,revision:category.revision,name,parentId:null}),
+        save: payload => writeCategory(payload)});
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
     remove.addEventListener("click", async () => {
@@ -2815,6 +2847,9 @@ async function writeLedgerOperation(action, payload, {onRejected, validatePendin
     if (previous && previous.split(":")[2] !== digest) throw new Error("Repita os mesmos dados ou cancele a operação anterior.");
     const operation = previous || `${action}:${id}:${digest}${action === "BUDGET_SET" ? `:${payload.month}:${payload.categoryId}:${payload.revision === null ? "n" : payload.revision}` : ""}`;
     try { localStorage.setItem(storageKey, operation); } catch (error) { throw new Error("Não foi possível guardar a chave de segurança. Nada foi enviado."); }
+    const retained = fieldEditRetained;
+    if (retained?.session === session && retained.owner === owner && retained.action === action
+        && JSON.stringify(retained.payload) === JSON.stringify(payload)) retained.operation = operation;
     // Reuse the original fields only while retrying the same form or edit.
     if (!formIdentity || pendingLedgerForm?.formIdentity !== formIdentity) {
       pendingLedgerForm = onApplied ? {operation, onApplied, formIdentity} : null;
@@ -3042,6 +3077,10 @@ function invalidateCsvAttempt(message) {
 // Only this tab knows the submitted form. Both a direct response and its receipt
 // must settle the same attempt, and only once.
 function settleLedgerForm(operation, status) {
+  if (fieldEditRetained?.operation === operation) {
+    if (status === "APPLIED") clearFieldEditRetained();
+    else if (status === "CANCELED") fieldEditRetained.operation = null; // A rejected write is still available for review.
+  }
   if (externalEntryNotice?.operation === operation) externalEntryNotice = null;
   const attempt = pendingLedgerForm;
   if (attempt?.operation === operation) {
@@ -3056,6 +3095,7 @@ function settleLedgerForm(operation, status) {
 }
 
 function resolvePendingForms(pending, status) {
+  if (status === "CANCELED" && fieldEditRetained?.operation === pending) clearFieldEditRetained();
   settleLedgerForm(pending, status);
   // The next month read may fail or the month may be incomplete.
   byId("ledger-cancel-pending").hidden = !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`);
