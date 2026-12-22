@@ -17,6 +17,7 @@ O iniciador restringe a pasta ao usuário, recusa uma segunda instância e abre 
 
 - Se a porta 18181 estiver ocupada, confira se o diário já está aberto. Evite encerrar processos desconhecidos.
 - Se a primeira inicialização tiver parado antes de concluir, preserve a pasta inteira. Depois da criação confirmada do banco, tente **Abrir-Diario.cmd**. Se não houver marcador `ready`, peça uma inspeção da criação parcial. Uma interrupção abrupta pode deixar um arquivo temporário de inicialização na pasta privada.
+- Após o `initdb` concluir com sucesso, o iniciador aguarda brevemente a finalização de seus processos descendentes observados e confere os arquivos do banco antes de iniciar o PostgreSQL. Se a criação falhar, o perfil parcial permanece preservado, sem reinicialização automática.
 - Em caso de falha de encerramento, preserve o perfil e confirme a parada antes de tentar novamente. Não apague o arquivo de controle do PostgreSQL. A validação de travas e a recuperação após interrupção cabem ao banco.
 - Não envie essa pasta, logs, senhas ou cópias ao GitHub. Não copie o banco enquanto estiver em uso.
 
@@ -46,5 +47,7 @@ if ($LASTEXITCODE) { throw 'Falha ao empacotar a ferramenta de backup' }
 ```
 
 Execute `python -B scripts/local/verify-local.py "<pasta do pacote>"` no Windows. O ensaio redireciona o perfil para uma pasta temporária, testa a API privada, cria e edita uma despesa, recusa uma segunda instância e uma segunda criação, reabre o diário, confere a mesma despesa e encerra a sessão. O ensaio bem-sucedido remove apenas o perfil sintético. A CI Linux não exercita o iniciador para Windows.
+
+Em caso de falha na inicialização sintética, o verificador informa a última etapa fixa recebida do iniciador, como `initdb`, `cluster`, `postgres` ou `aplicacao`, sem imprimir senhas ou texto bruto de processos externos. A saída antecipada e o fechamento do canal também recebem mensagens fixas. A etapa permite localizar a falha e não estabelece sua causa.
 
 Execute também `python -B scripts/local/verify-backup.py "<pasta do pacote>"` no Windows. O segundo ensaio confere a rejeição de senha incorreta e de arquivo alterado, a recuperação em uma pasta própria, a recusa de sobrescrita e a reabertura dos dois diários com o lançamento editado.
