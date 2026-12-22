@@ -17,9 +17,19 @@ import urllib.request
 import uuid
 
 
+LAUNCH_STAGES = {'pacote', 'porta', 'destino', 'leitura-copia', 'senha-copia', 'pasta', 'trava',
+                 'credenciais', 'initdb', 'perfil', 'cluster', 'permissoes', 'postgres',
+                 'identidade-postgres', 'usuario-banco', 'restauracao', 'identidade-copia',
+                 'marcador-ready', 'backup', 'aplicacao', 'sessao'}
+
+
+class VerificationFailure(RuntimeError):
+    """A diagnostic derived only from fixed labels in this synthetic verifier."""
+
+
 def require(condition, stage):
     if not condition:
-        raise RuntimeError(stage)
+        raise VerificationFailure(stage)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -33,13 +43,24 @@ def start(folder, env, name):
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                creationflags=subprocess.CREATE_NO_WINDOW)
     events = queue.Queue()
+    events.stage = 'sem-indicador'
 
     def read():
-        for raw in process.stdout:
-            match = re.fullmatch(r'(Endereco|Usuario|Senha)\s*:\s*(.+)', raw.decode('utf-8', 'replace').strip())
-            if match:
-                events.put((match[1], match[2]))
-        events.put(None)
+        try:
+            for raw in process.stdout:
+                text = raw.decode('utf-8', 'replace').strip()
+                marker = re.fullmatch(r'CLARA_ETAPA: ([a-z-]+)', text)
+                if marker and marker[1] in LAUNCH_STAGES:
+                    events.stage = marker[1]
+                else:
+                    match = re.fullmatch(r'(Endereco|Usuario|Senha)\s*:\s*(.+)', text)
+                    if match:
+                        events.put((match[1], match[2]))
+        except (OSError, ValueError):
+            # A closed pipe must not expose launcher output or a thread traceback.
+            pass
+        finally:
+            events.put(None)
 
     import threading
     threading.Thread(target=read, daemon=True).start()
@@ -50,20 +71,36 @@ def credentials(events):
     deadline = time.monotonic() + 260
     config = {}
     while len(config) < 3:
-        item = events.get(timeout=max(0.1, deadline - time.monotonic()))
-        require(item is not None and time.monotonic() < deadline, 'Inicializacao')
+        try:
+            item = events.get(timeout=max(0.1, deadline - time.monotonic()))
+        except queue.Empty:
+            raise VerificationFailure('Inicializacao: tempo excedido (' + events.stage + ')') from None
+        require(item is not None, 'Inicializacao: saida antecipada (' + events.stage + ')')
+        require(time.monotonic() < deadline, 'Inicializacao: tempo excedido (' + events.stage + ')')
         config[item[0]] = item[1]
     require(config['Endereco'] == 'http://127.0.0.1:18181/', 'Endereco local')
     return config
 
 
 def stop(process):
-    if process.poll() is None:
-        process.stdin.write(b'\r\n')
-        process.stdin.flush()
-    require(process.wait(timeout=85) == 0, 'Encerramento')
-    process.stdin.close()
-    process.stdout.close()
+    try:
+        require(process.poll() is None, 'Encerramento: saida antecipada')
+        try:
+            process.stdin.write(b'\r\n')
+            process.stdin.flush()
+        except BrokenPipeError:
+            process.wait(timeout=85)
+            raise VerificationFailure('Encerramento: canal de entrada fechado') from None
+        require(process.wait(timeout=85) == 0, 'Encerramento: iniciador falhou')
+    except subprocess.TimeoutExpired:
+        raise VerificationFailure('Encerramento: tempo excedido') from None
+    finally:
+        if process.poll() is not None:
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            process.stdout.close()
 
 
 def port_closed():
@@ -188,5 +225,9 @@ if __name__ == '__main__':
         sys.exit('Uso: python verify-local.py <pasta-externa-do-pacote>')
     try:
         run(Path(sys.argv[1]))
+    except VerificationFailure as error:
+        sys.exit('Falha no ensaio sintetico local: ' + str(error) + '.')
+    except BrokenPipeError:
+        sys.exit('Falha no ensaio sintetico local: canal de entrada fechado.')
     except (OSError, RuntimeError, ValueError, KeyError, queue.Empty, subprocess.SubprocessError):
         sys.exit('Falha no ensaio sintetico local.')

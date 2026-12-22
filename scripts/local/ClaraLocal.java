@@ -65,6 +65,7 @@ class ClaraLocal {
             """;
 
     private String stage = "validacao do pacote";
+    private boolean diagnostics;
     private Path home, data, bin, powershell, javaExe;
     private String trustedPath;
     private Process database, application;
@@ -87,6 +88,8 @@ class ClaraLocal {
 
     private void run(String[] args) throws Exception {
         boolean noBrowser = args.length == 2 && args[1].equals("--no-browser");
+        diagnostics = noBrowser;
+        enterStage("pacote", "validacao do pacote");
         check((args.length == 1 || noBrowser)
                 && List.of("create", "open", "backup", "restore", "recovered").contains(args[0]));
         check(System.getProperty("os.name").startsWith("Windows") && Runtime.version().feature() == 21);
@@ -115,7 +118,7 @@ class ClaraLocal {
         check(profile.isAbsolute() && !profile.toString().startsWith("\\\\"));
         home = profile.toRealPath().resolve(recovered ? "ClaraRecuperado-v1" : "ClaraDiario-v1");
         data = home.resolve("pgdata");
-        stage = "reserva da porta local 18181 (feche outra instancia)";
+        enterStage("porta", "reserva da porta local 18181 (feche outra instancia)");
         try (var socket = new ServerSocket(18181, 1, InetAddress.getByName("127.0.0.1"))) {
             check(socket.isBound());
         }
@@ -124,13 +127,13 @@ class ClaraLocal {
         var copy = new LocalCopy(noBrowser);
         try {
             if (restore) {
-                stage = "conferencia do destino (a copia recuperada precisa de uma pasta nova)";
+                enterStage("destino", "conferencia do destino (a copia recuperada precisa de uma pasta nova)");
                 check(Files.notExists(home, LinkOption.NOFOLLOW_LINKS));
-                stage = "leitura da copia e confirmacao da senha";
+                enterStage("leitura-copia", "leitura da copia e confirmacao da senha");
                 copy.read();
             }
             if (backup) {
-                stage = "confirmacao da senha da copia";
+                enterStage("senha-copia", "confirmacao da senha da copia");
                 copy.askPassword(true);
             }
             session(create, jar, noBrowser, backup, restore, copy);
@@ -141,12 +144,12 @@ class ClaraLocal {
 
     private void session(boolean create, Path jar, boolean noBrowser, boolean backup, boolean restore, LocalCopy copy) throws Exception {
         if (create) {
-            stage = "criacao da pasta privada (se ela ja existe, use Abrir-Diario)";
+            enterStage("pasta", "criacao da pasta privada (se ela ja existe, use Abrir-Diario)");
             Files.createDirectory(home);
             check("OK".equals(windows(PRIVATE_FOLDER, "")));
             Files.createFile(home.resolve("session.lock"));
         }
-        stage = "abertura do diario (use Criar-Diario somente na primeira vez)";
+        enterStage("trava", "abertura do diario (use Criar-Diario somente na primeira vez)");
         check(home.toRealPath().equals(home) && Files.isDirectory(home, LinkOption.NOFOLLOW_LINKS));
         try (var channel = FileChannel.open(required(home, "session.lock"), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var lock = channel.tryLock()) {
@@ -163,7 +166,7 @@ class ClaraLocal {
         String dbPassword;
         String admin = null;
         if (create) {
-            stage = "criacao do PostgreSQL";
+            enterStage("credenciais", "criacao das credenciais do PostgreSQL");
             admin = token(32);
             dbPassword = token(32);
             String protectedText = windows(PROTECT, admin + ":" + dbPassword);
@@ -172,7 +175,7 @@ class ClaraLocal {
             Files.writeString(home.resolve("database.dpapi"), protectedText, StandardOpenOption.CREATE_NEW);
             initialize(admin);
         } else {
-            stage = "conferencia do perfil e do banco existente";
+            enterStage("perfil", "conferencia do perfil e do banco existente");
             check(Files.readString(required(home, "ready")).equals("Clara-local-v1"));
             var secret = required(home, "database.dpapi");
             check(Files.size(secret) < 4096);
@@ -180,15 +183,17 @@ class ClaraLocal {
             check(credentials.matches("[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{43}"));
             dbPassword = credentials.substring(44);
         }
-        check(data.toRealPath().equals(data) && Files.readString(required(data, "PG_VERSION")).trim().equals("17"));
-        stage = "conferencia das permissoes da pasta privada";
+        enterStage("cluster", "conferencia dos arquivos do PostgreSQL");
+        check(data.toRealPath().equals(data) && Files.readString(required(data, "PG_VERSION")).trim().equals("17")
+                && Files.size(required(data, "global/pg_control")) > 0);
+        enterStage("permissoes", "conferencia das permissoes da pasta privada");
         check("OK".equals(windows(CHECK_FOLDER, "")));
         // Let PostgreSQL check its own lock and recover after an unclean shutdown.
         int port;
         try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             port = socket.getLocalPort();
         }
-        stage = "inicializacao do PostgreSQL";
+        enterStage("postgres", "inicializacao do PostgreSQL");
         System.out.println("Iniciando banco local...");
         var dbReady = new CompletableFuture<Void>();
         synchronized (this) {
@@ -198,10 +203,11 @@ class ClaraLocal {
                     Map.of(), dbReady, "database system is ready to accept connections");
         }
         dbReady.get(60, TimeUnit.SECONDS);
+        enterStage("identidade-postgres", "conferencia do processo PostgreSQL");
         check(ownsDatabase());
         String jdbc = "jdbc:postgresql://127.0.0.1:" + port + "/";
         if (create) {
-            stage = "criacao do usuario restrito";
+            enterStage("usuario-banco", "criacao do usuario restrito");
             try (var conn = DriverManager.getConnection(jdbc + "postgres?socketTimeout=20", "clara_admin", admin);
                  var query = conn.createStatement()) {
                 // The role secret is generated locally from a fixed URL-safe alphabet.
@@ -210,11 +216,12 @@ class ClaraLocal {
                 query.execute("CREATE DATABASE clara OWNER clara_app");
             }
             if (restore) {
-                stage = "restauracao da copia no banco novo";
+                enterStage("restauracao", "restauracao da copia no banco novo");
                 copy.transfer(true, port, dbPassword);
-                stage = "conferencia da identidade do diario recuperado";
+                enterStage("identidade-copia", "conferencia da identidade do diario recuperado");
                 verifyLocalOwners(jdbc, dbPassword);
             }
+            enterStage("marcador-ready", "registro da inicializacao do diario");
             Files.writeString(home.resolve("ready"), "Clara-local-v1", StandardOpenOption.CREATE_NEW);
             if (restore) {
                 System.out.println("Copia restaurada separadamente. Confira em Abrir-Recuperado.cmd.");
@@ -222,11 +229,11 @@ class ClaraLocal {
             }
         }
         if (backup) {
-            stage = "criacao da copia protegida";
+            enterStage("backup", "criacao da copia protegida");
             copy.transfer(false, port, dbPassword);
             return;
         }
-        stage = "inicializacao da Clara";
+        enterStage("aplicacao", "inicializacao da Clara");
         String password = token(18);
         var env = Map.of("DB_URL", jdbc + "clara", "DB_USERNAME", "clara_app", "DB_PASSWORD", dbPassword,
                 "APP_USERNAME", USER, "APP_PASSWORD", password);
@@ -239,7 +246,7 @@ class ClaraLocal {
         }
         appReady.get(120, TimeUnit.SECONDS);
         check(application.isAlive() && ownsDatabase());
-        stage = "sessao local";
+        enterStage("sessao", "sessao local");
         System.out.println("Endereco: " + ADDRESS);
         System.out.println("Usuario : " + USER);
         System.out.println("Senha   : " + password);
@@ -396,6 +403,11 @@ class ClaraLocal {
     private static void check(boolean ok) {
         if (!ok) throw new IllegalStateException();
     }
+
+    private void enterStage(String code, String description) {
+        stage = description;
+        if (diagnostics) System.out.println("CLARA_ETAPA: " + code);
+    }
     private static Path required(Path root, String name) throws Exception {
         var file = root.resolve(name);
         check(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && file.toRealPath().equals(file));
@@ -443,6 +455,7 @@ class ClaraLocal {
 
     private synchronized void initialize(String admin) throws Exception {
         check(!closing);
+        enterStage("initdb", "inicializacao dos arquivos pelo initdb");
         var initial = home.resolve("initial-password");
         Files.writeString(initial, admin + "\n", StandardOpenOption.CREATE_NEW);
         try {
@@ -460,28 +473,49 @@ class ClaraLocal {
             process.getOutputStream().close();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
             while (process.isAlive() && System.nanoTime() < deadline) {
-                process.descendants().forEach(children::add);
-                process.waitFor(100, TimeUnit.MILLISECONDS);
+                observeDescendants(process, children);
+                process.waitFor(50, TimeUnit.MILLISECONDS);
             }
-            check(!process.isAlive() && process.exitValue() == 0 && children.stream().noneMatch(ProcessHandle::isAlive));
+            check(!process.isAlive() && process.exitValue() == 0);
+            // A successful initdb/pg_ctl can exit just before its observed children finish.
+            long grace = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (true) {
+                observeDescendants(process, children);
+                if (children.stream().noneMatch(ProcessHandle::isAlive)) break;
+                check(System.nanoTime() < grace);
+                Thread.sleep(50);
+            }
         } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(children::add);
-                process.destroyForcibly();
-            }
+            terminateCommand(process, children);
+        }
+    }
+
+    private static void observeDescendants(Process process, java.util.Set<ProcessHandle> children) {
+        if (process.isAlive()) process.descendants().forEach(children::add);
+        for (var child : List.copyOf(children)) {
+            if (child.isAlive()) child.descendants().forEach(children::add);
+        }
+    }
+
+    private static void terminateCommand(Process process, java.util.Set<ProcessHandle> children) throws Exception {
+        // Use only handles obtained from this command's process tree, never a name or an unrelated PID.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (true) {
+            observeDescendants(process, children);
+            if (!process.isAlive() && children.stream().noneMatch(ProcessHandle::isAlive)) return;
+            if (process.isAlive()) process.destroyForcibly();
             for (var child : children) {
                 if (child.isAlive()) child.destroyForcibly();
             }
-            check(process.waitFor(5, TimeUnit.SECONDS));
-            for (var child : children) {
-                if (child.isAlive()) child.onExit().get(5, TimeUnit.SECONDS);
-            }
+            check(System.nanoTime() < deadline);
+            Thread.sleep(50);
         }
     }
 
     private Process launch(List<String> args, Map<String, String> env, CompletableFuture<Void> ready,
                            String message) throws Exception {
         var process = builder(args, env).redirectErrorStream(true).start();
+        process.onExit().thenRun(() -> ready.completeExceptionally(new IllegalStateException()));
         Thread.startVirtualThread(() -> {
             try (var lines = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 while (true) {
