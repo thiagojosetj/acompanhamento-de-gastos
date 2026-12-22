@@ -219,6 +219,9 @@
 }
 #pocket-open:not([hidden]) { display: grid; align-items: center; border-radius: 10px; background: #e2f0e5; color: #1f5039; font-weight: 650; }
 #pocket-remove, #pocket-disable { color: #804133; }
+#pocket-recovery { min-width: 0; padding: 10px; border-radius: 10px; background: #f5f7ef; overflow-wrap: anywhere; }
+#pocket-recovery summary { cursor: pointer; color: #285c44; font-weight: 700; min-height: 44px; padding: 10px 0; }
+#pocket-recovery :is(input, button) { min-width: 0; margin: 6px 0 12px; }
 .login-shell { grid-template-columns: minmax(0, 1fr); }
 .login-card, .login-form, .login-form input { min-width: 0; max-width: 100%; }
 .login-form input { font-size: 16px; min-height: 46px; }

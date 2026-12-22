@@ -58,7 +58,7 @@ test("round trip keeps the account and financial rows encrypted in a single entr
   assert.equal(session.belongsTo(other), false);
   assert.equal(session.belongsTo(null), false);
   assert.deepEqual(rows(session), []);
-  assert.deepEqual(Object.keys(session).sort(), ["belongsTo", "close", "destroy", "entries", "save"]);
+  assert.deepEqual(Object.keys(session).sort(), ["backup", "belongsTo", "close", "destroy", "entries", "save"]);
   const initial = JSON.parse(host.storage.get(storageKey));
   assert.equal(initial.version, 1);
   assert.equal(initial.salt.length, 32);
@@ -92,6 +92,89 @@ test("round trip keeps the account and financial rows encrypted in a single entr
   assert.equal(pocket.exists(), false);
   assert.equal(restored.belongsTo(owner), false);
   await assert.rejects(restored.save([]), /bloqueado/);
+});
+
+test("cópia cifrada e restauração preservam linhas e IDs com salt e IV novos", async () => {
+  const source = origin(), target = origin();
+  const pocket = client(source), destination = client(target);
+  const session = await pocket.create(owner, password);
+  await session.save([row(), row(2)]);
+  const backup = session.backup();
+  assert.equal(backup, source.storage.get(storageKey));
+  assert.ok(backup.length <= pocket.backupLimit);
+  assert.equal(typeof pocket.backupLimit, "number");
+  assert.ok(!backup.includes(row().description) && !backup.includes(owner));
+  const restored = await destination.restore(owner, password, backup, () => true);
+  assert.deepEqual(rows(restored), [row(), row(2)]);
+  const before = JSON.parse(backup), after = JSON.parse(restored.backup());
+  assert.notEqual(after.salt, before.salt);
+  assert.notEqual(after.iv, before.iv);
+  const raw = target.storage.get(storageKey);
+  await assert.rejects(destination.restore(owner, password, backup, () => true));
+  assert.equal(target.storage.get(storageKey), raw);
+  session.close(); restored.close();
+  assert.throws(() => session.backup(), /bloqueado/);
+});
+
+test("cópia desatualizada, senha errada, titular diferente e formatos não canônicos são recusados", async () => {
+  const source = origin(), target = origin();
+  const pocket = client(source), destination = client(target);
+  const session = await pocket.create(owner, password);
+  const backup = session.backup();
+  const stale = await pocket.unlock(password);
+  await session.save([row()]);
+  assert.throws(() => stale.backup(), /mudou/);
+  const parsed = JSON.parse(backup);
+  const invalid = [backup + "\n", " " + backup, backup + "texto", backup.replace('"version":1', '"version":1,"version":1'),
+    JSON.stringify({...parsed, extra:true}), JSON.stringify({...parsed, version:2}),
+    JSON.stringify({...parsed, ciphertext:parsed.ciphertext.slice(0, -2) + (parsed.ciphertext.endsWith("00") ? "01" : "00")}),
+    "x".repeat(destination.backupLimit + 1)];
+  for (const raw of invalid) {
+    await assert.rejects(destination.restore(owner, password, raw, () => true));
+    assert.equal(target.storage.size, 0);
+  }
+  await assert.rejects(destination.restore(owner, "wrong-synthetic-password", backup, () => true));
+  await assert.rejects(destination.restore(other, password, backup, () => true), /outro diário/);
+  await assert.rejects(destination.restore(owner, password, backup, () => false));
+  assert.equal(target.storage.size, 0);
+  session.close(); stale.close();
+});
+
+test("restaurações concorrentes e sessão cancelada nunca sobrescrevem", async () => {
+  const source = origin(), target = origin();
+  const session = await client(source).create(owner, password);
+  await session.save([row()]);
+  const backup = session.backup(), a = client(target), b = client(target);
+  const results = await Promise.allSettled([
+    a.restore(owner, password, backup, () => true), b.restore(owner, password, backup, () => true)
+  ]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  results.find(result => result.status === "fulfilled").value.close();
+  const raw = target.storage.get(storageKey);
+  await assert.rejects(a.restore(owner, password, backup, () => true));
+  assert.equal(target.storage.get(storageKey), raw);
+  const empty = origin();
+  let checks = 0;
+  await assert.rejects(client(empty).restore(owner, password, backup, () => ++checks < 2));
+  assert.equal(empty.storage.size, 0);
+  session.close();
+});
+
+test("conteúdo autenticado com chaves JSON duplicadas também é recusado", async () => {
+  const source = origin(), target = origin();
+  const session = await client(source).create(owner, password);
+  const envelope = JSON.parse(session.backup());
+  const material = await webcrypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await webcrypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", iterations:600000,
+    salt:Buffer.from(envelope.salt, "hex")}, material, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const plaintext = '{"owner":"' + owner + '","owner":"' + owner + '","rows":[]}';
+  const ciphertext = await webcrypto.subtle.encrypt({name:"AES-GCM", iv, tagLength:128,
+    additionalData:new TextEncoder().encode(storageKey)}, key, new TextEncoder().encode(plaintext));
+  const raw = JSON.stringify({...envelope, iv:Buffer.from(iv).toString("hex"), ciphertext:Buffer.from(ciphertext).toString("hex")});
+  await assert.rejects(client(target).restore(owner, password, raw, () => true));
+  assert.equal(target.storage.size, 0);
+  session.close();
 });
 
 test("concurrent creation and stale sessions cannot replace a newer vault", async () => {

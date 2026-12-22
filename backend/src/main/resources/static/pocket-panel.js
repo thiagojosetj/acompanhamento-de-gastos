@@ -4,7 +4,7 @@
   const field = name => document.getElementById("pocket-" + name);
   const files = ["/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"];
   const script = "/clara-worker.js";
-  const cacheName = "clara-bolso-v1";
+  const cacheName = "clara-bolso-v2";
   const withSetupLock = task => navigator.locks.request("clara-offline-setup", {mode: "exclusive"}, task);
 
   function ourWorker(registration) {
@@ -134,13 +134,13 @@
     }
     refresh();
     message.textContent = "Tela offline disponível neste navegador.";
-    const buttons = ["create", "import", "clean", "remove", "disable"].map(field);
+    const buttons = ["create", "restore", "import", "clean", "remove", "disable"].map(field);
     const lock = active => { running = active; for (const button of buttons) button.disabled = active; };
     lock(false);
     async function operate(action) {
       if (!ctx.current() || running) return;
-      const password = field("key").value, repeat = field("repeat").value;
-      field("key").value = field("repeat").value = "";
+      const password = field(action === "restore" ? "restore-key" : "key").value, repeat = field("repeat").value;
+      field("key").value = field("repeat").value = field("restore-key").value = "";
       let session;
       lock(true);
       message.textContent = "Conferindo…";
@@ -163,9 +163,28 @@
           return;
         }
         if (!await verify(ctx)) return;
+        if (action === "restore") {
+          const file = field("file").files?.[0];
+          if (!file || !file.size || file.size > root.ClaraPocket.backupLimit) {
+            message.textContent = "Selecione uma cópia .claracofre válida.";
+            return;
+          }
+          const raw = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer());
+          if (!ctx.current() || field("file").files?.[0] !== file) return;
+          session = await root.ClaraPocket.restore(ctx.owner, password, raw,
+            () => ctx.current() && field("file").files?.[0] === file);
+          if (!ctx.current()) return;
+          field("file").value = "";
+          field("recovery").open = false;
+          refresh();
+          message.textContent = "Cópia recuperada neste aparelho. Confira as pendências antes de importar.";
+          return;
+        }
         if (action === "create") {
           session = await root.ClaraPocket.create(ctx.owner, password);
           if (!ctx.current()) return;
+          field("file").value = "";
+          field("recovery").open = false;
           refresh();
           message.textContent = "Cofre criado. Abra a captura offline e teste com o aparelho desconectado.";
           return;

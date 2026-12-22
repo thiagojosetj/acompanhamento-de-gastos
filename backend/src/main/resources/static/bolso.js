@@ -76,6 +76,7 @@
     list.replaceChildren();
     el("pocket-count").textContent = rows.length + " de 100 pendências";
     el("pocket-add").disabled = busy || rows.length >= 100;
+    el("pocket-backup").disabled = busy || !rows.length;
     for (const field of ["date", "description", "amount", "kind"]) el("pocket-" + field).disabled = busy;
     for (const row of rows) {
       const li = document.createElement("li");
@@ -155,6 +156,23 @@
     save([...rows, row], "Lançamento guardado.");
   });
   el("pocket-lock").addEventListener("click", () => { lock(); el("pocket-password").focus(); });
+  el("pocket-backup").addEventListener("click", () => {
+    if (busy || !session || !rows.length) return;
+    let url;
+    try {
+      const content = new Blob([session.backup()], {type: "application/octet-stream"});
+      url = URL.createObjectURL(content);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Clara-" + localDate() + ".claracofre";
+      link.click();
+      status("Confira o arquivo .claracofre nos downloads antes de remover qualquer item.");
+    } catch {
+      status("Não foi possível gerar a cópia. Desbloqueie novamente para conferir o cofre.");
+    } finally {
+      if (url) setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
+  });
   el("pocket-back").addEventListener("click", () => lock());
   window.addEventListener("pagehide", () => lock());
   document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); });

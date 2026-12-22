@@ -884,9 +884,16 @@ async function checkOffline(browser) {
     await page.click("#pocket-add");
     await expectText(page, "#pocket-list", item);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const downloadReady = page.waitForEvent("download");
+    await page.click("#pocket-backup");
+    const download = await downloadReady;
+    assert.ok(download.suggestedFilename().endsWith(".claracofre"));
+    const backup = readFileSync(await download.path());
+    assert.ok(backup.length > 0 && !backup.includes(item) && !backup.includes(key));
+    await download.delete();
     const state = await page.evaluate(async ([name, secret]) => {
       const values = JSON.stringify(localStorage);
-      const cache = await caches.open("clara-bolso-v1");
+      const cache = await caches.open("clara-bolso-v2");
       return [!!localStorage.getItem("clara-pocket-v1"), !values.includes(name) && !values.includes(secret),
         (await cache.keys()).map(entry => new URL(entry.url).pathname).sort()];
     }, [item, key]);
@@ -903,14 +910,14 @@ async function checkOffline(browser) {
     await page.press("#password", "Enter");
     await expectText(page, "#expenses", "R$");
     const beforeRepair = await page.evaluate(async () => {
-      const cache = await caches.open("clara-bolso-v1");
+      const cache = await caches.open("clara-bolso-v2");
       if (!await cache.delete("/clara-pocket-store.js")) throw new Error("Missing fixture");
       return localStorage.getItem("clara-pocket-v1");
     });
     assert.ok(beforeRepair);
     await setup();
     assert.ok(await page.evaluate(async saved => {
-      const cache = await caches.open("clara-bolso-v1");
+      const cache = await caches.open("clara-bolso-v2");
       return (await cache.match("/clara-pocket-store.js"))?.status === 200 &&
         saved === localStorage.getItem("clara-pocket-v1") && (await cache.keys()).length === 4;
     }, beforeRepair));
@@ -929,10 +936,31 @@ async function checkOffline(browser) {
     page.once("dialog", dialog => dialog.accept());
     await action("remove");
     await expectText(page, "#pocket-feedback", "Cofre vazio removido");
+    await page.click("#pocket-recovery summary");
+    await page.setInputFiles("#pocket-file", {name:"Clara.claracofre", mimeType:"application/octet-stream", buffer:backup});
+    await page.fill("#pocket-restore-key", "senha de teste errada");
+    await page.click("#pocket-restore");
+    await expectText(page, "#pocket-feedback", "Operação não concluída");
+    assert.ok(await page.evaluate(() => !localStorage.getItem("clara-pocket-v1")));
+    await page.fill("#pocket-restore-key", key);
+    await page.click("#pocket-restore");
+    await expectText(page, "#pocket-feedback", "Cópia recuperada");
+    assert.ok(await page.evaluate(previous => previous !== localStorage.getItem("clara-pocket-v1"), beforeRepair));
+    await page.fill("#csv-input", "");
+    await action("import");
+    await expectText(page, "#csv-message", "Lote do aparelho preparado");
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", "já importado");
+    page.once("dialog", dialog => dialog.accept());
+    await action("clean");
+    await expectText(page, "#pocket-feedback", "Restam 0");
+    page.once("dialog", dialog => dialog.accept());
+    await action("remove");
+    await expectText(page, "#pocket-feedback", "Cofre vazio removido");
     page.once("dialog", dialog => dialog.accept());
     await page.click("#pocket-disable");
     await expectText(page, "#pocket-feedback", "Acesso offline desativado");
-    assert.equal(await page.evaluate(() => caches.has("clara-bolso-v1")), false);
+    assert.equal(await page.evaluate(() => caches.has("clara-bolso-v2")), false);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
