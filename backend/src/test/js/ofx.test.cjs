@@ -52,6 +52,38 @@ test("UTF-8 BOM and XML OFX processing instruction", async () => {
   assert.equal((await parse(bytes(input))).transactions.length, 1);
 });
 
+test("SGML rejects repeated declarations and incompatible UTF-8 BOMs", async () => {
+  const header = "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\nENCODING:USASCII\nCHARSET:1252\n";
+  for (const duplicate of ["OFXHEADER:100", "VERSION:103", "ENCODING:UTF-8", "CHARSET:NONE"]) {
+    await bad(bytes(`${header}${duplicate}\n\n${statement()}`), "HEADER");
+  }
+  await bad(bytes(`\uFEFF${header}\n${statement()}`), "ENCODING");
+  const utf8 = header.replace("USASCII", "UTF-8").replace("1252", "NONE");
+  assert.equal((await parse(bytes(`\uFEFF${utf8}\n${statement()}`))).transactions[0].description, "Café");
+  assert.equal((await parse(bytes(`${utf8.replace(/\n/g, "\r")}\r${statement()}`))).transactions.length, 1);
+});
+
+test("XML OFX declaration must use version 2.x and agree with the BOM", async () => {
+  for (const header of [
+    '<?OFX OFXHEADER="100" VERSION="102"?>', '<?OFX OFXHEADER="200" VERSION="300"?>',
+    '<?OFX OFXHEADER="200" VERSION="220" VERSION="230"?>', '<?OFX VERSION="220"?>',
+    '<?OFX OFXHEADER="200"VERSION="220"?>'
+  ]) await bad(bytes(xml(header + statement())), "HEADER");
+  await bad(bytes('\uFEFF<?xml version="1.0" encoding="windows-1252"?>' + statement()), "ENCODING");
+  await bad(bytes('<?xml version="1.0\' encoding="UTF-8"?>' + statement()), "ENCODING");
+  const valid = "<?OFX OFXHEADER='200' VERSION='230' SECURITY='NONE'?>";
+  assert.equal((await parse(bytes(xml(valid + statement())))).transactions.length, 1);
+});
+
+test("civil dates retain valid fractional offsets and reject out-of-range offsets", async () => {
+  for (const offset of ["+14", "-14.00", "+5.75", "-3:BRT"]) {
+    assert.equal((await parse(bytes(xml(statement(transaction({date: `20260612123000[${offset}]`})))))).transactions[0].date, "2026-06-12");
+  }
+  for (const offset of ["+14.01", "-15", "-99:BRT"]) {
+    await bad(bytes(xml(statement(transaction({date: `20260612123000[${offset}]` })))), "DATE");
+  }
+});
+
 test("rejects ambiguous accounts, currency, missing fields, corrections and duplicates", async () => {
   for (const body of [
     statement(undefined, {currency: "USD"}), statement(undefined, {kind: "SAVINGS"}),

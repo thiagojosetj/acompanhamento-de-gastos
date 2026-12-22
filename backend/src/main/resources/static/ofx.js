@@ -75,13 +75,14 @@
     if (scalar(st, "CODE") !== "0" || scalar(st, "SEVERITY") !== "INFO") fail("STATUS");
   }
   function civilDate(raw) {
-    const m = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,3})?(?:\[[+-]?\d{1,2}(?:\.\d{1,2})?(?::[A-Za-z0-9+-]{1,12})?\])?)?$/.exec(raw);
+    const m = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,3})?(?:\[([+-]?\d{1,2}(?:\.\d{1,2})?)(?::[A-Za-z0-9+-]{1,12})?\])?)?$/.exec(raw);
     if (!m) fail("DATE");
-    const [, y, mo, d, h, mi, s] = m, year = Number(y), month = Number(mo), day = Number(d);
+    const [, y, mo, d, h, mi, s, offset] = m, year = Number(y), month = Number(mo), day = Number(d);
     const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
     const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if (year < 1 || year > 9998 || month < 1 || month > 12 || day < 1 || day > days[month - 1]
-        || (h !== undefined && (+h > 23 || +mi > 59 || +s > 59))) fail("DATE");
+        || (h !== undefined && (+h > 23 || +mi > 59 || +s > 59))
+        || (offset !== undefined && Math.abs(Number(offset)) > 14)) fail("DATE");
     return `${y}-${mo}-${d}`;
   }
   function amount(raw, type) {
@@ -91,39 +92,70 @@
     if (!cents || cents > 99999999999n || (type === "DEBIT" ? m[1] !== "-" : m[1] === "-")) fail("AMOUNT");
     return (type === "DEBIT" ? "-" : "") + cents.toString();
   }
+  function addDeclaration(fields, name, value) {
+    if (fields.has(name)) fail("HEADER");
+    fields.set(name, value);
+  }
+  function sgmlDeclarations(header) {
+    const fields = new Map();
+    for (const line of header.split(/\r\n|\n|\r/)) {
+      if (!line.trim()) continue;
+      const match = /^([A-Z][A-Z0-9]*):(.*)$/.exec(line.trim());
+      if (!match) fail("HEADER");
+      addDeclaration(fields, match[1], match[2].trim());
+    }
+    if (fields.get("OFXHEADER") !== "100" || fields.get("DATA") !== "OFXSGML" || !/^1\d\d$/.test(fields.get("VERSION") || "")) fail("HEADER");
+    return fields;
+  }
+  function xmlDeclarations(header) {
+    const fields = new Map();
+    let remaining = header;
+    while (remaining.trim()) {
+      const match = /^\s*([A-Z][A-Z0-9]*)\s*=\s*(["'])([^"']*)\2/.exec(remaining);
+      if (!match) fail("HEADER");
+      addDeclaration(fields, match[1], match[3]);
+      remaining = remaining.slice(match[0].length);
+      if (remaining && !/^\s/.test(remaining)) fail("HEADER");
+    }
+    if (fields.get("OFXHEADER") !== "200" || !/^2\d\d$/.test(fields.get("VERSION") || "")) fail("HEADER");
+  }
   function decode(bytes, encoding) {
     if (!(bytes instanceof ArrayBuffer) && !(bytes instanceof Uint8Array)) fail("INPUT");
     const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (!data.length || data.length > 65536) fail("SIZE");
     if (encoding !== undefined && !["utf-8", "windows-1252"].includes(encoding)) fail("ENCODING");
     // Header declarations are ASCII. Latin decoding here only inspects declarations.
-    const prefix = new TextDecoder("windows-1252").decode(data.subarray(
-      data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf ? 3 : 0, Math.min(data.length, 1024)));
+    const bom = data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf;
+    const prefix = new TextDecoder("windows-1252").decode(data.subarray(bom ? 3 : 0, Math.min(data.length, 1024)));
     const xml = /^\uFEFF?\s*<\?xml\b/i.test(prefix);
     let declared;
     if (xml) {
-      const m = /^\uFEFF?\s*<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']([^"']+)["'])?\s*\?>/i.exec(prefix);
+      const m = /^\uFEFF?\s*<\?xml\s+version=(["'])1\.0\1(?:\s+encoding=(["'])([^"']+)\2)?\s*\?>/.exec(prefix);
       if (!m) fail("ENCODING");
-      declared = m[1]?.toLowerCase();
+      declared = m[3]?.toLowerCase();
     } else {
       const header = prefix.slice(0, prefix.indexOf("<") < 0 ? 0 : prefix.indexOf("<"));
-      const version = /^VERSION:(1\d\d)\s*$/m.exec(header);
-      if (!version || !/^OFXHEADER:100\s*$/m.test(header) || !/^DATA:OFXSGML\s*$/m.test(header)) fail("HEADER");
-      const enc = /^ENCODING:([^\r\n]+)\s*$/m.exec(header)?.[1]?.trim().toUpperCase();
-      const charset = /^CHARSET:([^\r\n]+)\s*$/m.exec(header)?.[1]?.trim().toUpperCase();
+      const fields = sgmlDeclarations(header);
+      const enc = fields.get("ENCODING")?.toUpperCase();
+      const charset = fields.get("CHARSET")?.toUpperCase();
       if (enc === "UTF-8" && (charset === "NONE" || !charset)) declared = "utf-8";
       else if (enc === "USASCII" && charset === "1252") declared = "windows-1252";
       else fail("ENCODING");
     }
     if (declared && !["utf-8", "windows-1252"].includes(declared)) fail("ENCODING");
     if (encoding && declared && encoding !== declared) fail("ENCODING");
+    if (bom && (encoding || declared || "utf-8") !== "utf-8") fail("ENCODING");
     let text;
     try { text = new TextDecoder(encoding || declared || "utf-8", {fatal: true}).decode(data); }
     catch { fail("ENCODING"); }
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) fail("STRUCTURE");
     if (xml) {
       text = text.replace(/^\s*<\?xml\s+version=["']1\.0["'](?:\s+encoding=["'][^"']+["'])?\s*\?>/i, "");
-      text = text.replace(/^\s*<\?OFX\s+[^<>?]*\?>/i, "");
+      const header = /^\s*<\?OFX\s+([^<>?]*)\?>/.exec(text);
+      if (header) {
+        xmlDeclarations(header[1]);
+        text = text.slice(header[0].length);
+      }
     } else text = text.slice(text.indexOf("<"));
     if (/<!|<\?/.test(text)) fail("ENTITY");
     return {text, xml};
