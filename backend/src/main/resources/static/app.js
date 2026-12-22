@@ -372,22 +372,33 @@ function bankAmount(value, currency) {
 function renderBank(snapshot) {
   if (bankMode !== snapshot.mode || !Number.isFinite(Date.parse(snapshot.lastUpdatedAt))) throw new Error();
   const rows = document.createDocumentFragment();
-  const add = (tag, value) => {
+  const element = (tag, value, className = "") => {
     const element = document.createElement(tag);
     element.textContent = value;
-    rows.append(element);
+    if (className) element.className = className;
+    return element;
   };
-  add("p", "Atualização do exemplo em " + new Date(snapshot.lastUpdatedAt).toLocaleString("pt-BR"));
-  if (!snapshot.accounts.length) add("p", "Nenhuma conta retornada.");
+  rows.append(element("p", "Atualização em " + new Date(snapshot.lastUpdatedAt).toLocaleString("pt-BR"), "sandbox-updated"));
+  if (!snapshot.accounts.length) rows.append(element("p", "Nenhuma conta retornada."));
   for (const account of snapshot.accounts) {
-    add("h3", "Conta " + account.number);
-    add("p", "Saldo " + bankAmount(account.balanceMinor, account.currency));
-    if (!account.movements.length) add("p", "Sem movimentos neste retorno.");
+    const card = document.createElement("article");
+    card.className = "sandbox-account";
+    card.append(element("h3", "Conta " + account.number));
+    const balance = bankAmount(account.balanceMinor, account.currency);
+    card.append(element("p", "Saldo · " + balance, "sandbox-balance"));
+    if (!account.movements.length) card.append(element("p", "Sem movimentos neste retorno."));
+    const list = document.createElement("ul");
+    list.className = "sandbox-movements";
     for (const row of account.movements) {
-      const date = row.date ? row.date.split("-").reverse().join("/") : "Sem data";
+      const date = typeof row.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(row.date)
+        ? row.date.slice(0, 10).split("-").reverse().join("/") : "Sem data";
       const status = row.status === "PENDING" ? "Pendente" : row.status === "POSTED" ? "Efetivado" : "Sem situação";
-      add("p", [date, status, bankAmount(row.amountMinor, row.currency)].join(" · "));
+      const item = document.createElement("li");
+      item.append(element("span", date + " · " + status), element("strong", bankAmount(row.amountMinor, row.currency)));
+      list.append(item);
     }
+    if (account.movements.length) card.append(list);
+    rows.append(card);
   }
   byId("sandbox-results").replaceChildren(rows);
 }
@@ -412,13 +423,16 @@ async function bankAction(action) {
       : await send("/api/sandbox/" + (revoke ? "consent" : action), revoke ? "DELETE" : "POST");
     if (!current()) return;
     if (response.status === 401) return showLogin();
+    if (response.status === 403 && query) {
+      return resetSandbox("Leitura não autorizada. Verifique a disponibilidade antes de consultar de novo.");
+    }
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (!current()) return;
     if (query) {
       if (bankUntil <= Date.now()) return expireBank();
       renderBank(data);
-      message.textContent = "Somente leitura. O diário continua igual.";
+      message.textContent = "Somente leitura até " + new Date(bankUntil).toLocaleTimeString("pt-BR") + ". O diário continua igual.";
       return;
     }
     if (!data.available) return resetSandbox("Consulta desativada neste ambiente. Experimente na prévia descartável.");
@@ -439,7 +453,10 @@ async function bankAction(action) {
     byId("sandbox-query").hidden = byId("sandbox-revoke").hidden = false;
     message.textContent = "Leitura permitida até " + new Date(bankUntil).toLocaleTimeString("pt-BR") + ".";
   } catch {
-    if (current()) resetSandbox(revoke ? "Revogação não confirmada. Verifique novamente ou encerre a sessão."
+    if (current() && query && bankUntil > Date.now()) {
+      message.textContent = "Consulta indisponível. O prazo informado antes da falha terminava às " +
+        new Date(bankUntil).toLocaleTimeString("pt-BR") + ". Verifique a autorização, revogue ou tente novamente.";
+    } else if (current()) resetSandbox(revoke ? "Revogação não confirmada. Verifique novamente ou encerre a sessão."
       : "A consulta não foi concluída. Verifique a disponibilidade ou encerre a sessão para cancelar o acesso.");
   } finally {
     if (current()) byId("sandbox-status").disabled = byId("sandbox-query").disabled = false;
