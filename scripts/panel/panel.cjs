@@ -696,6 +696,39 @@ async function checkFieldEdits(page) {
   await checkWidth(page);
 }
 
+async function checkOfx(page) {
+  await selectMonth(page, "2026-07");
+  await page.fill("#csv-input", "");
+  let leaked = false;
+  page.on("request", req => {
+    if (/FICTICIA-01|fake-0[12]|STMTTRN|BANKACCTFROM/.test(req.url() + (req.postData() || ""))) leaked = true;
+  });
+  const file = {name: "exemplo.ofx", mimeType: "application/x-ofx",
+    buffer: readFileSync(join(__dirname, "synthetic-statement.xml"))};
+  for (const state of ["novo", "já importado"]) {
+    await page.setInputFiles("#ofx-file", file);
+    await page.waitForSelector("#ofx-kind-1");
+    await page.selectOption("#ofx-kind-0", "EXPENSE");
+    assert.ok(await page.isDisabled("#ofx-prepare"));
+    await page.selectOption("#ofx-kind-1", "INCOME");
+    await checkWidth(page);
+    await page.click("#ofx-prepare");
+    assert.equal(await page.locator("#ofx-rows > li").count(), 0);
+    assert.doesNotMatch(await page.inputValue("#csv-input"), /FICTICIA-01|fake-0[12]/);
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", state);
+    assert.equal(await page.locator("#csv-list > li").filter({hasText: state}).count(), 2);
+    if (state === "novo") {
+      await page.click("#csv-apply");
+      await expectText(page, "#csv-message", "Importação confirmada");
+      await page.fill("#csv-input", "");
+    }
+  }
+  await page.setInputFiles("#ofx-file", file);
+  await page.waitForSelector("#ofx-kind-0");
+  assert.equal(leaked, false);
+}
+
 async function checkInstallationAssets(page) {
   const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute("href");
   assert.equal(manifestUrl, "/manifest.webmanifest");
@@ -751,8 +784,11 @@ async function run() {
       console.log("Executando " + check.name);
       await check(page);
     }
+    console.log("Executando checkOfx");
+    await checkOfx(page);
     await page.click("#logout");
     await page.waitForSelector("#username");
+    assert.equal(await page.locator("#ofx-rows > li").count(), 0);
     for (const id of ["transaction-list", "account-report-list", "evolution-list", "goal-list", "csv-list"]) {
       assert.equal(await page.locator("#" + id + " > li").count(), 0);
     }
