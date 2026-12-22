@@ -41,6 +41,8 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/", "/index.html", "/app.js", "/styles.css", "/favicon.ico", "/api/csrf").permitAll()
                     .requestMatchers(HttpMethod.GET, "/manifest.webmanifest", "/clara-192.png", "/clara-512.png",
                             "/clara-maskable-512.png").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/clara-worker.js", "/bolso.html", "/bolso.css", "/bolso.js",
+                            "/clara-pocket-store.js").permitAll()
                     .requestMatchers("/login", "/logout").permitAll()
                     .anyRequest().authenticated())
                 .csrf(Customizer.withDefaults())
