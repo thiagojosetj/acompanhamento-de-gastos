@@ -219,6 +219,21 @@
 }
 #pocket-open:not([hidden]) { display: grid; align-items: center; border-radius: 10px; background: #e2f0e5; color: #1f5039; font-weight: 650; }
 #pocket-remove, #pocket-disable { color: #804133; }
+.login-shell { grid-template-columns: minmax(0, 1fr); }
+.login-card, .login-form, .login-form input { min-width: 0; max-width: 100%; }
+.login-form input { font-size: 16px; min-height: 46px; }
+.login-card .brand { margin-bottom: 26px; }
+.login-card .privacy-note { margin-top: 14px; }
+.install-guide { margin-top: 12px; font-size: 14px; line-height: 1.55; color: #465d50; }
+.install-guide summary, .quick-capture { min-height: 46px; padding: 12px 0; font-weight: 700; cursor: pointer; color: #25543b; }
+.install-guide p { margin: 8px 0; }
+.install-guide p:empty { display: none; }
+.quick-capture:not([hidden]) { display: block; text-align: center; margin: 10px 0; border-radius: 8px; background: #e7f2e9; }
+@media (max-width: 420px) {
+  .login-shell { padding: 14px; }
+  .login-card { padding: 24px 20px; }
+  .login-card h1 { font-size: 26px; }
+}
 #panel-nav {
   display: flex;
   flex-wrap: wrap;
