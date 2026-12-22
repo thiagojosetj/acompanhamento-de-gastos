@@ -3291,6 +3291,8 @@ function clearSheet({resetReadOptions = true} = {}) {
   sheetTable = null;
   sheetReadOptions = null;
   byId("sheet-file").value = "";
+  byId("sheet-picker-label").textContent = "Escolher CSV ou TSV";
+  byId("sheet-loaded").textContent = "";
   byId("sheet-mapping").hidden = true;
   byId("sheet-status").textContent = "";
   for (const id of ["sheet-bank", "sheet-source", "sheet-alias"]) byId(id).value = "";
@@ -3357,14 +3359,20 @@ function renderOfxReview(transactions, card, current, message, prepare) {
       select.setAttribute("aria-describedby", amount.id);
       select.add(new Option("Escolha o tipo", ""));
       for (const value of review.choices(row.type, card)) {
-        const text = card && row.type !== "DEBIT"
-          ? "Deixar de fora - crédito ou pagamento de fatura" : review.labels[value];
-        select.add(new Option(text, value));
+        select.add(new Option(review.labels[value], value));
       }
       select.addEventListener("change", () => {
         if (current()) { decisions[index] = select.value; count(); }
       });
-      item.append(label, amount, select);
+      item.append(label, amount);
+      if (card && row.type !== "DEBIT") {
+        const reason = document.createElement("small");
+        reason.id = "ofx-skip-" + index;
+        reason.textContent = "Crédito ou pagamento de fatura. Este item fica fora das compras.";
+        select.setAttribute("aria-describedby", amount.id + " " + reason.id);
+        item.append(reason);
+      }
+      item.append(select);
       return item;
     });
     byId("ofx-rows").replaceChildren(...rows);
@@ -3439,6 +3447,9 @@ byId("sheet-file").addEventListener("change", async () => {
       table.headers.forEach((header, index) => select.add(new Option((index + 1) + " · " + header, String(index))));
     }
     byId("sheet-mapping").hidden = false;
+    byId("sheet-picker-label").textContent = "Trocar planilha";
+    byId("sheet-loaded").textContent = "Planilha lida no aparelho · " + table.rows.length +
+      (table.rows.length === 1 ? " movimento" : " movimentos");
     message.textContent = describeSheetOptions(options) + (options.skipLines === 1 ? " ignorada" : " ignoradas") + " · " + table.rows.length +
       " movimento(s) para conferir. Escolha explicitamente o banco, a origem e cada coluna.";
   } catch (error) { if (current()) message.textContent = sheetError(error); }

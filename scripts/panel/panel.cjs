@@ -809,6 +809,8 @@ async function checkOfx(page) {
     await expectText(page, "#ofx-amount-1", "+ R$ 10,00");
     await page.selectOption("#ofx-kind-0", "CARD_PURCHASE");
     await page.selectOption("#ofx-kind-1", "SKIP");
+    await expectText(page, "#ofx-skip-1", "fora das compras");
+    assert.equal(await page.locator("#ofx-kind-1 option:checked").textContent(), "Deixar de fora");
     assert.ok(await page.isDisabled("#ofx-prepare"));
     await page.selectOption("#ofx-kind-2", "SKIP");
     await expectText(page, "#ofx-count", "No lote: 1");
@@ -845,6 +847,8 @@ async function checkBankSheets(page) {
   await page.selectOption("#sheet-skip-lines", "2");
   await page.setInputFiles("#sheet-file", legacy);
   await expectText(page, "#sheet-status", "2 linhas iniciais ignoradas");
+  await expectText(page, "#sheet-loaded", "1 movimento");
+  await expectText(page, "#sheet-picker-label", "Trocar planilha");
   await page.selectOption("#sheet-bank", "btg");
   await page.selectOption("#sheet-source", "account");
   await page.fill("#sheet-alias", "apelido-teste");
@@ -856,6 +860,8 @@ async function checkBankSheets(page) {
   await expectText(page, "#ofx-rows", "Café de teste");
   await checkWidth(page);
   await page.selectOption("#sheet-skip-lines", "1");
+  assert.equal(await page.textContent("#sheet-loaded"), "");
+  await expectText(page, "#sheet-picker-label", "Escolher CSV ou TSV");
   assert.ok(await page.isHidden("#ofx-actions"));
   assert.ok(await page.isHidden("#sheet-mapping"));
   await page.click("#sheet-clear");
