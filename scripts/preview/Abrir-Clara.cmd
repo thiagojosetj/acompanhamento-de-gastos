@@ -3,6 +3,11 @@ setlocal
 cd /d "%~dp0" || exit /b 1
 set "NO_BROWSER="
 if "%~1"=="" goto findjdk
+if "%~1"=="--pluggy-sandbox" (
+    if not "%~2"=="" goto usage
+    set "NO_BROWSER=--pluggy-sandbox"
+    goto findjdk
+)
 if "%~1"=="--android-usb" (
     if not "%~2"=="" goto usage
     set "NO_BROWSER=--android-usb"
@@ -44,5 +49,5 @@ if not exist "%JDK%\release" exit /b 1
 "%SystemRoot%\System32\findstr.exe" /R /C:"^JAVA_VERSION=.21\." /C:"^JAVA_VERSION=.21.$" "%JDK%\release" >nul
 exit /b %ERRORLEVEL%
 :usage
-echo Opcoes disponiveis: --no-browser ou --android-usb
+echo Opcoes disponiveis: --no-browser, --android-usb ou --pluggy-sandbox
 exit /b 1

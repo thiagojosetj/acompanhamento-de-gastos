@@ -12,10 +12,14 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -57,15 +61,67 @@ class ClaraPreview {
         if (failed || preview.cleanupFailed) System.exit(1);
     }
 
+    static final class SandboxSettings {
+        private final String item, id, secret;
+        private SandboxSettings(String item, String id, String secret) {
+            this.item = item;
+            this.id = id;
+            this.secret = secret;
+        }
+        @Override public String toString() { return "SandboxSettings[redacted]"; }
+    }
+
+    static SandboxSettings sandboxSettings(String item, String id, String secret) {
+        if (!item.matches("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+                || !id.matches("[a-zA-Z0-9._~+/=-]{1,512}")
+                || !secret.matches("[a-zA-Z0-9._~+/=-]{1,512}")) throw new IllegalArgumentException();
+        return new SandboxSettings(UUID.fromString(item).toString(), id, secret);
+    }
+
+    private static String readField(Function<String, char[]> read, String prompt) {
+        var value = read.apply(prompt);
+        if (value == null) throw new IllegalArgumentException();
+        try {
+            if (value.length == 0 || value.length > 512) throw new IllegalArgumentException();
+            return new String(value);
+        } finally {
+            Arrays.fill(value, '\0');
+        }
+    }
+
+    static SandboxSettings readSettings(Function<String, char[]> read) {
+        return sandboxSettings(readField(read, "Item ID ficticio: "), readField(read, "Client ID: "),
+                readField(read, "Client secret: "));
+    }
+
+    private static SandboxSettings promptSandbox() {
+        var console = System.console();
+        if (console == null) throw new IllegalStateException();
+        console.printf("Use uma aplicacao Pluggy isolada, so com itens ficticios.%n");
+        console.printf("Nunca digite senha de banco ou chave de producao. As entradas ficam ocultas.%n");
+        console.printf("A consulta no painel envia pedidos ao provedor. Revogar na Clara encerra so a leitura local.%n");
+        if (!"TESTE".equals(console.readLine("Para continuar, digite TESTE: "))) throw new IllegalArgumentException();
+        return readSettings(console::readPassword);
+    }
+
+    static Map<String, String> bankEnvironment(String owner, SandboxSettings settings) {
+        if (settings == null) return Map.of("CLARA_SANDBOX_ENABLED", "true", "CLARA_SANDBOX_OWNER", owner,
+                "SPRING_PROFILES_ACTIVE", "sandbox-demo");
+        return Map.of("CLARA_SANDBOX_ENABLED", "true", "CLARA_SANDBOX_OWNER", owner,
+                "CLARA_SANDBOX_ITEM_ID", settings.item, "CLARA_SANDBOX_CLIENT_ID", settings.id,
+                "CLARA_SANDBOX_CLIENT_SECRET", settings.secret);
+    }
+
     private void run(String[] args) throws Exception {
         boolean android = args.length == 1 && args[0].equals("--android-usb");
+        boolean sandbox = args.length == 1 && args[0].equals("--pluggy-sandbox");
         boolean noBrowser = android || args.length == 1 && args[0].equals("--no-browser");
-        if (args.length != 0 && !noBrowser) throw new IllegalArgumentException();
+        if (args.length != 0 && !noBrowser && !sandbox) throw new IllegalArgumentException();
         if (!System.getProperty("os.name").startsWith("Windows") || Runtime.version().feature() != 21) {
             throw new IllegalStateException("Windows e JDK 21 necessarios");
         }
         System.out.println("CLARA | PREVIA DESCARTAVEL");
-        System.out.println("Use exclusivamente dados ficticios. Nenhum dado sera conservado.");
+        System.out.println("Use exclusivamente dados ficticios. O diario desta previa e temporario.");
         System.out.println("Feche a previa com Enter nesta janela para encerrar e apagar os dados.");
         var root = Path.of("").toRealPath();
         required(root, "ClaraPreview.java");
@@ -82,6 +138,9 @@ class ClaraPreview {
         var dbPassword = token(32);
         var username = "previa-" + token(8);
         var password = token(24);
+        stage = "confirmacao do sandbox em terminal interativo";
+        var settings = sandbox ? promptSandbox() : null;
+        stage = "preparacao da previa";
         int dbPort = freePort();
         synchronized (this) {
             ensureOpen();
@@ -134,11 +193,11 @@ class ClaraPreview {
         dbStarted.get(45, TimeUnit.SECONDS);
         stage = "inicializacao da Clara";
         var appStarted = new CompletableFuture<String>();
-        var env = Map.of("DB_URL", "jdbc:postgresql://127.0.0.1:" + dbPort + "/postgres",
+        var env = new HashMap<>(Map.of("DB_URL", "jdbc:postgresql://127.0.0.1:" + dbPort + "/postgres",
                 "DB_USERNAME", dbUser, "DB_PASSWORD", dbPassword,
-                "APP_USERNAME", username, "APP_PASSWORD", password,
-                "SPRING_PROFILES_ACTIVE", "sandbox-demo",
-                "CLARA_SANDBOX_ENABLED", "true", "CLARA_SANDBOX_OWNER", username);
+                "APP_USERNAME", username, "APP_PASSWORD", password));
+        env.putAll(bankEnvironment(username, settings));
+        settings = null;
         System.out.println("Iniciando Clara...");
         synchronized (this) {
             ensureOpen();
@@ -146,6 +205,7 @@ class ClaraPreview {
                     "-Djava.io.tmpdir=" + temporary, "-jar", app.toString(),
                     "--server.address=127.0.0.1", "--server.port=0",
                     "--spring.config.location=classpath:/application.properties"), env, appStarted, APP_READY);
+            env.clear();
         }
         int port = Integer.parseInt(appStarted.get(120, TimeUnit.SECONDS));
         var url = URI.create("http://127.0.0.1:" + port + "/");
