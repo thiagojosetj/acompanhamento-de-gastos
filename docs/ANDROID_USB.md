@@ -14,6 +14,15 @@ O script verifica o serviço local e uma API sem autenticação antes de criar o
 
 Se a criação do vínculo perder a resposta ou retornar erro depois de enviar o comando, o resultado pode ser inconclusivo. O iniciador encerra com aviso e não remove automaticamente nenhum vínculo. Mantenha o aparelho conectado e confira a lista antes de tentar novamente. Se a remoção também não puder ser confirmada, o iniciador encerra com falha e orienta a mesma conferência.
 
+## Conexão manual com as ferramentas oficiais
+
+Se o iniciador não estiver disponível, o [encaminhamento reverso do Android](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server) também funciona diretamente pelo ADB. Use um computador de confiança, a Clara já aberta e apenas um Android autorizado. Não altere a política de execução.
+
+1. No terminal da pasta oficial `platform-tools`, execute `.\adb.exe devices -l`. Pare se houver mais de um aparelho, se o aparelho não for o esperado ou se o estado não for `device`.
+2. Confira `.\adb.exe -d get-serialno` e `.\adb.exe -d reverse --list`. Se a porta 18181 já estiver encaminhada, pare. Guarde o número de série apenas localmente.
+3. Execute `.\adb.exe -d reverse --no-rebind tcp:18181 tcp:18181`. Só continue se o comando concluir com êxito. Abra `http://localhost:18181/` no Chrome do Android.
+4. Ao terminar, saia do diário no aparelho. Confira novamente o número de série e a lista. Remova o vínculo criado por você conforme a próxima seção. Desative a depuração USB e desconecte o cabo.
+
 ## Vínculo preservado
 
 Confira primeiro `adb -d get-serialno` e `adb -d reverse --list`. Somente se confirmar que o aparelho é o mesmo e que o vínculo pertence a esta sessão, execute `adb -s SERIAL reverse --remove tcp:18181`. Substitua `SERIAL` pelo número conferido. Não use `--remove-all` e não encerre o servidor ADB para resolver esse aviso.
