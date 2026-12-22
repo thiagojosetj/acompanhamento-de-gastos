@@ -17,6 +17,9 @@
 .add-panel select, .add-panel textarea { max-width: 100%; }
 .add-panel code { overflow-wrap: anywhere; }
 #csv-file { display: block; width: 100%; min-width: 0; max-width: 100%; margin: 6px 0 12px; font-size: 13px; }
+#csv-warning-choice { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 8px 0; }
+#csv-warning-accept { width: 20px; height: 20px; flex: none; }
+#csv-list button { display: block; min-height: 44px; max-width: 100%; white-space: normal; }
 .transactions-panel { container-type: inline-size; }
 .transaction-item { grid-template-columns: 38px minmax(0, 1fr) auto auto auto; }
 .transaction-item > div { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }

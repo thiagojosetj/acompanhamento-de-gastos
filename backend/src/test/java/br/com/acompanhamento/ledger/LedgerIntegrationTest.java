@@ -1019,6 +1019,45 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void csvPossibleDuplicatesAreAdvisoryOwnerScopedAndUseCurrentActiveValues() throws Exception {
+        var date = LocalDate.of(2026, 1, 15);
+        UUID manual = ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, date, "Synthetic manual", 101, Transaction.Kind.EXPENSE);
+        UUID deleted = ledger.insert(UUID.randomUUID(), UUID.randomUUID(), alice, date, "Synthetic deleted", 102, Transaction.Kind.EXPENSE);
+        ledger.delete(deleted, alice);
+        ledger.insert(UUID.randomUUID(), UUID.randomUUID(), bob, date, "Synthetic other owner", 103, Transaction.Kind.EXPENSE);
+        String header = "id,date,description,amount_minor,kind\n";
+        var imported = ManualCsv.parse(header + "old,2026-01-15,Synthetic imported,104,EXPENSE");
+        manualCsvService.apply(alice, UUID.randomUUID(), "old-digest", imported);
+        String csv = header + String.join("\n",
+                "a,2026-01-15,Other description,101,EXPENSE",
+                "b,2026-01-15,Synthetic,102,EXPENSE",
+                "c,2026-01-15,Synthetic,103,EXPENSE",
+                "d,2026-01-15,Synthetic,104,EXPENSE",
+                "e,2026-01-16,Synthetic,101,EXPENSE",
+                "f,2026-01-15,Synthetic,101,INCOME",
+                "g,2026-01-15,Synthetic first,105,CARD_PURCHASE",
+                "h,2026-01-15,Synthetic second,105,CARD_PURCHASE",
+                "old,2026-01-15,Synthetic imported,104,EXPENSE");
+        var rows = ManualCsv.parse(csv);
+        var preview = manualCsvService.preview(alice, rows);
+        assertEquals(java.util.List.of(true, false, false, true, false, false, true, true, false),
+                preview.stream().map(ManualCsvService.Preview::possibleDuplicate).toList());
+        assertEquals("REPEATED", preview.getLast().state());
+        assertEquals(false, manualCsvService.preview(bob, rows).getFirst().possibleDuplicate());
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv")
+                .content(header + "a,2026-01-15,Other description,101,EXPENSE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].possibleDuplicate").value(true))
+                .andExpect(jsonPath("$[0].description").value("Other description"))
+                .andExpect(jsonPath("$[0]", org.hamcrest.Matchers.aMapWithSize(7)));
+        org.junit.jupiter.api.Assertions.assertTrue(ledger.update(manual, alice, 0, date, "Edited synthetic", 106, Transaction.Kind.EXPENSE));
+        assertEquals(false, manualCsvService.preview(alice, rows).getFirst().possibleDuplicate());
+        manualCsvService.apply(alice, UUID.randomUUID(), "new-digest", rows);
+        assertEquals(9L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
+        var repeated = manualCsvService.preview(alice, rows);
+        assertEquals(true, repeated.stream().allMatch(row -> "REPEATED".equals(row.state()) && !row.possibleDuplicate()));
+    }
+
+    @Test
     void csvBatchIsAtomicIdempotentOwnerScopedAndCancelable() throws Exception {
         String csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE\nb,2026-01-02,Synthetic,123,EXPENSE\n";
         UUID op = UUID.randomUUID();

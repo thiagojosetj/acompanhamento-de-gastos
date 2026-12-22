@@ -3386,6 +3386,8 @@ function clearCsvPreview(message) {
   csvPreview = null;
   csvPreviewVersion++;
   byId("csv-list").replaceChildren();
+  byId("csv-warning-choice").hidden = true;
+  byId("csv-warning-accept").checked = false;
   byId("csv-apply").disabled = true;
   byId("csv-message").textContent = message;
 }
@@ -3439,6 +3441,7 @@ function matchesCsvPreview(rows, body) {
   const ids = new Set();
   return rows.every((row, index) => {
     if (!row || !["NEW", "REPEATED", "CONFLICT"].includes(row.state)
+        || typeof row.possibleDuplicate !== "boolean" || (row.possibleDuplicate && row.state !== "NEW")
         || typeof row.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(row.id) || ids.has(row.id)
         || typeof row.date !== "string" || !validBalanceDate(row.date)
         || typeof row.description !== "string" || !row.description || row.description.length > 120 || /[,"]/.test(row.description)
@@ -3511,21 +3514,53 @@ byId("csv-preview").addEventListener("click", async () => {
     if (ledgerRefreshRequired || ledgerExternalResolved || pending !== localStorage.getItem(key)) {
       throw new Error("A operação mudou. Atualize o mês e confira uma nova prévia.");
     }
-    const items = rows.map(row => {
+    const items = rows.map((row, index) => {
       const item = document.createElement("li");
       const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
       item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
+      if (row.possibleDuplicate) {
+        item.textContent += " · Possível duplicata";
+        if (!pending) {
+          const remove = document.createElement("button");
+          remove.textContent = "Retirar do CSV";
+          remove.type = "button";
+          remove.className = "text-button";
+          remove.setAttribute("aria-label", "Retirar do CSV: " + row.id);
+          remove.addEventListener("click", () => {
+            if (!current() || ledgerHasPendingOperation() || byId("csv-preview").disabled || ledgerRefreshRequired || ledgerExternalResolved) return;
+            const lines = body.split("\n");
+            lines.splice(index + 1, 1);
+            byId("csv-input").value = lines.join("\n");
+            cancelCsvFileRead();
+            clearCsvPreview("Linha retirada do CSV. Confira uma nova prévia antes de importar.");
+            byId("csv-input").focus();
+          });
+          item.append(remove);
+        }
+      }
       return item;
     });
     byId("csv-list").replaceChildren(...items);
     if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
     if (!canConfirm) { byId("csv-message").textContent = "Há uma operação pendente. Atualize o mês ou retome o conteúdo original antes de importar."; return; }
-    csvPreview = {body, pending}; byId("csv-apply").disabled = false;
-    byId("csv-message").textContent = "Confira todas as linhas. A confirmação revalida IDs e não identifica duplicatas fora das importações com o mesmo ID.";
+    const duplicates = rows.some(row => row.possibleDuplicate);
+    const requiresAcknowledgement = duplicates && !pending;
+    csvPreview = {body, pending, requiresAcknowledgement};
+    byId("csv-warning-choice").hidden = !requiresAcknowledgement;
+    byId("csv-apply").disabled = requiresAcknowledgement;
+    byId("csv-message").textContent = duplicates
+      ? pending ? "Retome o mesmo lote já enviado. As possíveis duplicatas são avisos; os IDs serão revalidados."
+        : "Confira as possíveis duplicatas: data, valor e tipo coincidem com outro lançamento. Retire linhas ou autorize manter todas."
+      : "Confira todas as linhas. A confirmação revalida IDs. A prévia pode indicar possíveis duplicatas por data, valor e tipo.";
   } catch (error) { if (current()) byId("csv-message").textContent = error.message || "Prévia indisponível."; }
 });
+byId("csv-warning-accept").addEventListener("change", () => {
+  if (!csvPreview?.requiresAcknowledgement || csvPreview.body !== byId("csv-input").value) return;
+  byId("csv-apply").disabled = !byId("csv-warning-accept").checked;
+});
 byId("csv-apply").addEventListener("click", async () => {
-  if (!csvPreview || csvPreview.body !== byId("csv-input").value) return;
+  if (!csvPreview || csvPreview.body !== byId("csv-input").value || byId("csv-apply").disabled
+      || (csvPreview.requiresAcknowledgement && !byId("csv-warning-accept").checked)) return;
   const {body, pending} = csvPreview;
   clearCsvPreview("Confirmando importação…");
   const session = sessionVersion, version = csvPreviewVersion, attempt = csvAttemptVersion;
