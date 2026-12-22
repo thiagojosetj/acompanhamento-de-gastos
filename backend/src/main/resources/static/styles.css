@@ -328,14 +328,24 @@
   color: #245239; background: #edf5ef; border: 1px solid #b3cdbb; font-weight: 650;
 }
 .ofx-picker:focus-within { outline: 3px solid #346747; outline-offset: 3px; }
-.ofx-picker #ofx-file { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
-#ofx-help, #ofx-message, #ofx-count, .sheet-panel { margin: 16px 0; border: 1px solid #dbe5de; border-radius: 12px; padding: 12px; }
+.ofx-picker :is(#ofx-file, #sheet-file) { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.sheet-panel { font-size: 15px; margin: 16px 0; border: 1px solid #dbe5de; border-radius: 12px; padding: 12px; }
 .sheet-panel summary { cursor: pointer; font-weight: 700; color: #285c44; min-height: 44px; padding: 10px 0; }
 .sheet-panel p { margin: 8px 0; line-height: 1.5; }
 .sheet-panel label { display: block; font-weight: 650; margin: 12px 0 4px; }
 .sheet-panel :is(input, select) { width: 100%; min-width: 0; min-height: 44px; font: inherit; }
 .sheet-panel button { min-height: 44px; margin-top: 8px; }
-.ofx-progress { font-size: 14px; line-height: 1.5; }
+.sheet-panel .ofx-picker { display: flex; }
+.sheet-panel select, #sheet-alias {
+  display: block; box-sizing: border-box; border: 1px solid #b7cbbd; border-radius: 8px;
+  padding: 8px; color: #243e31; background: white; font-size: 16px;
+}
+.sheet-panel .sheet-check, #sheet-loaded:not(:empty) { padding: 10px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
+.sheet-panel .sheet-check { background: #f7f5eb; color: #574720; margin: 14px 0 6px; }
+#sheet-loaded:not(:empty) { color: #205037; background: #edf5ef; font-weight: 650; }
+#sheet-review { width: 100%; justify-content: center; white-space: normal; height: auto; }
+#sheet-loaded:empty, #sheet-status:empty, #ofx-message:empty { margin: 0; padding: 0; min-height: 0; }
+#ofx-help, #ofx-message, #ofx-count, .ofx-progress { font-size: 14px; line-height: 1.5; }
 #ofx-message { color: #374f42; }
 .ofx-progress { margin-top: 18px; color: #25543b; font-weight: 650; }
 .ofx-progress progress { display: block; width: 100%; height: 12px; accent-color: #356d52; }
