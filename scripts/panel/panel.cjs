@@ -200,6 +200,16 @@ async function checkMobileNavigation(page) {
   try {
     const nav = page.locator("#mobile-nav");
     await nav.waitFor({state:"visible"});
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({width, height: 740});
+      await page.evaluate(() => window.scrollTo({top:0, behavior:"instant"}));
+      const bar = await nav.boundingBox();
+      for (const id of ["expenses", "income", "month", "entry-shortcut"]) {
+        const box = await page.locator("#" + id).boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height < bar.y, id + " must be visible on first screen");
+      }
+      await checkWidth(page);
+    }
     assert.equal(await nav.locator("a").count(), 5);
     await nav.locator('[data-mobile-destination="mais"]').click();
     assert.equal(await page.locator("#more-sections").evaluate(el => el.open), true);
