@@ -297,7 +297,13 @@
 }
 .ofx-picker:focus-within { outline: 3px solid #346747; outline-offset: 3px; }
 .ofx-picker #ofx-file { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
-#ofx-help, #ofx-message, #ofx-count, .ofx-progress { font-size: 14px; line-height: 1.5; }
+#ofx-help, #ofx-message, #ofx-count, .sheet-panel { margin: 16px 0; border: 1px solid #dbe5de; border-radius: 12px; padding: 12px; }
+.sheet-panel summary { cursor: pointer; font-weight: 700; color: #285c44; min-height: 44px; padding: 10px 0; }
+.sheet-panel p { margin: 8px 0; line-height: 1.5; }
+.sheet-panel label { display: block; font-weight: 650; margin: 12px 0 4px; }
+.sheet-panel :is(input, select) { width: 100%; min-width: 0; min-height: 44px; font: inherit; }
+.sheet-panel button { min-height: 44px; margin-top: 8px; }
+.ofx-progress { font-size: 14px; line-height: 1.5; }
 #ofx-message { color: #374f42; }
 .ofx-progress { margin-top: 18px; color: #25543b; font-weight: 650; }
 .ofx-progress progress { display: block; width: 100%; height: 12px; accent-color: #356d52; }

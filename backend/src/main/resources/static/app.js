@@ -23,6 +23,9 @@ const evolutionShortcuts = [3, 6, 12];
 let authenticated = false;
 let ledgerOwnerToken = null;
 let ofxVersion = 0;
+let sheetVersion = 0;
+let sheetTable = null;
+let sheetReviewValues = null;
 let ledgerExternalResolved = null;
 let pendingLedgerForm = null;
 let ledgerRefreshRequired = false;
@@ -3257,7 +3260,19 @@ let csvAttemptVersion = 0;
 let csvFileVersion = 0;
 let csvFileReading = false;
 
-function clearOfx() {
+function clearSheet() {
+  sheetVersion++;
+  sheetTable = null;
+  byId("sheet-file").value = "";
+  byId("sheet-mapping").hidden = true;
+  byId("sheet-status").textContent = "";
+  for (const id of ["sheet-bank", "sheet-source", "sheet-alias"]) byId(id).value = "";
+  for (const id of ["sheet-date", "sheet-description", "sheet-amount", "sheet-id"]) byId(id).replaceChildren();
+}
+
+function clearOfx({keepSheet = false} = {}) {
+  if (!keepSheet) clearSheet();
+  sheetReviewValues = null;
   ofxVersion++;
   byId("ofx-file").value = "";
   byId("ofx-rows").replaceChildren();
@@ -3273,25 +3288,7 @@ function clearOfx() {
   byId("ofx-prepare").onclick = null;
 }
 
-byId("ofx-clear").addEventListener("click", () => { clearOfx(); byId("ofx-file").focus(); });
-byId("ofx-file").addEventListener("change", async () => {
-  const picker = byId("ofx-file"), file = picker.files[0];
-  picker.value = "";
-  if (!file) return;
-  if (!byId("ofx-actions").hidden && !window.confirm("Descartar a leitura atual para abrir outro extrato?")) return;
-  clearOfx();
-  const session = sessionVersion, owner = ledgerOwnerToken, version = ofxVersion;
-  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === ofxVersion;
-  const message = byId("ofx-message"), prepare = byId("ofx-prepare");
-  if (!owner) { message.textContent = "Atualize o mês para confirmar sua sessão."; return; }
-  if (!file.size || file.size > 65536) { message.textContent = "Escolha um arquivo não vazio de até 64 KiB."; return; }
-  message.textContent = "Lendo o extrato neste aparelho…";
-  try {
-    const [bytes] = await Promise.all([file.arrayBuffer(), import("/ofx.js"), import("/ofx-review.js")]);
-    if (!current()) return;
-    const {transactions, accountType} = await globalThis.ClaraOfx.parse(bytes);
-    const card = accountType === "CREDIT_CARD";
-    if (!current()) return;
+function renderOfxReview(transactions, card, current, message, prepare) {
     const review = globalThis.ClaraOfxReview;
     const decisions = transactions.map(() => "");
     const next = byId("ofx-next"), progress = byId("ofx-progress");
@@ -3360,6 +3357,125 @@ byId("ofx-file").addEventListener("change", async () => {
       byId("csv-message").textContent = "Lote preparado. Conferir prévia envia ao diário local as linhas abaixo. Só a confirmação grava.";
       byId("csv-heading").focus();
     };
+}
+
+const sheetErrors = {
+  FORMAT: "Confira o formato, o cabeçalho e o limite de 200 linhas.",
+  ENCODING: "Use um arquivo CSV ou TSV em UTF-8.",
+  DATE: "Confira as datas no formato dia/mês/ano ou AAAA-MM-DD.",
+  FITID: "Confira os identificadores e o apelido estável.",
+  AMOUNT: "Confira os valores em reais e o sinal das compras.",
+  DESCRIPTION: "Confira as descrições de até 120 caracteres sem aspas ou vírgulas.",
+  CRYPTO: "Use o endereço local ou HTTPS privado.",
+  MAPPING: "Escolha o banco, a origem e as colunas correspondentes."
+};
+function sheetError(error) {
+  return Object.hasOwn(sheetErrors, error?.code) ? sheetErrors[error.code] : "Não foi possível ler a planilha. Confira o formato e o mapeamento.";
+}
+byId("sheet-clear").addEventListener("click", () => {
+  if ((sheetTable || !byId("ofx-actions").hidden) && !window.confirm("Descartar a planilha e a revisão atual?")) return;
+  clearOfx();
+  byId("sheet-file").focus();
+});
+byId("sheet-file").addEventListener("change", async () => {
+  const picker = byId("sheet-file"), file = picker.files[0];
+  picker.value = "";
+  if (!file) return;
+  if ((sheetTable || !byId("ofx-actions").hidden) && !window.confirm("Descartar a leitura atual para abrir outra planilha?")) return;
+  clearOfx();
+  const session = sessionVersion, owner = ledgerOwnerToken, version = sheetVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === sheetVersion;
+  const message = byId("sheet-status");
+  if (!owner) { message.textContent = "Atualize o mês para confirmar sua sessão."; return; }
+  if (!file.size || file.size > 65536) { message.textContent = "Escolha um arquivo não vazio de até 64 KiB."; return; }
+  message.textContent = "Lendo a planilha neste aparelho…";
+  try {
+    const [bytes] = await Promise.all([file.arrayBuffer(), import("/bank-sheet.js")]);
+    if (!current()) return;
+    const table = globalThis.ClaraSheet.read(bytes);
+    if (!current()) return;
+    sheetTable = table;
+    for (const id of ["sheet-date", "sheet-description", "sheet-amount", "sheet-id"]) {
+      const select = byId(id);
+      select.replaceChildren(new Option("Escolha a coluna", ""));
+      if (id === "sheet-id") select.add(new Option("Sem identificador", "-1"));
+      table.headers.forEach((header, index) => select.add(new Option((index + 1) + " · " + header, String(index))));
+    }
+    byId("sheet-mapping").hidden = false;
+    message.textContent = "Escolha explicitamente o banco, a origem e cada coluna.";
+  } catch (error) { if (current()) message.textContent = sheetError(error); }
+});
+const sheetFields = ["sheet-bank", "sheet-source", "sheet-alias", "sheet-date", "sheet-description", "sheet-amount", "sheet-id"];
+for (const id of sheetFields) {
+  const changed = () => {
+    if (!sheetTable) return;
+    if (sheetReviewValues && !byId("ofx-actions").hidden) {
+      if (sheetFields.every(field => byId(field).value === sheetReviewValues[field])) return;
+      if (!window.confirm("Alterar o mapeamento e descartar as escolhas da revisão?")) {
+        for (const field of sheetFields) byId(field).value = sheetReviewValues[field];
+        return;
+      }
+    }
+    sheetVersion++;
+    clearOfx({keepSheet: true});
+    byId("sheet-status").textContent = "Mapeamento alterado. Abra uma nova revisão para conferir.";
+  };
+  byId(id).addEventListener("input", changed);
+  byId(id).addEventListener("change", changed);
+}
+byId("sheet-review").addEventListener("click", async () => {
+  if (!sheetTable) return;
+  const table = sheetTable, owner = ledgerOwnerToken, session = sessionVersion;
+  const value = id => byId(id).value;
+  const bank = value("sheet-bank"), source = value("sheet-source"), alias = value("sheet-alias");
+  const columns = ["sheet-date", "sheet-description", "sheet-amount", "sheet-id"].map(value);
+  const message = byId("sheet-status");
+  if (!owner || !["btg", "rico", "xp"].includes(bank) || !["account", "card-negative", "card-positive"].includes(source)
+      || !/^[A-Za-z0-9_-]{1,32}$/.test(alias) || columns.some(v => !/^-?\d+$/.test(v))
+      || columns.slice(0, 3).some(v => Number(v) < 0 || Number(v) >= table.headers.length)
+      || Number(columns[3]) < -1 || Number(columns[3]) >= table.headers.length
+      || new Set(columns.filter(v => v !== "-1")).size !== columns.filter(v => v !== "-1").length) {
+    message.textContent = sheetErrors.MAPPING; return;
+  }
+  if (!byId("ofx-actions").hidden && !window.confirm("Substituir a revisão atual?")) return;
+  clearOfx({keepSheet: true});
+  const version = ++sheetVersion, reviewVersion = ofxVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken
+    && version === sheetVersion && reviewVersion === ofxVersion;
+  message.textContent = "Preparando revisão local…";
+  try {
+    await Promise.all([import("/bank-sheet.js"), import("/ofx-review.js")]);
+    if (!current()) return;
+    const [date, description, amount, id] = columns.map(Number);
+    const result = await globalThis.ClaraSheet.parse(table, {bank, source, alias, date, description, amount, id});
+    if (!current()) return;
+    renderOfxReview(result.transactions, result.accountType === "CREDIT_CARD", current,
+      byId("ofx-message"), byId("ofx-prepare"));
+    sheetReviewValues = Object.fromEntries(sheetFields.map(field => [field, value(field)]));
+    message.textContent = "Revise cada movimento abaixo antes de preparar o lote.";
+    byId("ofx-actions").scrollIntoView({block: "start"});
+  } catch (error) { if (current()) message.textContent = sheetError(error); }
+});
+byId("ofx-clear").addEventListener("click", () => { clearOfx(); byId("ofx-file").focus(); });
+byId("ofx-file").addEventListener("change", async () => {
+  const picker = byId("ofx-file"), file = picker.files[0];
+  picker.value = "";
+  if (!file) return;
+  if ((!byId("ofx-actions").hidden || sheetTable) && !window.confirm("Descartar a leitura atual para abrir outro extrato?")) return;
+  clearOfx();
+  const session = sessionVersion, owner = ledgerOwnerToken, version = ofxVersion;
+  const current = () => session === sessionVersion && owner === ledgerOwnerToken && version === ofxVersion;
+  const message = byId("ofx-message"), prepare = byId("ofx-prepare");
+  if (!owner) { message.textContent = "Atualize o mês para confirmar sua sessão."; return; }
+  if (!file.size || file.size > 65536) { message.textContent = "Escolha um arquivo não vazio de até 64 KiB."; return; }
+  message.textContent = "Lendo o extrato neste aparelho…";
+  try {
+    const [bytes] = await Promise.all([file.arrayBuffer(), import("/ofx.js"), import("/ofx-review.js")]);
+    if (!current()) return;
+    const {transactions, accountType} = await globalThis.ClaraOfx.parse(bytes);
+    const card = accountType === "CREDIT_CARD";
+    if (!current()) return;
+    renderOfxReview(transactions, card, current, message, prepare);
   } catch (error) {
     if (!current()) return;
     const errors = {
