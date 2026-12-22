@@ -155,6 +155,7 @@ async function checkSandbox(page) {
   try {
     await page.click("#sandbox-query");
     await expectText(page, "#sandbox-message", "Consulta indisponível");
+    await expectText(page, "#sandbox-message", "Verifique a autorização");
     assert.ok(await page.isVisible("#sandbox-revoke"));
     assert.equal(await page.textContent("#sandbox-results"), "");
   } finally {
@@ -165,6 +166,15 @@ async function checkSandbox(page) {
   assert.equal(await page.textContent("#sandbox-results"), "");
   assert.ok(await page.isHidden("#sandbox-query"));
   await page.click("#sandbox-consent");
+  await page.route("**/api/sandbox/query", route => route.fulfill({status: 403}));
+  try {
+    await page.click("#sandbox-query");
+    await expectText(page, "#sandbox-message", "Leitura não autorizada");
+    assert.ok(await page.isHidden("#sandbox-query"));
+  } finally {
+    await page.unroute("**/api/sandbox/query");
+  }
+  await page.click("#sandbox-status");
   await page.click("#sandbox-query");
   await expectText(page, "#sandbox-results", "47,50");
   const other = await page.context().newPage();

@@ -421,6 +421,9 @@ async function bankAction(action) {
       : await send("/api/sandbox/" + (revoke ? "consent" : action), revoke ? "DELETE" : "POST");
     if (!current()) return;
     if (response.status === 401) return showLogin();
+    if (response.status === 403 && query) {
+      return resetSandbox("Leitura não autorizada. Verifique a disponibilidade antes de consultar de novo.");
+    }
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (!current()) return;
@@ -449,8 +452,8 @@ async function bankAction(action) {
     message.textContent = "Leitura permitida até " + new Date(bankUntil).toLocaleTimeString("pt-BR") + ".";
   } catch {
     if (current() && query && bankUntil > Date.now()) {
-      message.textContent = "Consulta indisponível. A leitura continua autorizada até " +
-        new Date(bankUntil).toLocaleTimeString("pt-BR") + ". Você pode revogar ou tentar novamente.";
+      message.textContent = "Consulta indisponível. O prazo informado antes da falha terminava às " +
+        new Date(bankUntil).toLocaleTimeString("pt-BR") + ". Verifique a autorização, revogue ou tente novamente.";
     } else if (current()) resetSandbox(revoke ? "Revogação não confirmada. Verifique novamente ou encerre a sessão."
       : "A consulta não foi concluída. Verifique a disponibilidade ou encerre a sessão para cancelar o acesso.");
   } finally {
