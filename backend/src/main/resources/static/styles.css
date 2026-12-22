@@ -276,3 +276,23 @@
 .report-controls,.refund-controls{display:grid;gap:8px;margin-top:16px;max-width:100%}.report-controls label,.refund-controls label{font-size:12px;font-weight:700;color:#4c5d52}.report-controls input,.refund-controls input,.refund-controls select{width:100%;min-width:0;max-width:100%;border:1px solid #e0e8e0;border-radius:8px;padding:10px;background:#fff;color:#34463a}.refund-controls small{color:var(--secondary-text);font-size:12px}.refund-controls button,.report-controls button{justify-self:start;max-width:100%}
 
 .ofx-rows{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}.ofx-rows li{display:grid;min-width:0;gap:7px;padding:12px;border:1px solid #dbe6de;border-radius:12px;background:#f6f9f6;overflow-wrap:anywhere}.ofx-rows select,#ofx-file{width:100%;min-width:0;max-width:100%;font-size:16px}.ofx-rows strong{color:#28543e;font-variant-numeric:tabular-nums}#ofx-actions button{max-width:100%;white-space:normal;height:auto;min-height:44px}
+.ofx-picker {
+  display: flex; position: relative; justify-content: center; align-items: center;
+  min-height: 48px; overflow: hidden; margin: 14px 0 8px; border-radius: 10px;
+  color: #245239; background: #edf5ef; border: 1px solid #b3cdbb; font-weight: 650;
+}
+.ofx-picker:focus-within { outline: 3px solid #346747; outline-offset: 3px; }
+.ofx-picker #ofx-file { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+#ofx-help, #ofx-message, #ofx-count, .ofx-progress { font-size: 14px; line-height: 1.5; }
+#ofx-message { color: #374f42; }
+.ofx-progress { margin-top: 18px; color: #25543b; font-weight: 650; }
+.ofx-progress progress { display: block; width: 100%; height: 12px; accent-color: #356d52; }
+.ofx-rows label { font-weight: 600; }
+.ofx-rows label small { display: block; font-size: 13px; font-weight: 400; color: #516257; }
+.ofx-rows select {
+  min-height: 46px; padding: 8px; border: 1px solid #9eb6a5; border-radius: 8px;
+  background-color: #fff; color: #253f30;
+}
+.ofx-rows strong { font-size: 18px; }
+#ofx-actions button { width: 100%; justify-content: center; margin-top: 6px; }
+#ofx-next { color: #22563a; background: #edf5ef; border-radius: 8px; }

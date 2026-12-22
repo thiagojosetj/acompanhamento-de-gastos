@@ -3246,6 +3246,11 @@ function clearOfx() {
   byId("ofx-rows").replaceChildren();
   byId("ofx-actions").hidden = true;
   byId("ofx-count").textContent = "";
+  byId("ofx-reviewed").textContent = "";
+  byId("ofx-progress").value = 0;
+  byId("ofx-progress").max = 1;
+  byId("ofx-next").hidden = true;
+  byId("ofx-next").onclick = null;
   byId("ofx-message").textContent = "";
   byId("ofx-prepare").disabled = true;
   byId("ofx-prepare").onclick = null;
@@ -3271,17 +3276,34 @@ byId("ofx-file").addEventListener("change", async () => {
     if (!current()) return;
     const review = globalThis.ClaraOfxReview;
     const decisions = transactions.map(() => "");
+    const next = byId("ofx-next"), progress = byId("ofx-progress");
+    progress.max = transactions.length;
+    next.onclick = () => {
+      if (!current()) return;
+      const index = decisions.indexOf("");
+      if (index < 0) return;
+      const field = byId("ofx-kind-" + index);
+      field.focus({preventScroll: true});
+      field.scrollIntoView({block: "center", behavior: "instant"});
+    };
     const count = () => {
       const pending = decisions.filter(v => !v).length;
       const selected = decisions.filter(v => v && v !== "SKIP").length;
-      byId("ofx-count").textContent = `Para conferir: ${selected} · Sem escolha: ${pending} · Fora do lote: ${transactions.length-selected-pending}`;
+      progress.value = decisions.length - pending;
+      byId("ofx-reviewed").textContent = `${progress.value} de ${decisions.length} revisados`;
+      next.hidden = pending === 0;
+      byId("ofx-count").textContent = pending ? `Sem escolha: ${pending} · No lote: ${selected}`
+        : selected ? `No lote: ${selected} · Fora do lote: ${transactions.length-selected}`
+        : "Inclua ao menos um movimento para preparar o lote.";
       prepare.disabled = pending > 0 || selected === 0;
     };
     const rows = transactions.map((row, index) => {
       const item = document.createElement("li"), label = document.createElement("label");
       const amount = document.createElement("strong"), select = document.createElement("select");
       label.htmlFor = select.id = "ofx-kind-" + index;
-      label.textContent = row.date.split("-").reverse().join("/") + " · " + row.description;
+      const date = document.createElement("small");
+      date.textContent = row.date.split("-").reverse().join("/");
+      label.append(date, document.createTextNode(row.description));
       amount.textContent = review.money(row.amountMinor);
       amount.id = "ofx-amount-" + index;
       select.setAttribute("aria-describedby", amount.id);

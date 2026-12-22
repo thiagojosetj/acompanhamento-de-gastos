@@ -342,13 +342,19 @@
           <section class="categories-panel" aria-labelledby="ofx-heading">
             <h2 id="ofx-heading" tabindex="-1">Extrato bancário OFX</h2>
             <p>Escolha um extrato fictício de conta corrente em reais. A leitura é feita neste navegador. O arquivo original fica no aparelho.</p>
-            <label for="ofx-file">Selecionar arquivo OFX</label>
-            <input type="file" id="ofx-file" accept=".ofx" aria-describedby="ofx-help">
+            <label class="ofx-picker" for="ofx-file">Selecionar arquivo OFX
+              <input type="file" id="ofx-file" accept=".ofx" aria-describedby="ofx-help">
+            </label>
             <p class="form-hint" id="ofx-help">Até 64 KiB e 200 débitos ou créditos. Confira as descrições e evite dados pessoais. Deixe de fora o que já lançou manualmente.</p>
             <p id="ofx-message" role="status" class="message"></p>
             <div id="ofx-actions" hidden>
+              <div class="ofx-progress">
+                <label for="ofx-progress" id="ofx-reviewed"></label>
+                <progress id="ofx-progress" value="0" max="1"></progress>
+              </div>
               <ol id="ofx-rows" class="ofx-rows" aria-label="Movimentos do extrato"></ol>
               <p id="ofx-count" role="status"></p>
+              <button type="button" id="ofx-next" class="text-button" hidden>Ir ao primeiro movimento sem escolha</button>
               <button type="button" id="ofx-prepare" class="button primary" disabled>Preparar para conferência</button>
               <button type="button" id="ofx-clear" class="text-button">Descartar leitura</button>
             </div>
