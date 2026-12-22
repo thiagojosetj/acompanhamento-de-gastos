@@ -5,6 +5,8 @@
 3. Clique em **Preparar para conferência**. Revise a descrição de cada linha antes de enviar. Em **Conferir prévia**, vão ao servidor do diário os campos preparados, inclusive descrições e identificadores derivados. O arquivo original fica no navegador. O texto do banco pode conter nomes e números, mesmo sem os campos de identificação da conta.
 4. Só **Confirmar importação** grava os movimentos. Verifique o mês correspondente às datas do arquivo. O saldo de conta informado manualmente continua independente.
 
+A barra mostra quantos movimentos você já revisou, incluindo os que decidiu deixar de fora. No fim da lista, **Ir ao primeiro movimento sem escolha** leva ao primeiro campo pendente. Se excluir todos os movimentos, o lote permanece desativado.
+
 Ao repetir o mesmo arquivo, os identificadores ajudam a reconhecer os movimentos. Se o banco alterar os identificadores ou os dados de identificação da conta, ou se um lançamento veio de outro formato, compare antes de confirmar. Nunca publique seu extrato em issues, commits ou diagnósticos.
 
 O teste do navegador usa somente o exemplo inventado em `scripts/panel/synthetic-statement.xml`. Para experimentar, salve uma cópia com extensão `.ofx` e use a prévia descartável. Julho de 2026 deve mostrar R$ 12,34 em despesa e R$ 150,00 em receita se escolher esses tipos.

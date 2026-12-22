@@ -710,7 +710,13 @@ async function checkOfx(page) {
     await page.waitForSelector("#ofx-kind-1");
     await page.selectOption("#ofx-kind-0", "EXPENSE");
     assert.ok(await page.isDisabled("#ofx-prepare"));
+    await expectText(page, "#ofx-reviewed", "1 de 2");
+    await page.click("#ofx-next");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "ofx-kind-1");
+    assert.ok((await page.locator("#ofx-kind-1").boundingBox()).height >= 44);
     await page.selectOption("#ofx-kind-1", "INCOME");
+    await expectText(page, "#ofx-reviewed", "2 de 2");
+    assert.ok(await page.isHidden("#ofx-next"));
     await checkWidth(page);
     await page.click("#ofx-prepare");
     assert.equal(await page.locator("#ofx-rows > li").count(), 0);
