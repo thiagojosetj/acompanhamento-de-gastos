@@ -139,10 +139,15 @@ self.addEventListener("install", event => event.waitUntil(installAssets()));
 self.addEventListener("message", event => {
   const source = event.source;
   if (event.origin !== self.location.origin || source?.type !== "window"
-      || ![self.location.origin + "/", self.location.origin + "/index.html"].includes(source.url)
-      || !event.data || Object.keys(event.data).length !== 1 || event.data.type !== "CLARA_REPAIR_V1"
+      || ![self.location.origin + "/", self.location.origin + "/index.html"].includes(source.url?.split("#")[0])
+      || !event.data || Object.keys(event.data).length !== 1
       || event.ports?.length !== 1) return;
   const port = event.ports[0];
+  if (event.data.type === "CLARA_CHECK_VERSION") {
+    event.waitUntil(Promise.resolve().then(() => port.postMessage({type: CACHE_NAME, ok: true})));
+    return;
+  }
+  if (event.data.type !== "CLARA_REPAIR_V1") return;
   event.waitUntil(repairAssets().then(() => port.postMessage({type: "CLARA_REPAIRED_V1", ok: true}),
     () => port.postMessage({type: "CLARA_REPAIRED_V1", ok: false})));
 });

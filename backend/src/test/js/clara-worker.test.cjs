@@ -196,6 +196,9 @@ test("repair accepts only fixed messages from the Clara window and restores miss
 
 test("upgrade prepares the new capture before retiring the old cache", async () => {
   const sw = harness({active:true, existing:["clara-bolso-v1"]});
+  const reply = await sw.message({type:"CLARA_CHECK_VERSION"}, {type:"window", url:origin + "/#pocket-heading"});
+  assert.equal(reply.type, version);
+  assert.equal(sw.calls.length, 0);
   await sw.life("install");
   assert.equal(sw.stores.get(version).size, 4);
   assert.ok(sw.stores.has("clara-bolso-v1"));

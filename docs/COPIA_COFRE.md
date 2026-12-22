@@ -1,5 +1,7 @@
 # Cópia e restauração do cofre
 
+O painel confere a versão do worker ativo antes de declarar a captura pronta. Se uma atualização estiver aguardando ativação, feche todas as telas antigas e reabra a Clara. Ao trocar o arquivo durante a conferência da sessão, a recuperação é interrompida. Selecione novamente e confirme a cópia desejada.
+
 1. Desbloqueie a captura offline e use **Salvar cópia cifrada** abaixo das pendências. Confira se o navegador gravou o arquivo `.claracofre` e mantenha-o numa pasta privada. A senha é a mesma do cofre na data da cópia. Guarde-a separadamente.
 2. No novo aparelho, entre no mesmo diário. Abra **Captura offline → Preparar neste aparelho**. Em um navegador sem cofre, escolha **Já tenho uma cópia do cofre**, selecione o arquivo e informe a senha da cópia.
 3. Confira as pendências depois de recuperar. Uma cópia antiga pode conter anotações já importadas ou descartadas. A recuperação conserva os identificadores. Confira a prévia e deixe de fora o que não desejar. O diário não recebe nenhuma anotação até a etapa de revisão.
