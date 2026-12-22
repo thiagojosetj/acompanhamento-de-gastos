@@ -153,6 +153,24 @@ async function checkSandbox(page) {
   await expectText(page, "#sandbox-message", "revogada");
   assert.equal(await page.textContent("#sandbox-results"), "");
   assert.ok(await page.isHidden("#sandbox-query"));
+  await page.click("#sandbox-consent");
+  await page.click("#sandbox-query");
+  await expectText(page, "#sandbox-results", "47,50");
+  const other = await page.context().newPage();
+  try {
+    await other.goto(host);
+    await expectText(other, "#expenses", "R$");
+    await other.click("#logout");
+    await other.waitForSelector("#username");
+    await page.waitForSelector("#username");
+    assert.equal(await page.textContent("#sandbox-results"), "");
+  } finally {
+    await other.close();
+  }
+  await page.fill("#username", "qa-ui");
+  await page.fill("#password", password);
+  await page.press("#password", "Enter");
+  await expectText(page, "#expenses", "R$");
 }
 
 async function checkFilters(page) {

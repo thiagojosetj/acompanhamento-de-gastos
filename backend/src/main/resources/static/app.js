@@ -176,6 +176,7 @@ function showLogin() {
   byId("refund-amount").value = ""; byId("refund-date").value = "";
   refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
+  if (!closingFromTab && ledgerOwnerToken) bankTab?.postMessage("session-ended");
   resetSandbox();
   byId("csv-input").value = "";
   byId("csv-file").value = "";
@@ -339,9 +340,14 @@ function showError(message) {
   globalMessage.hidden = false;
 }
 
-let bankVersion = 0, bankTimer, bankUntil = 0, bankMode = "";
+let bankVersion = 0, bankTimer, bankUntil = 0, bankMode = "", closingFromTab = false;
 const bankTab = typeof BroadcastChannel === "function" ? new BroadcastChannel("clara-sandbox-reset") : null;
-if (bankTab) bankTab.onmessage = () => resetSandbox();
+if (bankTab) bankTab.onmessage = event => {
+  if (event.data === "session-ended") {
+    closingFromTab = true;
+    try { showLogin(); } finally { closingFromTab = false; }
+  } else if (event.data === "clear") resetSandbox();
+};
 function resetSandbox(message = "") {
   bankVersion++;
   if (bankTimer) clearTimeout(bankTimer);
