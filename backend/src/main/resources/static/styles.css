@@ -310,3 +310,21 @@
 .ofx-rows strong { font-size: 18px; }
 #ofx-actions button { width: 100%; justify-content: center; margin-top: 6px; }
 #ofx-next { color: #22563a; background: #edf5ef; border-radius: 8px; }
+
+/* Atalhos móveis */
+#mobile-nav { display: none; }
+@media (max-width: 700px) {
+  #mobile-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    background: #fff; border-top: 1px solid #dbe5de; }
+  #mobile-nav a { min-height: 48px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px; color: #285c44;
+    font-size: clamp(9px, 2.7vw, 12px); font-weight: 700; text-decoration: none; }
+  #mobile-nav svg { width: 23px; height: 23px; }
+  #mobile-nav [data-mobile-destination="adicionar"] svg { background: #356d52;
+    color: white; border-radius: 50%; padding: 3px; width: 28px; height: 28px; }
+  #app-view { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  #app-view :is(h1,h2,input,select,button,a,summary) { scroll-margin-bottom: 76px; }
+  #app-view.mobile-nav-editing #mobile-nav { display: none; }
+}
