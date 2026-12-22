@@ -72,6 +72,7 @@ def exercise(jar, client, container, db_password, system, directory):
         system, DB_USERNAME="qa", DB_PASSWORD=db_password,
         DB_URL=f"jdbc:postgresql://127.0.0.1:{port}/qa_ui",
         APP_USERNAME="qa-ui", APP_PASSWORD=password,
+        SPRING_PROFILES_ACTIVE="sandbox-demo", CLARA_SANDBOX_ENABLED="true", CLARA_SANDBOX_OWNER="qa-ui",
     )
     with subprocess.Popen(
         ["java", "-Xmx384m", "-jar", str(jar), "--server.port=0", "--server.address=127.0.0.1"],

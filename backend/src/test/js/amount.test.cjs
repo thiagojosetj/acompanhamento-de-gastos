@@ -47,6 +47,30 @@ const context = testContext({document, fetch: () => new Promise(() => {}), conso
 const {parseCents, formatCents} = vm.runInContext(source + "\n;({parseCents, formatCents})", context);
 const {parseBalance, formatBalance, balanceInput, validBalanceDate} = vm.runInContext("({parseBalance, formatBalance, balanceInput, validBalanceDate})", context);
 
+test("sandbox keeps zero, missing currency and large minor amounts distinct", () => {
+  const amount = vm.runInContext("bankAmount", context);
+  assert.equal(amount("0", "BRL"), "R$ 0,00");
+  assert.equal(amount("-4750", "BRL"), "−R$ 47,50");
+  assert.equal(amount("9007199254740993", "BRL"), "R$ 90.071.992.547.409,93");
+  for (const pair of [[null, "BRL"], ["0", null], ["23", "USD"], ["0.01", "BRL"]]) {
+    assert.equal(amount(...pair), "não informado");
+  }
+});
+
+test("sandbox discards a delayed response after the session has been reset", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const isolated = testContext({document, console, URLSearchParams,
+    fetch: (url) => url === "/api/sandbox/status" ? pending : new Promise(() => {})});
+  const api = vm.runInContext(sourceWithLedger(testOwnerToken) + "({bankAction, resetSandbox})", isolated);
+  const call = api.bankAction("status");
+  api.resetSandbox();
+  finish({ok: true, json: async () => ({available: true, mode: "DEMO", consentExpiresAt: null})});
+  await call;
+  assert.equal(document.getElementById("sandbox-consent").hidden, true);
+  assert.equal(document.getElementById("sandbox-mode").textContent, "");
+});
+
 for (const action of ["CATEGORY", "ACCOUNT"]) test(`lost ${action} assignment hides a newer stale monthly read`, async () => {
   const controls = new Map(), storage = new Map(), sent = [];
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }

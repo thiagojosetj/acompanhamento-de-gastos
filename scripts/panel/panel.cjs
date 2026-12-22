@@ -137,6 +137,42 @@ async function checkAccounts(page, expected) {
   assert.deepEqual(Object.fromEntries(amounts), expected);
 }
 
+async function checkSandbox(page) {
+  await page.setViewportSize({width: 320, height: 850});
+  await page.click("#sandbox-status");
+  await expectText(page, "#sandbox-mode", "Demonstração local");
+  assert.ok(await page.isHidden("#sandbox-query"));
+  await page.click("#sandbox-consent");
+  await page.click("#sandbox-query");
+  await expectText(page, "#sandbox-results", "47,50");
+  await expectText(page, "#sandbox-results", "Pendente");
+  await expectText(page, "#sandbox-results", "R$ 0,00");
+  await expectText(page, "#sandbox-results", "não informado");
+  await checkWidth(page);
+  await page.click("#sandbox-revoke");
+  await expectText(page, "#sandbox-message", "revogada");
+  assert.equal(await page.textContent("#sandbox-results"), "");
+  assert.ok(await page.isHidden("#sandbox-query"));
+  await page.click("#sandbox-consent");
+  await page.click("#sandbox-query");
+  await expectText(page, "#sandbox-results", "47,50");
+  const other = await page.context().newPage();
+  try {
+    await other.goto(host);
+    await expectText(other, "#expenses", "R$");
+    await other.click("#logout");
+    await other.waitForSelector("#username");
+    await page.waitForSelector("#username");
+    assert.equal(await page.textContent("#sandbox-results"), "");
+  } finally {
+    await other.close();
+  }
+  await page.fill("#username", "qa-ui");
+  await page.fill("#password", password);
+  await page.press("#password", "Enter");
+  await expectText(page, "#expenses", "R$");
+}
+
 async function checkFilters(page) {
   const rows = page.locator("#transaction-list > li");
   await selectMonth(page, "2025-12");
@@ -780,6 +816,8 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
+    await expectText(page, "#expenses", "R$");
+    await checkSandbox(page);
     for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);
       await check(page);

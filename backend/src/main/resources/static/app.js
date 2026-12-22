@@ -178,6 +178,8 @@ function showLogin() {
   byId("refund-amount").value = ""; byId("refund-date").value = "";
   refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
+  if (!closingFromTab && ledgerOwnerToken) bankTab?.postMessage("session-ended");
+  resetSandbox();
   byId("csv-input").value = "";
   byId("csv-file").value = "";
   cancelCsvFileRead();
@@ -338,6 +340,113 @@ function showApp() {
 function showError(message) {
   globalMessage.textContent = message;
   globalMessage.hidden = false;
+}
+
+let bankVersion = 0, bankTimer, bankUntil = 0, bankMode = "", closingFromTab = false;
+const bankTab = typeof BroadcastChannel === "function" ? new BroadcastChannel("clara-sandbox-reset") : null;
+if (bankTab) bankTab.onmessage = event => {
+  if (event.data === "session-ended") {
+    closingFromTab = true;
+    try { showLogin(); } finally { closingFromTab = false; }
+  } else if (event.data === "clear") resetSandbox();
+};
+function resetSandbox(message = "") {
+  bankVersion++;
+  if (bankTimer) clearTimeout(bankTimer);
+  bankUntil = 0;
+  bankMode = "";
+  byId("sandbox-results").replaceChildren();
+  byId("sandbox-message").textContent = message;
+  byId("sandbox-mode").textContent = "";
+  for (const name of ["status", "consent", "query", "revoke"]) {
+    byId("sandbox-" + name).hidden = name !== "status";
+    byId("sandbox-" + name).disabled = false;
+  }
+}
+function bankAmount(value, currency) {
+  if (currency !== "BRL" || typeof value !== "string" || !/^-?\d{1,19}$/.test(value)) return "não informado";
+  const digits = value.replace(/^-/, "").padStart(3, "0");
+  return (value.startsWith("-") ? "−" : "") + "R$ " +
+    digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + digits.slice(-2);
+}
+function renderBank(snapshot) {
+  if (bankMode !== snapshot.mode || !Number.isFinite(Date.parse(snapshot.lastUpdatedAt))) throw new Error();
+  const rows = document.createDocumentFragment();
+  const add = (tag, value) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    rows.append(element);
+  };
+  add("p", "Atualização do exemplo em " + new Date(snapshot.lastUpdatedAt).toLocaleString("pt-BR"));
+  if (!snapshot.accounts.length) add("p", "Nenhuma conta retornada.");
+  for (const account of snapshot.accounts) {
+    add("h3", "Conta " + account.number);
+    add("p", "Saldo " + bankAmount(account.balanceMinor, account.currency));
+    if (!account.movements.length) add("p", "Sem movimentos neste retorno.");
+    for (const row of account.movements) {
+      const date = row.date ? row.date.split("-").reverse().join("/") : "Sem data";
+      const status = row.status === "PENDING" ? "Pendente" : row.status === "POSTED" ? "Efetivado" : "Sem situação";
+      add("p", [date, status, bankAmount(row.amountMinor, row.currency)].join(" · "));
+    }
+  }
+  byId("sandbox-results").replaceChildren(rows);
+}
+function expireBank() {
+  if (bankUntil && Date.now() >= bankUntil) resetSandbox("Prazo encerrado. Verifique a disponibilidade para autorizar de novo.");
+}
+document.addEventListener?.("visibilitychange", expireBank);
+async function bankAction(action) {
+  const query = action === "query", revoke = action === "revoke";
+  if (!query) resetSandbox();
+  else if (bankUntil <= Date.now()) return resetSandbox("Verifique a autorização novamente.");
+  const version = ++bankVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  const current = () => version === bankVersion && session === sessionVersion && owner === ledgerOwnerToken;
+  const message = byId("sandbox-message");
+  byId("sandbox-results").replaceChildren();
+  byId("sandbox-status").disabled = true;
+  byId("sandbox-query").disabled = true;
+  message.textContent = "Aguarde…";
+  if (revoke) bankTab?.postMessage("clear");
+  try {
+    const response = action === "status" ? await fetchLedger("/api/sandbox/status", {cache: "no-store"})
+      : await send("/api/sandbox/" + (revoke ? "consent" : action), revoke ? "DELETE" : "POST");
+    if (!current()) return;
+    if (response.status === 401) return showLogin();
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!current()) return;
+    if (query) {
+      if (bankUntil <= Date.now()) return expireBank();
+      renderBank(data);
+      message.textContent = "Somente leitura. O diário continua igual.";
+      return;
+    }
+    if (!data.available) return resetSandbox("Consulta desativada neste ambiente. Experimente na prévia descartável.");
+    if (!["DEMO", "SANDBOX"].includes(data.mode)) throw new Error();
+    bankMode = data.mode;
+    byId("sandbox-mode").textContent = bankMode === "DEMO"
+      ? "Demonstração local com dados inventados. Nenhuma comunicação com bancos."
+      : "Sandbox Pluggy. Consultar envia um pedido ao provedor de teste configurado no servidor.";
+    if (data.consentExpiresAt == null) {
+      byId("sandbox-consent").hidden = false;
+      message.textContent = revoke ? "Autorização revogada. Consulta limpa." : "Autorize a leitura para continuar.";
+      return;
+    }
+    bankUntil = Date.parse(data.consentExpiresAt);
+    const delay = bankUntil - Date.now();
+    if (!(delay > 0 && delay <= 310000)) throw new Error();
+    bankTimer = setTimeout(() => resetSandbox("Prazo encerrado. Autorize de novo para consultar."), delay);
+    byId("sandbox-query").hidden = byId("sandbox-revoke").hidden = false;
+    message.textContent = "Leitura permitida até " + new Date(bankUntil).toLocaleTimeString("pt-BR") + ".";
+  } catch {
+    if (current()) resetSandbox(revoke ? "Revogação não confirmada. Verifique novamente ou encerre a sessão."
+      : "A consulta não foi concluída. Verifique a disponibilidade ou encerre a sessão para cancelar o acesso.");
+  } finally {
+    if (current()) byId("sandbox-status").disabled = byId("sandbox-query").disabled = false;
+  }
+}
+for (const action of ["status", "consent", "query", "revoke"]) {
+  byId("sandbox-" + action).addEventListener("click", () => bankAction(action));
 }
 
 async function csrf() {
