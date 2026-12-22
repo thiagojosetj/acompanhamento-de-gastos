@@ -121,7 +121,7 @@ public final class PluggySandboxClient {
                     throw new PluggyException("Invalid account identity");
                 }
                 accounts.add(new Account(accountId, amount(entry, "balance"), optionalText(entry, "currencyCode"),
-                        transactions(accountId, apiKey, budget)));
+                        transactions(accountId, apiKey, budget), optionalText(entry, "type")));
             }
             page++;
         } while (page <= expectedPages);
@@ -144,7 +144,7 @@ public final class PluggySandboxClient {
                     throw new PluggyException("Invalid transaction identity");
                 }
                 movements.add(new Movement(id, amount(entry, "amount"), optionalText(entry, "currencyCode"),
-                        optionalText(entry, "date"), optionalText(entry, "status")));
+                        optionalText(entry, "date"), optionalText(entry, "status"), optionalText(entry, "type")));
             }
             JsonNode next = response.get("next");
             if (next == null || (!next.isNull() && !next.isTextual())) throw new PluggyException("Missing pagination cursor");
@@ -253,11 +253,25 @@ public final class PluggySandboxClient {
         public Snapshot { accounts = List.copyOf(accounts); }
         @Override public String toString() { return "Snapshot[redacted]"; }
     }
-    public record Account(UUID id, Optional<Long> balanceMinor, Optional<String> currency, List<Movement> transactions) {
-        public Account { transactions = List.copyOf(transactions); }
+    public record Account(UUID id, Optional<Long> balanceMinor, Optional<String> currency, List<Movement> transactions,
+            Optional<String> type) {
+        public Account {
+            transactions = List.copyOf(transactions);
+            type = type.filter(value -> "BANK".equals(value) || "CREDIT".equals(value));
+        }
+        public Account(UUID id, Optional<Long> balanceMinor, Optional<String> currency, List<Movement> transactions) {
+            this(id, balanceMinor, currency, transactions, Optional.empty());
+        }
         @Override public String toString() { return "Account[redacted]"; }
     }
-    public record Movement(UUID id, Optional<Long> amountMinor, Optional<String> currency, Optional<String> date, Optional<String> status) {
+    public record Movement(UUID id, Optional<Long> amountMinor, Optional<String> currency, Optional<String> date, Optional<String> status,
+            Optional<String> type) {
+        public Movement {
+            type = type.filter(value -> "DEBIT".equals(value) || "CREDIT".equals(value));
+        }
+        public Movement(UUID id, Optional<Long> amountMinor, Optional<String> currency, Optional<String> date, Optional<String> status) {
+            this(id, amountMinor, currency, date, status, Optional.empty());
+        }
         @Override public String toString() { return "Movement[redacted]"; }
     }
     public static final class PluggyException extends RuntimeException {

@@ -383,7 +383,8 @@ function renderBank(snapshot) {
   for (const account of snapshot.accounts) {
     const card = document.createElement("article");
     card.className = "sandbox-account";
-    card.append(element("h3", "Conta " + account.number));
+    const accountType = account.type === "BANK" ? "Conta bancária" : account.type === "CREDIT" ? "Cartão de crédito" : "Conta de tipo não informado";
+    card.append(element("h3", "Conta " + account.number + " · " + accountType));
     const balance = bankAmount(account.balanceMinor, account.currency);
     card.append(element("p", "Saldo · " + balance, "sandbox-balance"));
     if (!account.movements.length) card.append(element("p", "Sem movimentos neste retorno."));
@@ -393,8 +394,9 @@ function renderBank(snapshot) {
       const date = typeof row.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(row.date)
         ? row.date.slice(0, 10).split("-").reverse().join("/") : "Sem data";
       const status = row.status === "PENDING" ? "Pendente" : row.status === "POSTED" ? "Efetivado" : "Sem situação";
+      const type = row.type === "DEBIT" ? "Débito" : row.type === "CREDIT" ? "Crédito" : "Tipo de movimento não informado";
       const item = document.createElement("li");
-      item.append(element("span", date + " · " + status), element("strong", bankAmount(row.amountMinor, row.currency)));
+      item.append(element("span", date + " · " + type + " · " + status), element("strong", bankAmount(row.amountMinor, row.currency)));
       list.append(item);
     }
     if (account.movements.length) card.append(list);

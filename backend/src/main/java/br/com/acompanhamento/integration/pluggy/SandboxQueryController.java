@@ -197,8 +197,10 @@ public final class SandboxQueryController {
         List<AccountView> accounts = new ArrayList<>();
         for (var account : snapshot.accounts()) {
             List<MovementView> movements = account.transactions().stream().map(movement -> new MovementView(
-                    cents(movement.amountMinor()), currency(movement.currency()), date(movement.date()), status(movement.status()))).toList();
-            accounts.add(new AccountView(accounts.size() + 1, cents(account.balanceMinor()), currency(account.currency()), movements));
+                    cents(movement.amountMinor()), currency(movement.currency()), date(movement.date()), status(movement.status()),
+                    movement.type().orElse(null))).toList();
+            accounts.add(new AccountView(accounts.size() + 1, cents(account.balanceMinor()), currency(account.currency()), movements,
+                    account.type().orElse(null)));
         }
         return new SnapshotView(mode, snapshot.lastUpdatedAt().toString(), List.copyOf(accounts));
     }
@@ -229,15 +231,17 @@ public final class SandboxQueryController {
     private static PluggySandboxClient.Snapshot demo(Runnable beforeSend) {
         beforeSend.run();
         var one = new PluggySandboxClient.Movement(UUID.fromString("00000000-0000-4000-8000-000000000003"),
-                Optional.of(-4750L), Optional.of("BRL"), Optional.of("2026-06-12"), Optional.of("POSTED"));
+                Optional.of(-4750L), Optional.of("BRL"), Optional.of("2026-06-12"), Optional.of("POSTED"), Optional.of("DEBIT"));
         var two = new PluggySandboxClient.Movement(UUID.fromString("00000000-0000-4000-8000-000000000004"),
-                Optional.of(0L), Optional.of("BRL"), Optional.of("2026-06-13"), Optional.of("PENDING"));
+                Optional.of(0L), Optional.of("BRL"), Optional.of("2026-06-13"), Optional.of("PENDING"), Optional.of("CREDIT"));
         var three = new PluggySandboxClient.Movement(UUID.fromString("00000000-0000-4000-8000-000000000005"),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        var cardPurchase = new PluggySandboxClient.Movement(UUID.fromString("00000000-0000-4000-8000-000000000006"),
+                Optional.of(-3500L), Optional.of("BRL"), Optional.of("2026-06-14"), Optional.of("PENDING"), Optional.of("DEBIT"));
         var first = new PluggySandboxClient.Account(UUID.fromString("00000000-0000-4000-8000-000000000001"),
-                Optional.of(0L), Optional.of("BRL"), List.of(one, two));
+                Optional.of(0L), Optional.of("BRL"), List.of(one, two), Optional.of("BANK"));
         var second = new PluggySandboxClient.Account(UUID.fromString("00000000-0000-4000-8000-000000000002"),
-                Optional.empty(), Optional.empty(), List.of(three));
+                Optional.empty(), Optional.empty(), List.of(three, cardPurchase), Optional.of("CREDIT"));
         return new PluggySandboxClient.Snapshot(Instant.parse("2026-06-30T12:00:00Z"), List.of(first, second));
     }
 
@@ -258,10 +262,10 @@ public final class SandboxQueryController {
     public record SnapshotView(Mode mode, String lastUpdatedAt, List<AccountView> accounts) {
         @Override public String toString() { return "SnapshotView[redacted]"; }
     }
-    public record AccountView(int number, String balanceMinor, String currency, List<MovementView> movements) {
+    public record AccountView(int number, String balanceMinor, String currency, List<MovementView> movements, String type) {
         @Override public String toString() { return "AccountView[redacted]"; }
     }
-    public record MovementView(String amountMinor, String currency, String date, String status) {
+    public record MovementView(String amountMinor, String currency, String date, String status, String type) {
         @Override public String toString() { return "MovementView[redacted]"; }
     }
 }
