@@ -88,6 +88,20 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 </div>
 </section>
 <section class="backup">
+<h2>Experimente no Android com cabo USB</h2>
+<p>Use apenas um Android de confiança e dados inventados. O PC precisa do Android SDK Platform-Tools oficial. O atalho mostra as instruções para a porta temporária da prévia. Nenhum comando é executado no telefone pela Clara.</p>
+<ol>
+<li>Abra <code>Abrir-Previa-Android.cmd</code>. Ative a depuração USB no aparelho, conecte o cabo e autorize apenas seu computador.</li>
+<li>Em um terminal dentro da pasta <code>platform-tools</code>, siga os comandos da janela. Confira o número de série e os vínculos. Prossiga apenas com um aparelho autorizado em estado <code>device</code> e a porta 18181 livre.</li>
+<li>Depois que o encaminhamento tiver sucesso, abra <code>http://localhost:18181/</code> no Chrome do Android. Use o usuário e a senha temporários da janela.</li>
+<li>Saia no celular e confira o aparelho e o vínculo novamente. Remova somente o vínculo que acabou de criar. Desative a depuração USB, desconecte e pressione Enter na prévia. O PC deve continuar ligado durante todo o teste.</li>
+</ol>
+<h2>Teste a importação de julho</h2>
+<p>Em <strong>Mais seções</strong>, abra <strong>Extrato OFX</strong>. Selecione <code>Exemplo-Julho-2026.ofx</code> na pasta Clara. No Android, copie apenas esse exemplo fictício para o aparelho antes de selecioná-lo. Marque a feira como despesa e o crédito como receita. Prepare o lote, confira a prévia e confirme.</p>
+<p>Em julho de 2026, confira R$ 12,34 de despesa e R$ 150,00 de receita. A repetição do exemplo deve indicar movimentos já importados.</p>
+<p>Se a prévia oferecer <strong>Banco de teste</strong>, verifique se aparece <strong>Demonstração local</strong>. Autorize, consulte os saldos fictícios e escolha <strong>Revogar e limpar</strong>. Esses saldos não alteram o diário.</p>
+</section>
+<section class="backup">
 <h2>Guarde uma cópia do diário persistente</h2>
 <p>Com a Clara fechada, abra <code>Salvar-Copia.cmd</code>. Defina uma frase secreta exclusiva com pelo menos 12 caracteres e guarde-a separadamente. Sem ela, a cópia não pode ser recuperada. Os arquivos ficam em <code>%LOCALAPPDATA%\ClaraDiario-v1\copias</code>.</p>
 <p>Para conferir uma cópia que você mesmo criou, use <code>Restaurar-Copia.cmd</code>. Selecione o arquivo e informe a frase secreta. Abra <code>Abrir-Recuperado.cmd</code> para conferir os valores. A recuperação exige uma pasta nova e mantém o diário original intacto.</p>

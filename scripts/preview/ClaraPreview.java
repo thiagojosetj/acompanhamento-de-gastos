@@ -58,7 +58,8 @@ class ClaraPreview {
     }
 
     private void run(String[] args) throws Exception {
-        boolean noBrowser = args.length == 1 && args[0].equals("--no-browser");
+        boolean android = args.length == 1 && args[0].equals("--android-usb");
+        boolean noBrowser = android || args.length == 1 && args[0].equals("--no-browser");
         if (args.length != 0 && !noBrowser) throw new IllegalArgumentException();
         if (!System.getProperty("os.name").startsWith("Windows") || Runtime.version().feature() != 21) {
             throw new IllegalStateException("Windows e JDK 21 necessarios");
@@ -151,9 +152,24 @@ class ClaraPreview {
             stage = "sessao local";
             System.out.println();
             System.out.println("Endereco: " + url);
+            if (android) {
+                System.out.println("ANDROID USB | A Clara nao executa ADB. Use somente dados ficticios.");
+                System.out.println("No terminal da pasta platform-tools, confira se ha um unico Android autorizado:");
+                System.out.println("  .\\adb.exe devices -l");
+                System.out.println("  .\\adb.exe -d get-serialno");
+                System.out.println("  .\\adb.exe -d reverse --list");
+                System.out.println("Pare se ja houver um vinculo tcp:18181. Para criar nesta sessao:");
+                System.out.println("  .\\adb.exe -d reverse --no-rebind tcp:18181 tcp:" + port);
+                System.out.println("Somente em caso de sucesso, abra http://localhost:18181/ no Chrome do Android.");
+                System.out.println("Para sair, encerre a sessao no celular e confira novamente o aparelho e os vinculos.");
+                System.out.println("Se for o mesmo aparelho e vinculo, remova antes de fechar esta previa:");
+                System.out.println("  .\\adb.exe -d reverse --remove tcp:18181");
+                System.out.println("Desative a depuracao USB e desconecte o cabo.");
+            }
             System.out.println("Usuario : " + username);
             System.out.println("Senha   : " + password);
-            System.out.println("Abra o endereco no navegador. Ao terminar, pressione Enter aqui.");
+            System.out.println(android ? "Apos remover o vinculo, pressione Enter aqui."
+                    : "Abra o endereco no navegador. Ao terminar, pressione Enter aqui.");
         }
         if (!noBrowser && !cleaned && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
             try {

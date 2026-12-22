@@ -63,7 +63,7 @@ def exercise(base, config):
     print("HTML, login, diario vazio, logout e API privada conferidos.", flush=True)
 
 
-def run(folder):
+def run(folder, android=False):
     require(os.name == "nt", "Windows")
     folder = folder.resolve(strict=True)
     required = ("Abrir-Clara.cmd", "ClaraPreview.java", "app.jar", "pg/bin/initdb.exe", "pg/bin/postgres.exe", "pg/bin/pg_ctl.exe")
@@ -76,7 +76,8 @@ def run(folder):
     cleanup = False
     try:
         process = subprocess.Popen(
-            [str(cmd), "/d", "/c", "Abrir-Clara.cmd --no-browser"], cwd=folder, env=env,
+            [str(cmd), "/d", "/c", "Abrir-Previa-Android.cmd" if android else "Abrir-Clara.cmd --no-browser"],
+            cwd=folder, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
@@ -85,6 +86,8 @@ def run(folder):
         def read():
             for raw in process.stdout:
                 line = raw.decode("utf-8", "replace").strip()
+                if android and line.startswith(".\\adb.exe -d reverse --no-rebind "):
+                    events.put(("USB", line))
                 item = re.fullmatch(r"(Endereco|Usuario|Senha)\s*:\s*(.+)", line)
                 if item:
                     events.put((item[1], item[2]))
@@ -93,7 +96,7 @@ def run(folder):
         threading.Thread(target=read, daemon=True).start()
         deadline = time.monotonic() + 260
         config = {}
-        while len(config) < 3:
+        while len(config) < (4 if android else 3):
             item = events.get(timeout=max(0.1, deadline - time.monotonic()))
             require(item is not None, "Inicializacao")
             config[item[0]] = item[1]
@@ -101,6 +104,9 @@ def run(folder):
         base = config["Endereco"]
         match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/", base)
         require(match is not None and 0 < int(match[1]) < 65536, "Endereco local")
+        if android:
+            require(config["USB"] == ".\\adb.exe -d reverse --no-rebind tcp:18181 tcp:" + match[1], "Porta USB")
+            require((folder / "Exemplo-Julho-2026.ofx").is_file(), "Exemplo OFX")
         exercise(base, config)
     finally:
         if process is not None:
@@ -139,10 +145,10 @@ def run(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Uso: python verify-preview.py <pasta-do-pacote-de-teste>")
+    if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[2] == "--android-usb"):
+        sys.exit("Uso: python verify-preview.py <pasta-do-pacote-de-teste> [--android-usb]")
     try:
-        run(Path(sys.argv[1]))
+        run(Path(sys.argv[1]), len(sys.argv) == 3)
     except (OSError, RuntimeError, ValueError, KeyError, queue.Empty, subprocess.SubprocessError):
         # Never display response bodies, captured output or disposable credentials.
         sys.exit("Falha no ensaio sintetico da previa.")
