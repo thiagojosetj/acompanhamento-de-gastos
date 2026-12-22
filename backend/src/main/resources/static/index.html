@@ -381,6 +381,18 @@
               <p id="account-message" class="message" role="alert"></p>
             </form>
             <ul id="account-list" class="category-list"></ul>
+            <form id="balance-form" class="entry-form" aria-labelledby="balance-heading" hidden>
+              <h3 id="balance-heading">Informar saldo manual</h3>
+              <p id="balance-account-name"></p>
+              <label for="balance-amount">Saldo (R$)</label><input id="balance-amount" type="text" inputmode="decimal" maxlength="15" required aria-describedby="balance-account-name balance-help">
+              <button type="button" id="balance-sign" class="text-button">Inverter sinal do saldo</button>
+              <small id="balance-help" class="form-hint">Ex.: -25,90, 0 ou 25,90.</small>
+              <label for="balance-date">Data do saldo</label><input id="balance-date" type="date" min="0001-01-01" max="9998-12-31" required>
+              <button type="submit" id="balance-submit" class="button primary">Confirmar saldo</button>
+              <button type="button" id="balance-cancel" class="text-button">Descartar rascunho do saldo</button>
+              <p id="balance-message" class="message" role="alert"></p>
+              <p>Se uma tentativa ficar pendente, consulte o recibo ao atualizar o mês ou cancele-a em <a href="#add-heading">Novo lançamento</a>.</p>
+            </form>
           </section>
         </section>
       </div>

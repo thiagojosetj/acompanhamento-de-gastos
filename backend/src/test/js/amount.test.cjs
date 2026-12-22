@@ -1828,7 +1828,6 @@ test("balance coverage distinguishes manual zero, unknown, unavailable, empty an
 test("informing a manual balance sends signed cents, date and revision", async () => {
   const controls = new Map();
   const requests = [];
-  const answers = ["-25,90", "2026-12-01"];
   function element() {
     return {value: "", hidden: false, listeners: {}, children: [], textContent: "",
       addEventListener(type, handler) { this.listeners[type] = handler; },
@@ -1848,17 +1847,127 @@ test("informing a manual balance sends signed cents, date and revision", async (
     return {ok: true, json: async () => ({month: fakeDocument.getElementById("month").value,
       currency: "BRL", ownerToken: testOwnerToken, expensesMinor: 0, incomeMinor: 0, budgets: [], expensesByCategory: [], transactions: []})};
   };
-  const isolated = testContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams, window: {prompt: () => answers.shift()}});
+  const isolated = testContext({document: fakeDocument, fetch: fakeFetch, URLSearchParams});
   vm.runInContext(source + `\n;ledgerOwnerToken = '${testOwnerToken}';`, isolated);
   await new Promise((resolve) => setImmediate(resolve));
-  await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
+  const get = id => fakeDocument.getElementById(id);
+  get("account-list").children[0].children[1].listeners.click();
+  assert.equal(get("balance-form").hidden, false);
+  assert.equal(get("balance-account-name").textContent, "Conta");
+  get("balance-amount").value = "25,90";
+  get("balance-sign").listeners.click();
+  get("balance-date").value = "2026-02-31";
+  await get("balance-form").listeners.submit({preventDefault() {}});
+  assert.equal(requests.length, 0);
+  assert.match(get("balance-message").textContent, /data válida/);
+  assert.equal(get("balance-amount").value, "-25,90");
+  get("balance-date").value = "2026-12-01";
+  await get("balance-form").listeners.submit({preventDefault() {}});
   assert.match(requests[0].url, /\/api\/ledger-operations\/.+\/account$/);
   assert.deepEqual(requests[0].body, {action: "ACCOUNT_BALANCE", accountId: "account-id", amountMinor: -2590, date: "2026-12-01", revision: 2});
-  await new Promise((resolve) => setImmediate(resolve));
-  answers.push("0", "2026-02-31");
-  await fakeDocument.getElementById("account-list").children[0].children[1].listeners.click();
   assert.equal(requests.length, 1);
-  assert.match(fakeDocument.getElementById("account-message").textContent, /data válida/);
+  assert.equal(get("balance-form").hidden, true);
+  assert.equal(get("balance-amount").value, "");
+});
+
+function balanceEditorPanel(save = async () => ({ok:true, status:204}), receipt = () => ({ok:false, status:404})) {
+  const account = {id:"first", name:"Conta fictícia", kind:"ACCOUNT", balanceStatus:"UNKNOWN",
+    balanceMinor:null, balanceDate:null, currency:"BRL", balanceRevision:0, metadataRevision:0};
+  const records = [account, {...account, id:"second", name:"Carteira fictícia", kind:"WALLET"}], writes = [];
+  const {app, document, storage} = ledgerSessionApp(async (url, options) => {
+    if (url === "/api/accounts") return {ok:true, json:async () => records};
+    if (url.includes("/account-commitment?")) return {ok:true, json:async () => ({
+      commitment: "0".repeat(32) + createHmac("sha256", "synthetic-test-key").update(options.body).digest("hex")
+    })};
+    if (options.method === "PUT" && url.endsWith("/account")) {
+      writes.push({url, payload: JSON.parse(options.body)});
+      return save(writes.length);
+    }
+    if (url.endsWith("/cancel")) return {ok:true, status:204};
+    if (url.startsWith("/api/ledger-operations/")) return receipt();
+    return {ok:false, status:503};
+  });
+  const get = id => document.getElementById(id);
+  const refresh = async () => { await app.month(); await new Promise(resolve => setImmediate(resolve)); };
+  const open = index => get("account-list").children[index].children[1].listeners.click();
+  const submit = () => get("balance-form").listeners.submit({preventDefault() {}});
+  return {app, get, refresh, open, submit, records, writes, storage};
+}
+
+test("balance editor protects a draft across other accounts and refreshes and refuses a stale revision", async () => {
+  const {app, get, refresh, open, submit, records, writes} = balanceEditorPanel();
+  await refresh();
+  open(0);
+  get("balance-amount").value = "0";
+  get("balance-date").value = "2026-12-03";
+  open(1);
+  assert.equal(get("balance-account-name").textContent, "Conta fictícia");
+  assert.equal(get("balance-amount").value, "0");
+  assert.match(get("balance-message").textContent, /ou descarte/);
+  records[0] = {...records[0], balanceRevision:1};
+  await refresh();
+  await submit();
+  assert.equal(writes.length, 0);
+  assert.equal(get("balance-amount").value, "0");
+  assert.match(get("balance-message").textContent, /revisão mudou/);
+  get("balance-cancel").listeners.click();
+  assert.equal(get("balance-form").hidden, true);
+  open(1);
+  assert.equal(get("balance-account-name").textContent, "Carteira fictícia");
+  app.logout();
+  assert.equal(get("balance-account-name").textContent, "");
+  assert.equal(get("balance-date").value, "");
+});
+
+test("lost balance response locks the draft, retries the identical payload and clears only after confirmation", async () => {
+  const {get, refresh, open, submit, writes, storage} = balanceEditorPanel(async attempt => {
+    if (attempt === 1) throw new Error("lost");
+    return {ok:true, status:204};
+  });
+  await refresh();
+  open(0);
+  get("balance-amount").value = "-0,01";
+  get("balance-date").value = "2026-12-03";
+  await submit();
+  assert.equal(get("balance-form").hidden, false);
+  assert.equal(get("balance-amount").disabled, true);
+  assert.equal(get("balance-date").disabled, true);
+  assert.equal(get("balance-cancel").disabled, true);
+  assert.equal(get("balance-submit").textContent, "Repetir saldo");
+  const pending = Array.from(storage.values())[0];
+  assert.match(pending, /^ACCOUNT_BALANCE:/);
+  assert.doesNotMatch(pending, /-0,01|2026-12-03/);
+  get("balance-cancel").listeners.click();
+  assert.equal(get("balance-form").hidden, false);
+  await submit();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.equal(get("balance-form").hidden, true);
+  assert.equal(get("balance-amount").value, "");
+  assert.equal(storage.size, 0);
+});
+
+for (const resolution of ["receipt", "cancel", "logout"]) test("balance editor retains or clears its draft correctly after " + resolution, async () => {
+  let reply;
+  const {app, get, refresh, open, submit, writes, storage} = balanceEditorPanel(
+    () => new Promise((resolve, reject) => { reply = reject; }),
+    () => ({ok:true, json:async () => ({status:"APPLIED", action:"ACCOUNT_BALANCE"})}));
+  await refresh();
+  open(0);
+  get("balance-amount").value = "17,01";
+  get("balance-date").value = "2026-12-03";
+  const attempt = submit();
+  await waitForTestCallback(() => reply);
+  if (resolution === "logout") app.logout();
+  reply(new Error("lost"));
+  await attempt;
+  if (resolution === "receipt") await refresh();
+  if (resolution === "cancel") await get("ledger-cancel-pending").listeners.click();
+  assert.equal(get("balance-form").hidden, resolution !== "cancel");
+  assert.equal(get("balance-amount").value, resolution === "cancel" ? "17,01" : "");
+  assert.equal(get("balance-amount").disabled, false);
+  assert.equal(storage.size, resolution === "logout" ? 1 : 0);
+  assert.equal(writes.length, 1);
 });
 
 test("converts decimal input exactly to integer cents", () => {

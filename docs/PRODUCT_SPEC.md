@@ -91,6 +91,8 @@ Os rascunhos e as opções de recuperação são preservados. Ao confirmar um la
 
 “Saldos informados” conta as contas e carteiras com um valor manual, inclusive zero, entre os cadastros consultados. Cada valor se refere à sua própria data. Ao consultar as contas, o painel distingue lista vazia, saldo desconhecido, operação em aberto e falha de leitura.
 
+“Informar saldo” abre um formulário com a conta identificada, teclado decimal, controle para inverter o sinal e seletor de data. É possível corrigir a data sem perder o valor. Abrir outra conta preserva o rascunho atual até concluir ou descartá-lo. O envio é explícito e usa a revisão do saldo consultado ao abrir o formulário. Se essa revisão mudar, o rascunho permanece disponível para conferir antes de iniciar uma nova edição. Uma tentativa pendente mantém os campos bloqueados e permite repetir o envio original ou consultar o recibo ou cancelá-la. Sair limpa os dados do formulário.
+
 Se a troca de mês interromper uma consulta de saldos, permanece a última contagem confirmada. Sem leitura anterior, a contagem fica indisponível. Uma operação pendente mantém os saldos a confirmar.
 
 ### Recuperação de uma edição do diário
