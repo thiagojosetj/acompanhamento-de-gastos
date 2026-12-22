@@ -1,0 +1,6 @@
+id,date,description,amount_minor,kind
+ex-jun-01,2026-06-01,Receita de exemplo,20000,INCOME
+ex-jun-02,2026-06-03,Feira,3500,EXPENSE
+ex-jun-03,2026-06-05,Caderno,1250,CARD_PURCHASE
+ex-jun-04,2026-06-08,Pagamento da fatura,1250,INVOICE_PAYMENT
+ex-jun-05,2026-06-10,Entre contas,3000,OWN_TRANSFER

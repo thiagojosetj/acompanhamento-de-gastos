@@ -6,6 +6,8 @@ O aplicativo funciona no computador do operador com um usuário configurado por 
 
 ## Por onde começar
 
+No Windows, o [guia do pacote](docs/PACOTE_WINDOWS.md) explica como montar o ZIP e experimentar o diário sem Docker. Para quem já tem o pacote, extraia a pasta inteira e abra **00-Comece-aqui.html**. Há modos separados para conservar os registros de teste e para começar do zero a cada sessão.
+
 A versão integrada fica na branch [`main`](https://github.com/thiagojosetj/acompanhamento-de-gastos/tree/main). Para uma cópia nova com essa versão, use um diretório livre.
 
 ```powershell

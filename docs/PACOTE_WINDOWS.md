@@ -1,0 +1,43 @@
+# Clara no Windows
+
+O ZIP entrega a aplicação, as ferramentas do PostgreSQL 17, os iniciadores e um exemplo fictício. Ele precisa de Windows de 64 bits, JDK 21 e navegador. A montagem roda localmente, sem instalar serviços, publicar binários ou procurar credenciais na máquina.
+
+## Usar um pacote montado
+
+Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui.html**. Execute os comandos com duplo clique no Explorador. Não altere a pasta de dados e não envie cópias pelo GitHub. Nenhuma etapa exige informar senhas pelo chat.
+
+| Objetivo | Arquivo |
+| --- | --- |
+| Começar vazio e apagar os testes ao encerrar | `Abrir-Clara.cmd` |
+| Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
+| Voltar ao diário persistente | `Abrir-Diario.cmd` |
+| Salvar uma cópia protegida por senha | `Salvar-Copia.cmd` |
+| Recuperar uma cópia em outro banco | `Restaurar-Copia.cmd` |
+| Conferir a recuperação separadamente | `Abrir-Recuperado.cmd` |
+
+Use apenas dados fictícios. Em cada sessão, o comando exibe uma nova senha para o acesso local. Ao terminar, aguarde as confirmações no painel, saia e pressione Enter na janela do iniciador. Consulte os passos da [prévia descartável](../scripts/preview/LEIA-ME.md) e do [diário persistente](../scripts/local/LEIA-ME.md) antes de testar a recuperação. A cópia não é automática e os arquivos do banco local não recebem criptografia própria.
+
+## Montar a partir dos fontes
+
+Comece pela `main` que inclui os PRs #34, #40 e #41. Use Git, Python 3.11 ou mais recente, JDK 21 e um JAR de produção recém-gerado pelo [portão do projeto](HANDOVER.md#portão-reproduzível-no-windows). O montador compara os recursos do JAR com os arquivos versionados e exige fontes de produção limpas. Confira a procedência dos artefatos, pois a validação não inspeciona o conteúdo de todas as classes compiladas nem das bibliotecas de terceiros.
+
+O [PostgreSQL para Windows](https://www.postgresql.org/download/windows/) indica os [binários da EDB](https://www.enterprisedb.com/download-postgresql-binaries). O montador exige o ZIP de 64 bits `postgresql-17.12-4-windows-x64-binaries.zip`. Ele confere o [SHA-256 publicado pela EDB](https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip.sha256) antes de ler as entradas. Uma mudança de versão exige revisar o binário e atualizar o valor fixado no montador.
+
+Na raiz do repositório, informe um caminho de saída novo em uma pasta já existente fora de árvores Git. O exemplo usa a pasta acima do repositório.
+
+```powershell
+python -B scripts/local/test_package_windows.py
+python -B scripts/local/package-windows.py --postgres ..\postgresql-17.12-4-windows-x64-binaries.zip --output ..\Clara-Windows.zip
+```
+
+O montador seleciona arquivos explícitos dos iniciadores, guia, CSV e JAR. Compila a ferramenta de cópias e confere os iniciadores Java. O PostgreSQL vem com as licenças do servidor e das ferramentas. A saída não deve conter banco inicializado, login, senha, backup ou dados pessoais. O script não baixa arquivos nem substitui uma saída existente.
+
+Extraia o ZIP em uma pasta nova e execute os ensaios com todos os diários fechados. Ajuste a pasta de destino ao local usado na extração.
+
+```powershell
+python -B scripts/preview/verify-preview.py ..\Clara
+python -B scripts/local/verify-local.py ..\Clara
+python -B scripts/local/verify-backup.py ..\Clara
+```
+
+O último ensaio usa o perfil artificial para conferir a restauração de uma despesa editada. A validação de uma cópia pessoal é uma etapa separada do titular.

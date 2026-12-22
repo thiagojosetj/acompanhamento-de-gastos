@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Clara · Seu primeiro mês no Windows</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f8f5;color:#21372d;font:17px/1.58 "Segoe UI",system-ui,sans-serif}
+main{width:min(100% - 40px,960px);margin:auto;padding:32px 0 54px}
+header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:1em}
+header{border-bottom:1px solid #d9e1d9;padding-bottom:20px}
+.brand{font-size:32px;letter-spacing:-2px;font-weight:750}
+.brand span{color:#347753;margin-right:6px}
+small,.label,footer{color:#4f685a;font-size:14px}
+.label{font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+h1,h2,p{margin:0}h1{font-size:clamp(35px,5.1vw,56px);letter-spacing:-.045em;line-height:1.06;margin:14px 0 22px}
+h2{font-size:25px;letter-spacing:-.03em;line-height:1.24;margin-bottom:14px}
+.lead{max-width:740px;padding:42px 0 26px}
+.lead p{color:#455f52}
+.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:18px;align-items:stretch}
+.card{background:#fff;border:1px solid #dce5dd;border-radius:20px;padding:clamp(20px,3vw,32px)}
+.card p+p{margin-top:14px}
+.primary{background:#244f3e;border:0;color:white}
+.primary code{color:#ebf8dd;background:#37654e}
+.primary p{color:#f4f8f5}
+.primary strong{color:#fff}
+code{font:600 .87em/1.6 Consolas,"Courier New",monospace;background:#eaf0e9;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+aside{margin-top:20px;padding:16px 20px;border:1px solid #e3d5b7;border-radius:12px;background:#fff9ed;color:#5c4826}
+.example{margin:40px 0 32px}
+.example .grid{align-items:start}
+ol{padding:0 0 0 23px;margin:10px 0 0}
+li{margin-bottom:13px;padding-left:6px}li::marker{color:#356d52;font-weight:700}
+.totals{font-variant-numeric:tabular-nums;background:#eaf2e8;border:0}
+.line{padding:8px 0;border-bottom:1px solid #ccdbce;font-size:16px}
+.line b{white-space:nowrap}
+.big{font-size:clamp(28px,5vw,42px);line-height:1.1;letter-spacing:-.04em;color:#25523e;font-weight:700;margin:5px 0 15px}
+.totals p{margin-top:15px;font-size:15px}
+.backup{border-top:1px solid #d4dfd5;padding:30px 0}
+.backup p{margin-top:10px}
+footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
+@media(max-width:720px){.grid{grid-template-columns:1fr}header small{max-width:145px;text-align:right}main{padding-top:14px}.lead{padding:30px 0 20px}}
+@media print{body{background:white;font-size:11pt}main{width:100%;padding:0}h1{font-size:30px}
+.card,.primary,.primary p,.primary strong,.primary code{background:white;color:#21372d}.card{border:1px solid #bbb;break-inside:avoid;padding:16px}.lead,.backup{padding:12px 0}.example{margin:16px 0}h2{font-size:17px}.grid{grid-template-columns:1fr 1fr}.big{font-size:26px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><span aria-hidden="true">✳</span> clara.</div><small>Diário de gastos para Windows</small></header>
+<section class="lead">
+<div class="label">Primeiros passos</div>
+<h1>Seu primeiro mês na Clara</h1>
+<p>Extraia o ZIP inteiro e abra a pasta <strong>Clara</strong>. Você precisa do JDK 21 e de um navegador. O banco de testes já vem no pacote. Use apenas dados fictícios.</p>
+</section>
+<div class="grid">
+<section class="card primary">
+<h2>Quero guardar meus lançamentos</h2>
+<p>Na primeira vez, dê dois cliques em <code>Criar-Diario.cmd</code>. Para voltar depois, use <code>Abrir-Diario.cmd</code>.</p>
+<p>Os dados ficam neste perfil do Windows. O endereço do diário é <strong>127.0.0.1:18181</strong>. O comando precisa continuar aberto enquanto você usa o aplicativo.</p>
+</section>
+<section class="card">
+<h2>Quero experimentar</h2>
+<p>Abra <code>Abrir-Clara.cmd</code> para começar com o diário vazio. O navegador abre em um endereço temporário.</p>
+<p><strong>Ao encerrar, os registros desta prévia são apagados.</strong> O diário que você criou para guardar os lançamentos fica separado.</p>
+</section>
+</div>
+<aside>Use o usuário e a senha exibidos na janela do comando. A senha muda a cada abertura. Para terminar, aguarde a confirmação das alterações, saia da Clara, pressione <strong>Enter</strong> na janela do comando e espere o encerramento.</aside>
+<section class="example">
+<div class="grid">
+<div>
+<h2>Confira junho de 2026</h2>
+<ol>
+<li>Em um diário de testes vazio, escolha <strong>junho de 2026</strong>.</li>
+<li>Em <strong>Mais seções</strong>, abra <strong>Importação</strong>. Escolha <code>Exemplo-Junho-2026.csv</code> na pasta Clara.</li>
+<li>Selecione <strong>Conferir prévia</strong>. Confira os cinco registros novos e escolha <strong>Confirmar importação</strong>.</li>
+<li>Confira os números no painel. Se abrir a prévia do mesmo arquivo novamente, os cinco registros já devem aparecer como importados.</li>
+</ol>
+</div>
+<div class="card totals">
+<div class="label">Gasto líquido do exemplo</div>
+<div class="big">R$ 47,50</div>
+<div class="line"><span>Feira</span><b>R$ 35,00</b></div>
+<div class="line"><span>Caderno no cartão</span><b>R$ 12,50</b></div>
+<div class="line"><span>Receita separada</span><b>R$ 200,00</b></div>
+<p>O pagamento da fatura não soma a compra duas vezes. A transferência entre contas próprias também fica fora do gasto.</p>
+</div>
+</div>
+</section>
+<section class="backup">
+<h2>Guarde uma cópia do diário persistente</h2>
+<p>Com a Clara fechada, abra <code>Salvar-Copia.cmd</code>. Defina uma frase secreta exclusiva com pelo menos 12 caracteres e guarde-a separadamente. Sem ela, a cópia não pode ser recuperada. Os arquivos ficam em <code>%LOCALAPPDATA%\ClaraDiario-v1\copias</code>.</p>
+<p>Para conferir uma cópia que você mesmo criou, use <code>Restaurar-Copia.cmd</code>. Selecione o arquivo e informe a frase secreta. Abra <code>Abrir-Recuperado.cmd</code> para conferir os valores. A recuperação exige uma pasta nova e mantém o diário original intacto.</p>
+<p>O banco local fica no disco do computador. A cópia protegida por senha é manual. Antes de usar dados reais, valide a recuperação no ambiente de uso e proteja o dispositivo. Não envie arquivos ou senhas pelo chat ou pelo GitHub.</p>
+</section>
+<footer><span>Clara · Uso local com dados fictícios</span><span>Windows 64 bits · JDK 21 · PostgreSQL 17</span></footer>
+</main>
+</body>
+</html>
