@@ -162,7 +162,58 @@ let refundAmountTouched = false, refundConfirmedNotice = false;
 let interruptedCategoryParent = "";
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
+// Installation is a browser action. It never creates a vault or grants access to the ledger.
+if (typeof window !== "undefined" && window.matchMedia && window.addEventListener && byId("install-guide")) {
+  const mode = window.matchMedia("(display-mode: standalone)");
+  const button = byId("install-clara"), result = byId("install-result");
+  let offer = null;
+  const standalone = () => mode.matches || navigator.standalone === true;
+  function showInstallation() {
+    if (standalone()) offer = null;
+    button.hidden = !offer;
+    byId("install-manual").hidden = standalone() || Boolean(offer);
+    if (standalone()) result.textContent = "Você já abriu a Clara pelo ícone.";
+  }
+  showInstallation();
+  mode.addEventListener?.("change", showInstallation);
+  window.addEventListener("beforeinstallprompt", event => {
+    if (!appView.hidden || standalone() || typeof event.prompt !== "function") return;
+    event.preventDefault();
+    offer = event;
+    result.textContent = "";
+    showInstallation();
+  });
+  button.addEventListener("click", async () => {
+    const request = offer;
+    if (!request) return;
+    offer = null;
+    showInstallation();
+    try {
+      await request.prompt();
+      if ((await request.userChoice)?.outcome === "dismissed") result.textContent = "Instalação cancelada. Você pode continuar no navegador.";
+    } catch { result.textContent = "Use o menu do navegador para instalar a Clara."; }
+  });
+  window.addEventListener("appinstalled", () => {
+    offer = null;
+    button.hidden = byId("install-manual").hidden = true;
+    result.textContent = "Clara instalada. Abra pelo ícone para preparar seu cofre.";
+  });
+  async function findCapture() {
+    const link = byId("quick-capture");
+    link.hidden = true;
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration("/");
+      if (registration?.active?.scriptURL !== location.origin + "/clara-worker.js") return;
+      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v1"});
+      link.hidden = cache?.status !== 200 || cache.url !== location.origin + "/bolso.html";
+    } catch { /* Login stays available when the browser blocks offline storage. */ }
+  }
+  window.addEventListener("pageshow", findCapture);
+  document.addEventListener("clara:login", findCapture);
+}
+
 function showLogin() {
+  if (typeof CustomEvent !== "undefined") document.dispatchEvent?.(new CustomEvent("clara:login"));
   if (typeof ofxVersion !== "undefined") clearOfx();
   closeFieldEdit("none");
   clearFieldEditRetained(false);

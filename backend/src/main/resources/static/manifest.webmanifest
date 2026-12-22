@@ -6,6 +6,15 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "shortcuts": [
+    {
+      "name": "Anotar no cofre offline",
+      "short_name": "Captura offline",
+      "description": "Abra com a senha do cofre preparado neste aparelho.",
+      "url": "/bolso.html",
+      "icons": [{"src": "/clara-192.png", "sizes": "192x192", "type": "image/png"}]
+    }
+  ],
   "theme_color": "#335f4d",
   "background_color": "#f7f8f5",
   "icons": [

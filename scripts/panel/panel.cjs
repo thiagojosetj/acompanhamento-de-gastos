@@ -957,6 +957,22 @@ async function checkInstallationAssets(page) {
     const manifest = JSON.parse(response.data);
     assert.equal(manifest.start_url, "/");
     assert.equal(manifest.display, "standalone");
+    assert.equal(manifest.shortcuts[0].url, "/bolso.html");
+    await page.waitForSelector("#username");
+    await page.click("#install-guide summary");
+    assert.ok(await page.isHidden("#quick-capture"));
+    await page.evaluate(() => {
+      const request = new Event("beforeinstallprompt", {cancelable: true});
+      request.prompt = async () => {};
+      request.userChoice = Promise.resolve({outcome: "dismissed"});
+      window.dispatchEvent(request);
+    });
+    await page.click("#install-clara");
+    await expectText(page, "#install-result", "Instalação cancelada");
+    assert.ok(await page.isHidden("#install-clara"));
+    assert.ok(await page.isVisible("#install-manual"));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.click("#install-guide summary");
     for (const icon of manifest.icons) {
       assert.equal(new URL(icon.src, host).origin, host);
       const dimensions = await page.evaluate(async src => {
@@ -1004,7 +1020,10 @@ async function checkOffline(browser) {
     await page.fill("#pocket-repeat", key);
     await action("create");
     await expectText(page, "#pocket-feedback", "Cofre criado");
-    await page.click("#pocket-open");
+    assert.equal(await page.getAttribute("#pocket-open", "href"), "/bolso.html");
+    await page.click("#logout");
+    await page.waitForSelector("#username");
+    await page.click("#quick-capture");
     await page.waitForSelector("#pocket-password");
     await context.setOffline(true);
     await page.goto(host, {waitUntil: "domcontentloaded"});
@@ -1033,6 +1052,9 @@ async function checkOffline(browser) {
     await expectText(page, "#pocket-list", item);
     await context.setOffline(false);
     await page.click("#pocket-back");
+    await page.fill("#username", "qa-ui");
+    await page.fill("#password", password);
+    await page.press("#password", "Enter");
     await setup();
     await action("clean");
     await expectText(page, "#pocket-feedback", "Nenhum item idêntico");
