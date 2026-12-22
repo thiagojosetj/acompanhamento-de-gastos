@@ -2,6 +2,8 @@
 
 ## Desenvolvimento manual autorizado nesta sessão
 
+Na sessão manual de 21/12/2026, o dono também autorizou integrar na `main` os PRs desta rodada depois da revisão por agente e da CI aprovada. Conferir o commit revisado e o resultado de cada integração. Essa autorização se limita à sessão manual.
+
 Em 21/12/2026, o dono pediu desenvolvimento manual em etapas pequenas com commits frequentes, envio das branches ao GitHub, abertura de PRs e revisão por agentes. Pediu também o uso de modelos mais econômicos em tarefas adequadas. Acompanhar o limite de uso combinado para esta sessão. A preferência por entregas frequentes não altera o isolamento dos testes, a revisão nem a proteção dos dados.
 
 Em 17/12/2026, o dono pediu que o Codex avance nas entregas que pode testar sozinho, registre commits pequenos, abra PRs e use agentes para revisar cada PR antes de integrar na `main`. O coordenador confere o diff, trata os achados, verifica a CI da ponta revisada e confirma o merge na base. A autorização vale para este trabalho. A fila e a agenda seguem desativadas. O teste da restauração pessoal e o teste no celular continuam com o titular.
