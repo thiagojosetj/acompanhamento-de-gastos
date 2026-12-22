@@ -2,6 +2,7 @@ package br.com.acompanhamento.ledger;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -18,21 +19,57 @@ public class ManualCsvService {
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<Preview> preview(String owner, List<ManualCsv.Row> rows) {
-        List<Preview> result = new ArrayList<>();
-        for (ManualCsv.Row row : rows) {
-            var matches = jdbc.query("SELECT t.original_occurred_on, t.original_description, t.original_amount_minor, t.original_kind, t.deleted_at FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ?",
-                    (rs, i) -> rs.getTimestamp(5) == null && row.date().equals(rs.getObject(1, LocalDate.class)) && row.description().equals(rs.getString(2)) && row.amountMinor() == rs.getLong(3) && row.kind().name().equals(rs.getString(4)), owner, row.id());
-            result.add(new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(), matches.isEmpty() ? "NEW" : matches.get(0) ? "REPEATED" : "CONFLICT", false));
+        if (rows.isEmpty()) return List.of();
+        List<ManualCsv.Row> input = List.copyOf(rows);
+        // Only the number of placeholders depends on the batch. Every value is a bound parameter.
+        String values = String.join(", ", Collections.nCopies(input.size(), "(?::integer, ?::text, ?::date, ?::bigint, ?::text)"));
+        List<Object> parameters = new ArrayList<>();
+        for (int ordinal = 0; ordinal < input.size(); ordinal++) {
+            ManualCsv.Row row = input.get(ordinal);
+            Collections.addAll(parameters, ordinal, row.id(), row.date(), row.amountMinor(), row.kind().name());
         }
-        return result.stream().map(row -> {
-            if (!"NEW".equals(row.state())) return row;
-            boolean inBatch = result.stream().anyMatch(other -> other != row && "NEW".equals(other.state())
-                    && row.date().equals(other.date()) && row.amountMinor() == other.amountMinor() && row.kind().equals(other.kind()));
-            boolean possible = inBatch || Boolean.TRUE.equals(jdbc.queryForObject(
-                    "SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id = ? AND deleted_at IS NULL AND occurred_on = ? AND amount_minor = ? AND kind = ?)",
-                    Boolean.class, owner, LocalDate.parse(row.date()), row.amountMinor(), row.kind()));
-            return new Preview(row.id(), row.date(), row.description(), row.amountMinor(), row.kind(), row.state(), possible);
-        }).toList();
+        Collections.addAll(parameters, owner, owner);
+        String sql = """
+                WITH input_rows(ordinal, external_id, occurred_on, amount_minor, kind) AS (VALUES %s),
+                matched AS (
+                    SELECT i.*, t.id AS transaction_id, t.deleted_at, t.original_occurred_on,
+                           t.original_description, t.original_amount_minor, t.original_kind
+                    FROM input_rows i
+                    LEFT JOIN manual_csv_rows c ON c.owner_id = ? AND c.external_id = i.external_id
+                    LEFT JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id
+                ),
+                new_keys AS (
+                    SELECT occurred_on, amount_minor, kind, count(*) > 1 AS repeated_in_batch
+                    FROM matched WHERE transaction_id IS NULL
+                    GROUP BY occurred_on, amount_minor, kind
+                ),
+                possible AS (
+                    SELECT k.*, k.repeated_in_batch OR EXISTS (
+                        SELECT 1 FROM manual_transactions t
+                        WHERE t.owner_id = ? AND t.deleted_at IS NULL AND t.occurred_on = k.occurred_on
+                            AND t.amount_minor = k.amount_minor AND t.kind = k.kind
+                    ) AS possible_duplicate
+                    FROM new_keys k
+                )
+                SELECT m.ordinal, m.transaction_id, m.deleted_at, m.original_occurred_on,
+                       m.original_description, m.original_amount_minor, m.original_kind,
+                       m.transaction_id IS NULL AND COALESCE(p.possible_duplicate, false) AS possible_duplicate
+                FROM matched m
+                LEFT JOIN possible p USING (occurred_on, amount_minor, kind)
+                ORDER BY m.ordinal
+                """.formatted(values);
+        return List.copyOf(jdbc.query(sql, (rs, index) -> {
+            ManualCsv.Row row = input.get(rs.getInt("ordinal"));
+            boolean isNew = rs.getObject("transaction_id", UUID.class) == null;
+            boolean repeated = !isNew && rs.getTimestamp("deleted_at") == null
+                    && row.date().equals(rs.getObject("original_occurred_on", LocalDate.class))
+                    && row.description().equals(rs.getString("original_description"))
+                    && row.amountMinor() == rs.getLong("original_amount_minor")
+                    && row.kind().name().equals(rs.getString("original_kind"));
+            String state = isNew ? "NEW" : repeated ? "REPEATED" : "CONFLICT";
+            return new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(),
+                    state, rs.getBoolean("possible_duplicate"));
+        }, parameters.toArray()));
     }
 
     public record Preview(String id, String date, String description, long amountMinor, String kind, String state,
