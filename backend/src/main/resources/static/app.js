@@ -44,6 +44,7 @@ let categoryOutcomeUnknown = false;
 const pendingBudgetMutations = new Set();
 const budgetFilters = ["all", "above", "at", "below", "unset"];
 let budgetRows = null;
+let fieldEditDraft = null;
 let budgetOutcomeUnknown = false, budgetRecoveryDirty = false;
 const pendingLedgerMutations = new Set();
 let recurrenceVersion = 0;
@@ -155,6 +156,7 @@ let interruptedCategoryParent = "";
 let transferCandidates = [];
 let transferCandidateOffset = 0, transferLinkOffset = 0, transferFirst = null, transferSecond = null;
 function showLogin() {
+  closeFieldEdit("none");
   byId("balance-coverage").textContent = "—";
   byId("more-sections").open = false;
   recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
@@ -731,6 +733,72 @@ function markBudgetUncertain() {
   clearBudgets("Orçamento ou gastos não confirmados. Atualize o mês.");
 }
 
+function openFieldEdit(options) {
+  if (fieldEditDraft || !options.trigger.isConnected || !ledgerOwnerToken || ledgerHasPendingOperation() || !options.current()) return;
+  fieldEditDraft = {...options, session: sessionVersion, owner: ledgerOwnerToken, month: byId("month").value, version: requestVersion};
+  byId("field-edit-title").textContent = options.title;
+  byId("field-edit-context").textContent = options.context;
+  byId("field-edit-label").textContent = options.label;
+  byId("field-edit-input").value = options.value;
+  byId("field-edit-input").inputMode = options.inputMode;
+  byId("field-edit-message").textContent = "";
+  byId("field-edit-input").removeAttribute("aria-invalid");
+  byId("field-edit-dialog").showModal();
+  byId("field-edit-input").focus();
+}
+
+function closeFieldEdit(focus = "trigger") {
+  const draft = fieldEditDraft;
+  if (!draft) return;
+  fieldEditDraft = null;
+  byId("field-edit-input").value = "";
+  byId("field-edit-input").removeAttribute("aria-invalid");
+  byId("field-edit-context").textContent = "";
+  byId("field-edit-message").textContent = "";
+  byId("field-edit-dialog").close();
+  if (focus === "trigger" && draft.trigger.isConnected) draft.trigger.focus();
+  else if (focus !== "none") byId(draft.heading).focus();
+}
+
+function fieldEditName(raw) {
+  const name = raw.trim();
+  if (!name || name.length > 80) throw new Error("Informe um nome de 1 a 80 caracteres.");
+  return name;
+}
+
+function fieldEditBudget(raw) {
+  let amount;
+  try { amount = parseBalance(raw); }
+  catch { throw new Error("Informe um limite em reais, como 25,90, dentro do valor permitido."); }
+  if (amount < 0) throw new Error("Informe um limite igual ou maior que zero.");
+  return amount;
+}
+
+byId("field-edit-cancel").addEventListener("click", () => closeFieldEdit());
+byId("field-edit-dialog").addEventListener("cancel", event => { event.preventDefault(); closeFieldEdit(); });
+byId("field-edit-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const draft = fieldEditDraft;
+  if (!draft) return;
+  if (draft.session !== sessionVersion || draft.owner !== ledgerOwnerToken) { closeFieldEdit("none"); return; }
+  const input = byId("field-edit-input"), message = byId("field-edit-message");
+  if (!draft.trigger.isConnected || draft.version !== requestVersion || draft.month !== byId("month").value || ledgerHasPendingOperation() || !draft.current()) {
+    message.textContent = "Os dados mudaram. Cancele e atualize o mês antes de editar novamente.";
+    return;
+  }
+  let value;
+  try { value = draft.parse(input.value); }
+  catch (error) { message.textContent = error.message; input.setAttribute("aria-invalid", "true"); input.focus(); return; }
+  closeFieldEdit();
+  const pending = draft.save(value), heading = byId(draft.heading);
+  if (!draft.trigger.isConnected) heading.focus();
+  await pending;
+  if (draft.session === sessionVersion && draft.owner === ledgerOwnerToken && document.activeElement === heading) {
+    const buttons = byId(draft.list).querySelectorAll("button[data-field-edit-key]");
+    Array.from(buttons).find(button => button.getAttribute("data-field-edit-key") === draft.key)?.focus();
+  }
+});
+
 function clearBudgets(message) {
   budgetRows = null;
   byId("budget-alert").hidden = true;
@@ -818,17 +886,13 @@ function renderBudgets(budgets, groups, month) {
     text.textContent = `${label} · Gasto líquido ${formatBalance(spent)} · ${limit}${comparison}`;
     const set = document.createElement("button"); set.type = "button"; set.className = "text-button"; set.textContent = "Definir limite";
     set.setAttribute("aria-label", `Definir orçamento de ${label}`);
-    set.addEventListener("click", async () => {
-      if (budgetRows !== nodes) return;
-      const raw = window.prompt("Limite mensal em reais (zero é permitido)", budget.amountMinor === null ? "" : balanceInput(budget.amountMinor));
-      if (raw === null) return;
-      let amountMinor;
-      try {
-        amountMinor = parseBalance(raw);
-        if (amountMinor < 0) throw new Error("Informe um limite igual ou maior que zero.");
-      } catch (error) { byId("budget-status").textContent = error.message; return; }
-      await saveBudget(month, budget.categoryId, amountMinor, budget.revision);
-    });
+    const key = `${month}:${budget.categoryId}`;
+    set.setAttribute("data-field-edit-key", key);
+    set.addEventListener("click", () => openFieldEdit({trigger: set, heading: "budget-heading", list: "budget-list", key,
+      title: "Definir limite mensal", context: `${label} · ${month}`, label: "Limite em reais (zero é permitido)",
+      value: budget.amountMinor === null ? "" : balanceInput(budget.amountMinor), inputMode: "decimal", parse: fieldEditBudget,
+      current: () => budgetRows === nodes && month === byId("month").value,
+      save: amountMinor => saveBudget(month, budget.categoryId, amountMinor, budget.revision)}));
     const clear = document.createElement("button"); clear.type = "button"; clear.className = "text-button"; clear.textContent = "Remover limite";
     clear.setAttribute("aria-label", `Remover orçamento de ${label}`);
     clear.hidden = budget.amountMinor === null;
@@ -908,6 +972,7 @@ function showLedgerSessionChanged() {
 
 // Invalidate immediately on input, even if the user returns to the same value before change.
 function clearMonth(message, dueCount = "A confirmar") {
+  closeFieldEdit("section");
   requestVersion++;
   const month = byId("month").value;
   clearEvolution(message ?? "Carregando evolução…");
@@ -2425,12 +2490,14 @@ function renderAccounts() {
         await changeAccount("ACCOUNT_BALANCE", {action: "ACCOUNT_BALANCE", accountId: account.id, amountMinor: null, date: null, revision: account.balanceRevision});
       }
     });
+    const version = accountVersion;
     const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-button";
     edit.textContent = "Renomear"; edit.setAttribute("aria-label", `Renomear ${account.name}`);
-    edit.addEventListener("click", async () => {
-      const name = window.prompt("Novo nome", account.name);
-      if (name !== null) await changeAccount("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind});
-    });
+    edit.setAttribute("data-field-edit-key", account.id);
+    edit.addEventListener("click", () => openFieldEdit({trigger: edit, heading: "accounts-heading", list: "account-list", key: account.id,
+      title: account.kind === "ACCOUNT" ? "Renomear conta" : "Renomear carteira", context: account.name, label: "Novo nome", value: account.name,
+      inputMode: "text", parse: fieldEditName, current: () => version === accountVersion && loadingAccountVersion !== accountVersion && accounts?.includes(account),
+      save: name => changeAccount("ACCOUNT_EDIT", {action: "ACCOUNT_EDIT", accountId: account.id, revision: account.metadataRevision, name, kind: account.kind})}));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button";
     remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir ${account.name}`);
     remove.addEventListener("click", async () => {
@@ -2529,6 +2596,7 @@ function clearCategoryParents() {
 }
 
 function renderCategories() {
+  const version = categoryVersion;
   const parentSelect = byId("category-parent");
   const currentParent = parentSelect.value || interruptedCategoryParent;
   const rootOption = document.createElement("option"); rootOption.value = ""; rootOption.textContent = "Nenhuma — criar categoria principal";
@@ -2563,11 +2631,13 @@ function renderCategories() {
       await writeCategory({action:"CATEGORY_PARENT",categoryId:category.id,revision:category.revision,name:null,parentId});
     });
     const rename = document.createElement("button"); rename.type = "button"; rename.className = "text-button"; rename.textContent = "Renomear"; rename.setAttribute("aria-label", `Renomear ${category.name}`);
-    rename.addEventListener("click", async () => {
-      const name = window.prompt("Novo nome da categoria", category.name);
-      if (name === null) return;
+    rename.setAttribute("data-field-edit-key", category.id);
+    rename.addEventListener("click", () => {
       if (!Number.isSafeInteger(category.revision) || category.revision < 0) { byId("category-message").textContent = "Revisão indisponível. Atualize a lista."; return; }
-      await writeCategory({action:"CATEGORY_RENAME",categoryId:category.id,revision:category.revision,name:name.trim(),parentId:null});
+      openFieldEdit({trigger: rename, heading: "categories-heading", list: "category-list", key: category.id,
+        title: "Renomear categoria", context: categoryLabel(category), label: "Novo nome", value: category.name, inputMode: "text", parse: fieldEditName,
+        current: () => version === categoryVersion && categories?.includes(category),
+        save: name => writeCategory({action:"CATEGORY_RENAME",categoryId:category.id,revision:category.revision,name,parentId:null})});
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "text-button"; remove.textContent = "Excluir"; remove.setAttribute("aria-label", `Excluir categoria ${category.name}`);
     remove.addEventListener("click", async () => {

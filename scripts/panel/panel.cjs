@@ -601,6 +601,51 @@ async function checkRecurrenceDraft(page) {
   await page.fill("#recurrence-name", "Rascunho antes da saída");
 }
 
+async function checkFieldEdits(page) {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const button = name => page.getByRole("button", {name, exact: true});
+  const dialog = page.locator("#field-edit-dialog");
+  const input = page.locator("#field-edit-input");
+  async function open(name, context) {
+    const trigger = button(name);
+    await trigger.press("Enter");
+    await dialog.waitFor();
+    await expectText(page, "#field-edit-context", context);
+    assert.ok(await input.evaluate(field => field === document.activeElement));
+    await checkWidth(page);
+    return trigger;
+  }
+  const original = await open("Renomear Principal fictícia", "Principal fictícia");
+  assert.equal(await input.inputValue(), "Principal fictícia");
+  await input.fill("Rascunho descartado");
+  await input.press("Escape");
+  await dialog.waitFor({state: "hidden"});
+  assert.ok(await original.evaluate(field => field === document.activeElement));
+  assert.equal(await input.inputValue(), "");
+
+  await page.click("#budget-filter-all");
+  await open("Definir orçamento de Sem limite", "Sem limite");
+  assert.equal(await input.getAttribute("inputmode"), "decimal");
+  await input.fill("-1,23");
+  await input.press("Enter");
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  assert.equal(await input.inputValue(), "-1,23");
+  assert.ok(await dialog.isVisible());
+  await input.fill("18,90");
+  await input.press("Enter");
+  await dialog.waitFor({state: "hidden"});
+  await expectText(page, "#budget-list", "R$ 18,90");
+  await open("Renomear Sem limite", "Sem limite");
+  await input.fill("Categoria renomeada");
+  await page.click("#field-edit-save");
+  await button("Renomear Categoria renomeada").waitFor();
+  await open("Renomear Principal fictícia", "Principal fictícia");
+  await input.fill("Reserva local");
+  await input.press("Enter");
+  await button("Renomear Reserva local").waitFor();
+  await checkWidth(page);
+}
+
 async function checkInstallationAssets(page) {
   const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute("href");
   assert.equal(manifestUrl, "/manifest.webmanifest");
@@ -652,7 +697,7 @@ async function run() {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);
       await check(page);
     }

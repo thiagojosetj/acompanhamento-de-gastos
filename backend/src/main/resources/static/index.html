@@ -386,6 +386,17 @@
       </div>
       <footer><a class="back-to-sections" href="#panel-nav">↑ Voltar às seções</a><span>Clara · Organização financeira pessoal</span></footer>
     </main>
+    <dialog id="field-edit-dialog" aria-labelledby="field-edit-title" aria-describedby="field-edit-context">
+      <form id="field-edit-form" class="entry-form" novalidate>
+        <h2 id="field-edit-title"></h2>
+        <p id="field-edit-context"></p>
+        <label id="field-edit-label" for="field-edit-input"></label>
+        <input id="field-edit-input" type="text" aria-describedby="field-edit-message">
+        <p id="field-edit-message" class="message" role="alert"></p>
+        <button type="submit" id="field-edit-save" class="button primary">Confirmar</button>
+        <button type="button" id="field-edit-cancel" class="text-button">Cancelar</button>
+      </form>
+    </dialog>
   </div>
   <noscript>Ative o JavaScript para usar o aplicativo.</noscript>
 </body>

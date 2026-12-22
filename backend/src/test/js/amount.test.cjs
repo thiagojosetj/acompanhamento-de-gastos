@@ -1515,7 +1515,11 @@ test("budget filters retain the original set and remove actions with their categ
   await app.month();
   assert.equal(get("budget-filter-all").ariaPressed, "true");
   choose("unset");
-  const setting = get("budget-list").children[1].children[1].listeners.click();
+  get("budget-list").children[1].children[1].listeners.click();
+  assert.equal(get("field-edit-dialog").open, true);
+  assert.equal(get("field-edit-input").value, "");
+  get("field-edit-input").value = "1,23";
+  const setting = get("field-edit-form").listeners.submit({preventDefault() {}});
   assert.equal(get("budget-list").children.length, 0);
   assert.equal(get("budget-filters").hidden, true);
   assert.equal(get("budget-alert").hidden, true);
@@ -1526,6 +1530,90 @@ test("budget filters retain the original set and remove actions with their categ
   assert.deepEqual(writes.filter(write => write.url.endsWith("/budget")).map(write => write.payload), [
     {month:"2026-12", categoryId:"removed", amountMinor:123, revision:4},
     {month:"2026-12", categoryId:"water", amountMinor:null, revision:2}
+  ]);
+});
+
+test("budget dialog gives inline validation, returns focus on cancel and refuses a stale month", async () => {
+  const {app, get, writes} = budgetPanel();
+  await app.month();
+  const button = get("budget-list").children[0].children[1];
+  button.listeners.click();
+  assert.equal(get("field-edit-title").textContent, "Definir limite mensal");
+  assert.match(get("field-edit-context").textContent, /Casa.*2026-12/);
+  assert.equal(get("field-edit-input").inputMode, "decimal");
+  assert.equal(get("field-edit-input").value, "1,25");
+  get("field-edit-input").value = "-1";
+  await get("field-edit-form").listeners.submit({preventDefault() {}});
+  assert.match(get("field-edit-message").textContent, /maior que zero/);
+  assert.equal(get("field-edit-input").getAttribute("aria-invalid"), "true");
+  let focused = false; button.focus = () => { focused = true; };
+  get("field-edit-dialog").listeners.cancel({preventDefault() {}});
+  assert.equal(get("field-edit-dialog").open, false);
+  assert.equal(get("field-edit-input").value, "");
+  assert.equal(focused, true);
+  button.listeners.click();
+  get("month").value = "2027-01";
+  await get("field-edit-form").listeners.submit({preventDefault() {}});
+  assert.match(get("field-edit-message").textContent, /dados mudaram/);
+  assert.equal(writes.length, 0);
+  app.logout();
+  assert.equal(get("field-edit-dialog").open, false);
+  assert.equal(get("field-edit-context").textContent, "");
+  await get("field-edit-form").listeners.submit({preventDefault() {}});
+  assert.equal(writes.length, 0);
+});
+
+test("shared name editor preserves account kind, category identity and revisions", async () => {
+  const writes = [], requests = [];
+  const accounts = ["one", "two"].map((id, index) => ({id, name: `Conta ${id}`, kind: index ? "WALLET" : "ACCOUNT",
+    currency:"BRL", balanceStatus:"UNKNOWN", balanceMinor:null, balanceDate:null, balanceRevision:1, metadataRevision:index + 2}));
+  const categories = [{id:"root", name:"Casa", parentId:null, revision:3}, {id:"child", name:"Água", parentId:"root", revision:7}];
+  const data = {month:"2026-12", ownerToken:testOwnerToken, currency:"BRL", expensesMinor:0, incomeMinor:0,
+    expensesByAccount:[], budgets:[], expensesByCategory:[], transactions:[], refunds:[]};
+  const {app, document} = refundSelectionApp(() => ({ok:false}), {
+    fetch: async (url, options) => {
+      requests.push(url);
+      if (url === "/api/accounts") return {ok:true, json:async () => accounts};
+      if (url === "/api/categories") return {ok:true, json:async () => categories};
+      if (url === "/api/csrf") return {ok:true, json:async () => ({headerName:"X-CSRF", token:"synthetic"})};
+      if (options.method === "PUT") {
+        writes.push({url, payload:JSON.parse(options.body)});
+        return {ok:true, status:204};
+      }
+      if (url === "/api/transactions?month=2026-12") return {ok:true, json:async () => data};
+      return {ok:false, status:503};
+    }
+  });
+  const get = id => document.getElementById(id), submit = () => get("field-edit-form").listeners.submit({preventDefault() {}});
+  get("month").value = data.month;
+  await app.month(); await new Promise(resolve => setImmediate(resolve));
+  const accountButton = get("account-list").children[1].children[3];
+  accountButton.listeners.click();
+  assert.equal(get("field-edit-title").textContent, "Renomear carteira");
+  assert.equal(get("field-edit-input").value, "Conta two");
+  assert.equal(document.activeElement, get("field-edit-input"));
+  get("field-edit-input").value = " "; await submit();
+  assert.match(get("field-edit-message").textContent, /nome/);
+  assert.equal(writes.length, 0);
+  get("field-edit-input").value = " Carteira nova "; await submit();
+  assert.deepEqual(writes.filter(write => write.url.endsWith("/account")).map(write => write.payload), [
+    {action:"ACCOUNT_EDIT", accountId:"two", revision:3, name:"Carteira nova", kind:"WALLET"}
+  ]);
+  await new Promise(resolve => setImmediate(resolve));
+  const categoryButton = get("category-list").children[1].children[2];
+  categoryButton.listeners.click();
+  assert.equal(get("field-edit-title").textContent, "Renomear categoria");
+  assert.equal(get("field-edit-context").textContent, "Casa / Água");
+  assert.equal(get("field-edit-input").value, "Água");
+  await app.categories();
+  get("field-edit-input").value = "Luz"; await submit();
+  assert.match(get("field-edit-message").textContent, /dados mudaram/);
+  assert.equal(writes.filter(write => write.url.endsWith("/category")).length, 0);
+  get("field-edit-cancel").listeners.click();
+  get("category-list").children[1].children[2].listeners.click();
+  get("field-edit-input").value = "Luz"; await submit();
+  assert.deepEqual(writes.filter(write => write.url.endsWith("/category")).map(write => write.payload), [
+    {action:"CATEGORY_RENAME", categoryId:"child", revision:7, name:"Luz", parentId:null}
   ]);
 });
 
@@ -4228,11 +4316,16 @@ function refundSelectionApp(page, overrides = {}) {
   const controls = new Map(), requests = [];
   function element() {
     return {
-      value: "", hidden: false, disabled: false, listeners: {}, children: [], textContent: "",
+      value: "", hidden: false, disabled: false, listeners: {}, children: [], textContent: "", attributes: {}, open: false,
       addEventListener(type, handler) { this.listeners[type] = handler; },
       replaceChildren(...children) { this.children = children; },
       append(...children) { this.children.push(...children); },
-      setAttribute() {}, reset() {}, focus() {}, querySelector() { return {disabled: false}; }
+      setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }, getAttribute(name) { return this.attributes[name] ?? null; },
+      showModal() { this.open = true; }, close() { this.open = false; },
+      contains(node) { return this === node || this.children.some(child => child.contains(node)); },
+      get isConnected() { return [...controls.values()].some(root => root.contains(this)); },
+      reset() {}, focus() { document.activeElement = this; }, querySelector() { return {disabled: false}; },
+      querySelectorAll() { return this.children.flatMap(child => [child, ...child.querySelectorAll()]); }
     };
   }
   const document = {
