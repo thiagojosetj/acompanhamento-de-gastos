@@ -901,7 +901,19 @@ async function checkOffline(browser) {
     await page.fill("#username", "qa-ui");
     await page.fill("#password", password);
     await page.press("#password", "Enter");
+    await expectText(page, "#expenses", "R$");
+    const beforeRepair = await page.evaluate(async () => {
+      const cache = await caches.open("clara-bolso-v1");
+      if (!await cache.delete("/clara-pocket-store.js")) throw new Error("Missing fixture");
+      return localStorage.getItem("clara-pocket-v1");
+    });
+    assert.ok(beforeRepair);
     await setup();
+    assert.ok(await page.evaluate(async saved => {
+      const cache = await caches.open("clara-bolso-v1");
+      return (await cache.match("/clara-pocket-store.js"))?.status === 200 &&
+        saved === localStorage.getItem("clara-pocket-v1") && (await cache.keys()).length === 4;
+    }, beforeRepair));
     await action("clean");
     await expectText(page, "#pocket-feedback", "Nenhum item idêntico");
     await action("import");

@@ -14,11 +14,43 @@
           .some(worker => worker && worker.scriptURL !== absolute)) throw new Error();
   }
 
+  async function cacheComplete() {
+    if (!await caches.has(cacheName)) return false;
+    const cache = await caches.open(cacheName);
+    const mime = ["text/html", "text/css", "text/javascript|application/javascript", "text/javascript|application/javascript"];
+    if ((await cache.keys()).length !== files.length) return false;
+    for (const [index, path] of files.entries()) {
+      const response = await cache.match(path);
+      const type = response?.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+      if (response?.status !== 200 || response.redirected || response.url !== location.origin + path
+          || !mime[index].split("|").includes(type) || !(await response.arrayBuffer()).byteLength) return false;
+    }
+    return true;
+  }
+
+  function requestRepair(worker) {
+    if (worker.scriptURL !== new URL(script, location.origin).href) throw new Error();
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      const finish = ok => {
+        clearTimeout(timer);
+        channel.port1.close();
+        if (ok) resolve(); else reject(new Error());
+      };
+      const timer = setTimeout(() => finish(false), 20000);
+      channel.port1.onmessage = event => finish(event.data?.type === "CLARA_REPAIRED_V1" && event.data.ok === true);
+      try { worker.postMessage({type: "CLARA_REPAIR_V1"}, [channel.port2]); }
+      catch { finish(false); }
+    });
+  }
+
   async function install(current) {
     if (!root.isSecureContext || !navigator.locks || !root.crypto?.subtle) throw new Error();
-    ourWorker(await navigator.serviceWorker.getRegistration("/"));
+    const existing = await navigator.serviceWorker.getRegistration("/");
+    ourWorker(existing);
     if (!current()) return;
-    const registration = await navigator.serviceWorker.register(script, {scope: "/", updateViaCache: "none"});
+    const registration = existing?.active?.state === "activated" ? existing
+      : await navigator.serviceWorker.register(script, {scope: "/", updateViaCache: "none"});
     ourWorker(registration);
     for (let attempt = 0; attempt < 100 && current(); attempt++) {
       if (registration.active?.state === "activated") break;
@@ -27,13 +59,15 @@
     }
     if (!current()) return;
     ourWorker(registration);
-    if (registration.active?.state !== "activated" || !await caches.has(cacheName)) throw new Error();
-    const cache = await caches.open(cacheName);
-    for (const path of files) {
-      const response = await cache.match(path);
-      if (response?.status !== 200 || response.url !== location.origin + path ||
-          !(await response.arrayBuffer()).byteLength) throw new Error();
+    if (registration.active?.state !== "activated") throw new Error();
+    if (!await cacheComplete()) {
+      if (!current()) return;
+      const latest = await navigator.serviceWorker.getRegistration("/");
+      ourWorker(latest);
+      if (!latest?.active || latest.active.state !== "activated") throw new Error();
+      await requestRepair(latest.active);
     }
+    if (!current() || !await cacheComplete()) throw new Error();
   }
 
   async function disable(current) {
@@ -80,6 +114,8 @@
   async function start(ctx) {
     if (!await verify(ctx)) return;
     await install(ctx.current);
+    if (!ctx.current()) return;
+    await (ctx.loadStore ? ctx.loadStore() : import("/clara-pocket-store.js"));
     if (!ctx.current()) return;
     const message = field("feedback");
     let running = false;

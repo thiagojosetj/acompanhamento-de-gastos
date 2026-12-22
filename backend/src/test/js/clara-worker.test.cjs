@@ -21,7 +21,7 @@ function assetResponse(url, options = {}) {
   return response;
 }
 
-function harness({download, navigation, failPut = -1, existing = []} = {}) {
+function harness({download, navigation, failPut = -1, existing = [], active = false} = {}) {
   const handlers = {}, calls = [], stores = new Map(existing.map(name => [name, new Map()]));
   let claimed = 0, writes = 0;
   const caches = {
@@ -43,12 +43,12 @@ function harness({download, navigation, failPut = -1, existing = []} = {}) {
   };
   let timeout, timeoutMs;
   const context = {
-    self: {location: {origin}, addEventListener(name, listener) { handlers[name] = listener; },
+    self: {location: {origin}, registration: {active: active ? {} : null}, addEventListener(name, listener) { handlers[name] = listener; },
       clients: {async claim() { claimed++; }}},
     caches, Request, Response, URL, AbortController,
     fetch(request, options) {
       calls.push({request, options});
-      if (options) return navigation?.(request, options) ?? Promise.resolve(assetResponse(request.url));
+      if (request.mode === "navigate") return navigation?.(request, options) ?? Promise.resolve(assetResponse(request.url));
       return download?.(request) ?? Promise.resolve(assetResponse(request.url));
     },
     setTimeout(callback, ms) { timeout = callback; timeoutMs = ms; return 1; },
@@ -66,7 +66,14 @@ function harness({download, navigation, failPut = -1, existing = []} = {}) {
       respondWith(value) { response = value; }});
     return response;
   }
-  return {calls, stores, life, route, claimed: () => claimed, timeout: () => timeout?.(), timeoutMs: () => timeoutMs};
+  function message(data, source = {type:"window", url:origin + "/"}, from = origin) {
+    let pending, reply;
+    handlers.message({data, source, origin:from, ports:[{postMessage(value) { reply = value; }}],
+      waitUntil(value) { pending = value; }});
+    return pending ? pending.then(() => reply) : undefined;
+  }
+  return {calls, stores, life, route, message, setActive: () => { context.self.registration.active = {}; },
+    claimed: () => claimed, timeout: () => timeout?.(), timeoutMs: () => timeoutMs};
 }
 
 test("install prefetches exactly four public resources, then activation removes only older owned versions", async () => {
@@ -114,7 +121,8 @@ test("same version reuse does not overwrite a complete cache or delete partial s
   assert.equal(sw.calls.length, 4);
   assert.equal(sw.stores.get(version).get(origin + "/bolso.html"), original);
   sw.stores.get(version).delete(origin + "/bolso.js");
-  await assert.rejects(sw.life("install"));
+  sw.setActive();
+  await sw.life("install");
   assert.equal(sw.stores.get(version).size, 3);
   assert.equal(sw.calls.length, 4);
 });
@@ -165,4 +173,47 @@ test("network exception and timeout use only the installed pocket page", async (
   timed.timeout();
   assert.equal(await pending, timed.stores.get(version).get(origin + "/bolso.html"));
   assert.equal(timed.calls.at(-1).options.signal.aborted, true);
+});
+
+test("repair accepts only fixed messages from the Clara window and restores missing assets", async () => {
+  const sw = harness();
+  await sw.life("install");
+  const entries = sw.stores.get(version);
+  const preserved = entries.get(origin + "/bolso.html");
+  entries.delete(origin + "/bolso.js");
+  assert.equal(sw.message({type:"CLARA_REPAIR_V1"}, {type:"window", url:"https://other.example/"}), undefined);
+  assert.equal(sw.message({type:"CLARA_REPAIR_V1", path:"/api/accounts"}), undefined);
+  assert.equal(sw.message({type:"CLARA_REPAIR_V1"}, {type:"window", url:origin + "/"}, "https://other.example"), undefined);
+  assert.equal((await sw.message({type:"CLARA_REPAIR_V1"})).ok, true);
+  assert.equal(entries.size, 4);
+  assert.equal(entries.get(origin + "/bolso.html"), preserved);
+  assert.equal(sw.calls.length, 5);
+  const request = sw.calls.at(-1);
+  assert.equal(request.request.url, origin + "/bolso.js");
+  assert.equal(request.options.credentials, "omit");
+  assert.equal(request.options.redirect, "error");
+});
+
+test("failed repair preserves valid entries and never changes other caches", async () => {
+  let fail = false;
+  const sw = harness({existing:["unrelated"], download: request => Promise.resolve(
+    assetResponse(request.url, fail ? {mime:"text/html"} : {}))});
+  await sw.life("install");
+  const entries = sw.stores.get(version), original = entries.get(origin + "/bolso.html");
+  entries.delete(origin + "/bolso.css");
+  fail = true;
+  assert.equal((await sw.message({type:"CLARA_REPAIR_V1"})).ok, false);
+  assert.equal(entries.get(origin + "/bolso.html"), original);
+  assert.equal(entries.size, 3);
+  assert.ok(sw.stores.has("unrelated"));
+});
+
+test("fresh registration repairs an orphan without deleting valid entries", async () => {
+  const sw = harness({active:false});
+  await sw.life("install");
+  const entries = sw.stores.get(version), original = entries.get(origin + "/bolso.html");
+  entries.delete(origin + "/bolso.css");
+  await sw.life("install");
+  assert.equal(entries.size, 4);
+  assert.equal(entries.get(origin + "/bolso.html"), original);
 });
