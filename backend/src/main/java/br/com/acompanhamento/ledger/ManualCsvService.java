@@ -22,12 +22,21 @@ public class ManualCsvService {
         for (ManualCsv.Row row : rows) {
             var matches = jdbc.query("SELECT t.original_occurred_on, t.original_description, t.original_amount_minor, t.original_kind, t.deleted_at FROM manual_csv_rows c JOIN manual_transactions t ON t.owner_id = c.owner_id AND t.id = c.transaction_id WHERE c.owner_id = ? AND c.external_id = ?",
                     (rs, i) -> rs.getTimestamp(5) == null && row.date().equals(rs.getObject(1, LocalDate.class)) && row.description().equals(rs.getString(2)) && row.amountMinor() == rs.getLong(3) && row.kind().name().equals(rs.getString(4)), owner, row.id());
-            result.add(new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(), matches.isEmpty() ? "NEW" : matches.get(0) ? "REPEATED" : "CONFLICT"));
+            result.add(new Preview(row.id(), row.date().toString(), row.description(), row.amountMinor(), row.kind().name(), matches.isEmpty() ? "NEW" : matches.get(0) ? "REPEATED" : "CONFLICT", false));
         }
-        return result;
+        return result.stream().map(row -> {
+            if (!"NEW".equals(row.state())) return row;
+            boolean inBatch = result.stream().anyMatch(other -> other != row && "NEW".equals(other.state())
+                    && row.date().equals(other.date()) && row.amountMinor() == other.amountMinor() && row.kind().equals(other.kind()));
+            boolean possible = inBatch || Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM manual_transactions WHERE owner_id = ? AND deleted_at IS NULL AND occurred_on = ? AND amount_minor = ? AND kind = ?)",
+                    Boolean.class, owner, LocalDate.parse(row.date()), row.amountMinor(), row.kind()));
+            return new Preview(row.id(), row.date(), row.description(), row.amountMinor(), row.kind(), row.state(), possible);
+        }).toList();
     }
 
-    public record Preview(String id, String date, String description, long amountMinor, String kind, String state) { }
+    public record Preview(String id, String date, String description, long amountMinor, String kind, String state,
+            boolean possibleDuplicate) { }
 
     @Transactional
     public void apply(String owner, UUID operation, String digest, List<ManualCsv.Row> rows) {

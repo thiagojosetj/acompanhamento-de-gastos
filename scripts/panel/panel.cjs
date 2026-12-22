@@ -506,6 +506,32 @@ async function checkInstallmentChoices(page) {
   await checkWidth(page);
 }
 
+async function checkCsvDuplicateWarning(page) {
+  const header = "id,date,description,amount_minor,kind\n";
+  const suspect = "possible-duplicate,2026-01-15,Outra descrição fictícia,350,EXPENSE";
+  const remaining = "other-new,2026-01-15,Item fictício distinto,349,EXPENSE";
+  await page.fill("#csv-input", header + suspect + "\n" + remaining);
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "Possível duplicata");
+  assert.equal(await page.locator("#csv-list > li").filter({hasText: "Possível duplicata"}).count(), 1);
+  assert.ok(await page.isDisabled("#csv-apply"));
+  await page.check("#csv-warning-accept");
+  assert.ok(await page.isEnabled("#csv-apply"));
+  await page.uncheck("#csv-warning-accept");
+  assert.ok(await page.isDisabled("#csv-apply"));
+  await checkWidth(page);
+  await page.getByRole("button", {name: "Retirar do CSV: possible-duplicate"}).click();
+  assert.equal(await page.inputValue("#csv-input"), header + remaining);
+  assert.ok(await page.isHidden("#csv-warning-choice"));
+  assert.ok(await page.isDisabled("#csv-apply"));
+  await page.click("#csv-preview");
+  await expectText(page, "#csv-list", "other-new");
+  assert.ok(await page.isHidden("#csv-warning-choice"));
+  assert.ok(await page.isEnabled("#csv-apply"));
+  assert.equal(await page.locator("#csv-list > li").count(), 1);
+  await page.fill("#csv-input", "");
+}
+
 async function checkCsv(page) {
   await page.setViewportSize({ width: 320, height: 840 });
   await page.locator('section[aria-labelledby="csv-heading"] details, #csv-heading ~ details')
@@ -556,6 +582,8 @@ async function checkCsv(page) {
   assert.ok(await page.isDisabled("#csv-apply"));
   assert.equal(writes, 2);
   await checkWidth(page);
+  await checkCsvDuplicateWarning(page);
+  assert.equal(writes, 2);
 }
 
 async function checkGoalDraft(page) {

@@ -3820,7 +3820,7 @@ test("lost CSV import keeps only commitment and recovers its receipt after reloa
   assert.equal(storage.size, 0);
 });
 
-const csvFirst = {id: "a", date: "2026-01-01", description: "Café <teste>", amountMinor: 123, kind: "EXPENSE", state: "NEW"};
+const csvFirst = {id: "a", date: "2026-01-01", description: "Café <teste>", amountMinor: 123, kind: "EXPENSE", state: "NEW", possibleDuplicate: false};
 const csvSecond = {...csvFirst, id: "b", date: "2026-01-02", amountMinor: 99999999999, kind: "CARD_PURCHASE", state: "REPEATED"};
 const csvBatch = "id,date,description,amount_minor,kind\na,2026-01-01,Café <teste>,123,EXPENSE\nb,2026-01-02,Café <teste>,99999999999,CARD_PURCHASE\n";
 
@@ -4064,6 +4064,8 @@ for (const stage of ["preview", "write"]) test("CSV discards a key replaced duri
 for (const [problem, rows] of [
   ["empty", []], ["truncated", [csvFirst]], ["reordered", [csvSecond, csvFirst]],
   ["unknown state", [csvFirst, {...csvSecond, state: "OTHER"}]],
+  ["unknown duplicate flag", [{...csvFirst, possibleDuplicate: "true"}, csvSecond]],
+  ["duplicate flag on repeated", [csvFirst, {...csvSecond, possibleDuplicate: true}]],
   ["different amount", [csvFirst, {...csvSecond, amountMinor: 99999999998}]],
   ["different description", [csvFirst, {...csvSecond, description: "Outro"}]],
   ["different type", [csvFirst, {...csvSecond, kind: "INCOME"}]],
@@ -4077,6 +4079,68 @@ for (const [problem, rows] of [
   assert.match(field("message").textContent, /prévia/i);
   await apply();
   assert.equal(writes.length, 0);
+});
+
+test("CSV alerts require explicit acceptance and reset when previewed again", async () => {
+  const rows = [{...csvFirst, possibleDuplicate: true}, csvSecond];
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  assert.match(field("list").children[0].textContent, /Possível duplicata/);
+  assert.equal(field("warning-choice").hidden, false);
+  assert.equal(field("apply").disabled, true);
+  await apply();
+  assert.deepEqual(writes, []);
+  field("warning-accept").checked = true;
+  field("warning-accept").listeners.change();
+  assert.equal(field("apply").disabled, false);
+  await preview();
+  assert.equal(field("warning-accept").checked, false);
+  assert.equal(field("apply").disabled, true);
+  field("warning-accept").checked = true;
+  field("warning-accept").listeners.change();
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+  assert.equal(field("warning-choice").hidden, true);
+});
+
+test("CSV removes only the chosen suspicious row and requires a fresh preview", async () => {
+  const rows = [{...csvFirst, possibleDuplicate: true}, csvSecond];
+  const {field, preview, apply, writes} = csvPanel(rows);
+  await preview();
+  const remove = field("list").children[0].children[0];
+  remove.listeners.click();
+  assert.equal(field("input").value, csvBatch.replace(csvBatch.split("\n")[1] + "\n", ""));
+  assert.equal(field("list").children.length, 0);
+  assert.equal(field("warning-choice").hidden, true);
+  assert.equal(field("apply").disabled, true);
+  await apply();
+  assert.deepEqual(writes, []);
+  rows.shift();
+  await preview();
+  assert.equal(field("apply").disabled, false);
+});
+
+for (const state of ["edited", "pending", "logout"]) test("CSV old remove action cannot change " + state + " batch", async () => {
+  const {field, preview, app, enter, storage} = csvPanel([{...csvFirst, possibleDuplicate:true}, csvSecond]);
+  await preview();
+  const remove = field("list").children[0].children[0];
+  if (state === "edited") enter("new draft");
+  if (state === "pending") storage.set(csvKey, await pendingCsv());
+  if (state === "logout") app.logout();
+  const value = field("input").value;
+  remove.listeners.click();
+  assert.equal(field("input").value, value);
+});
+
+test("CSV matching pending import can be recovered without editing suspected entries", async () => {
+  const {field, preview, apply, writes, storage} = csvPanel([{...csvFirst, possibleDuplicate:true}, csvSecond]);
+  storage.set(csvKey, await pendingCsv());
+  await preview();
+  assert.equal(field("warning-choice").hidden, true);
+  assert.equal(field("list").children[0].children.length, 0);
+  assert.equal(field("apply").disabled, false);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
 });
 
 test("CSV confirms exactly the reviewed body once and keeps conflicts visible but disabled", async () => {
@@ -4184,7 +4248,7 @@ test("CSV preview response cannot confirm edited text or survive logout", async 
   const pending = document.getElementById("csv-preview").listeners.click();
   await waitForTestCallback(() => release);
   app.logout();
-  release({ok: true, json: async () => [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, kind: "EXPENSE", state: "NEW"}]});
+  release({ok: true, json: async () => [{id: "a", date: "2026-01-01", description: "synthetic", amountMinor: 1, kind: "EXPENSE", state: "NEW", possibleDuplicate: false}]});
   await pending;
   assert.equal(document.getElementById("csv-input").value, "");
   assert.equal(document.getElementById("csv-list").children.length, 0);
