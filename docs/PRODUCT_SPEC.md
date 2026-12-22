@@ -67,6 +67,10 @@ A confirmação direta ou pelo recibo preserva o que foi digitado na mesma aba d
 
 ### Situação dos orçamentos
 
+Definir um limite mensal ou renomear uma conta, carteira ou categoria abre uma caixa de edição com o valor atual e o contexto do item. O campo apresenta erros antes do envio, aceita Enter para confirmar e Escape ou Cancelar para fechar. O foco retorna ao botão correspondente, ou ao título da seção se a lista estiver indisponível. A troca de sessão descarta a edição. Um mês ou uma revisão desatualizados exigem conferir os dados antes de confirmar. Uma operação não confirmada continua sujeita ao mecanismo de recibos.
+
+Se o envio for rejeitado ou ficar sem confirmação, a mesma aba conserva o texto digitado e o contexto em “Rascunho de edição”. Esse texto permanece disponível para conferência e pode ser descartado antes de abrir outra edição. Confirmar o recibo ou cancelar a operação pendente encerra a tentativa. Descartar apenas o rascunho não cancela a operação financeira; use os controles de recuperação existentes. O texto fica apenas na memória da aba e é removido ao sair ou trocar de sessão.
+
 Em “Orçamento do mês”, os filtros mostram quantas categorias estão acima, no limite, abaixo ou sem limite. “Todas” volta à lista completa. As contagens sempre consideram o mês inteiro e cada categoria aparece uma vez. Filtrar só muda as linhas visíveis. Os botões de definir e remover continuam associados à categoria e ao mês da linha.
 
 Cada limite vale para os gastos diretos da categoria. Subcategorias são comparadas separadamente. Um limite de zero é atingido quando o gasto líquido é zero. Se os estornos superarem os gastos, a categoria fica abaixo de qualquer limite definido. A diferença é matemática e não representa saldo disponível. Um limite removido deixa a categoria sem limite.

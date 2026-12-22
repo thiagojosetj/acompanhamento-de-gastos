@@ -72,6 +72,17 @@
         </details>
       </nav>
       <div id="global-message" class="message global-message" role="alert" hidden></div>
+      <section id="field-edit-retained" class="panel" aria-labelledby="field-edit-retained-heading" hidden>
+        <h2 id="field-edit-retained-heading" tabindex="-1">Rascunho de edição</h2>
+        <p id="field-edit-retained-context"></p>
+        <div class="entry-form">
+          <label for="field-edit-retained-value">Valor digitado</label>
+          <input id="field-edit-retained-value" type="text" autocomplete="off" readonly>
+          <p id="field-edit-retained-message" role="status"></p>
+          <button id="field-edit-discard" type="button" class="text-button">Descartar rascunho</button>
+          <a href="#add-heading">Conferir operação pendente ou cancelar</a>
+        </div>
+      </section>
       <section class="summary-grid" aria-label="Resumo do mês">
         <article class="summary-card main-card"><div class="card-top"><span>GASTO LÍQUIDO DO MÊS</span><span class="card-icon" aria-hidden="true">↗</span></div><strong id="expenses">—</strong><p>Compras e despesas, menos estornos manuais</p><a class="card-foot" id="composition-link" href="#composition-heading">Conferir cálculo <span aria-hidden="true">↘</span></a></article>
         <article class="summary-card"><div class="card-top"><span>RECEITAS DO MÊS</span><span class="soft-icon" aria-hidden="true">↙</span></div><strong id="income">—</strong><p>Lançamentos manuais confirmados</p><div class="card-foot">Neste mês</div></article>
@@ -398,6 +409,17 @@
       </div>
       <footer><a class="back-to-sections" href="#panel-nav">↑ Voltar às seções</a><span>Clara · Organização financeira pessoal</span></footer>
     </main>
+    <dialog id="field-edit-dialog" aria-labelledby="field-edit-title" aria-describedby="field-edit-context">
+      <form id="field-edit-form" class="entry-form" novalidate>
+        <h2 id="field-edit-title"></h2>
+        <p id="field-edit-context"></p>
+        <label id="field-edit-label" for="field-edit-input"></label>
+        <input id="field-edit-input" type="text" aria-describedby="field-edit-message">
+        <p id="field-edit-message" class="message" role="alert"></p>
+        <button type="submit" id="field-edit-save" class="button primary">Confirmar</button>
+        <button type="button" id="field-edit-cancel" class="text-button">Cancelar</button>
+      </form>
+    </dialog>
   </div>
   <noscript>Ative o JavaScript para usar o aplicativo.</noscript>
 </body>
