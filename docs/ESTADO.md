@@ -1,5 +1,15 @@
 # Estado vivo
 
+## Diário manual e distribuição para Windows em 21/12/2026
+
+O trabalho partiu da `main` em `07597ea` (PR #25). Os [PRs #26 a #35](https://github.com/thiagojosetj/acompanhamento-de-gastos/pulls?q=is%3Apr+is%3Amerged+base%3Amain+created%3A2026-12-21) entraram na base após revisão e CI. O diário mostra subtotais da seleção, detalhamento por categoria e comparação entre meses. O painel separa faturas com valor desconhecido, destaca limites atingidos e permite escolher o CSV local. Também chegaram a preparação para instalação web, o atalho para o diário, a prévia descartável no Windows e a correção da espera nos testes de gravação.
+
+Os PRs [#36](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/36) e [#37](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/37) ampliam os testes de importação e faturas. Os PRs [#38](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/38) e [#39](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/39) tratam o foco no histórico de metas e a edição de saldo e data sem perder o rascunho. Os PRs [#40](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/40) e [#41](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/41) fornecem os iniciadores do diário persistente e da recuperação em uma pasta nova. Consulte a [montagem do ZIP](PACOTE_WINDOWS.md) para repetir a distribuição.
+
+No Windows com PostgreSQL 17.12 descartável, a combinação até o #37 passou em 516 testes Java, 359 testes JavaScript, PMD, empacotamento e verificação de relatórios. O PIT registrou 1.863 mutações detectadas, 120 sobreviventes, 34 sem cobertura e nenhuma com tempo excedido. Com as alterações de interface até o #39, passaram 366 testes JavaScript e o ensaio isolado do painel no Edge. O exemplo de junho de 2026 confirmou R$ 47,50 de gasto, R$ 200,00 de receita e cinco registros após reimportação. No teste nativo de recuperação, o valor editado reapareceu no original e na cópia. O ensaio recusou senha incorreta, arquivo alterado e tentativa de sobrescrita. Esses números descrevem as combinações locais testadas. Os relatórios de cada PR estão na CI.
+
+O uso validado é local, com dados fictícios. Continuam pendentes a recuperação de uma cópia pessoal pelo titular, o acesso privado em aparelho físico e a validação da instalação pelo navegador. Não houve conexão com banco real, publicação de ambiente, ativação de fila ou alteração da agenda.
+
 ## Subtotais da seleção no diário em 21/12/2026
 
 A base desta entrega é a `main` em `07597ea`, com o [PR #25](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/25) integrado. A branch `codex/subtotais-do-diario` mostra quanto somam as compras e despesas e quanto somam as receitas dos lançamentos filtrados. O resumo desaparece ao limpar a seleção, trocar o mês, sair ou aguardar a confirmação de uma operação. A especificação descreve os valores excluídos.

@@ -37,4 +37,7 @@ O [guia de entrada](../README.md) apresenta um exemplo com dados fictícios. O [
 Continuam em aberto a validação da instalação como PWA, o modo offline, a sincronização, o suporte a múltiplos usuários e a hospedagem. A preparação de instalação não inclui service worker ou cache offline. A pesquisa de cobertura e condições está em [INTEGRACOES.md](INTEGRACOES.md). Antes de usar dados reais, reveja recuperação, retenção, proteção do dispositivo e segurança.
 
 ## Preparação de proteção e integração
+
+O [pacote local para Windows](PACOTE_WINDOWS.md) permite conferir o diário em sessões sucessivas e recuperar uma cópia protegida em um segundo banco. O ensaio usa somente dados fictícios. A conferência da recuperação pessoal ainda depende do titular.
+
 Backup criptografado com teste de restauração sintético; acesso privado Tailscale Serve preparado, não instalado nem validado em dispositivo real; cliente Pluggy experimental em sandbox, ainda sem integração na aplicação. Não interpretar esses preparativos como backup real agendado, hospedagem na nuvem, acesso remoto já operacional ou integração bancária de produção. Ver docs/BACKUP.md, ACESSO_REMOTO.md e PLUGGY.md.
