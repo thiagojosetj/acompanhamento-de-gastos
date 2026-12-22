@@ -158,7 +158,9 @@ def exercise(config, create=False):
 def run(folder):
     require(os.name == 'nt', 'Windows')
     folder = folder.resolve(strict=True)
-    require(all((folder / name).is_file() for name in ('Criar-Diario.cmd', 'Abrir-Diario.cmd')), 'Pacote')
+    required = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Exemplo-BTG-Agosto-2026.csv',
+                'Exemplo-Rico-Agosto-2026.csv', 'Exemplo-XP-Agosto-2026.csv', 'docs/EXEMPLOS_BANCARIOS.md')
+    require(all((folder / name).is_file() for name in required), 'Pacote')
     # Never contact a service that was already listening on the fixed port.
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

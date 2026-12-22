@@ -1,7 +1,9 @@
 """Focused refusals and allowlist checks using only synthetic local files."""
 
+import csv
 import importlib.util
 import io
+from decimal import Decimal
 from pathlib import Path
 import stat
 import tempfile
@@ -42,6 +44,35 @@ class PackageWindowsTest(unittest.TestCase):
         self.assertEqual(set(package.ANDROID_FILES), {'Abrir-Android-USB.cmd', 'ClaraAndroid.java'})
         for name in package.ANDROID_FILES:
             self.assertTrue((Path(__file__).resolve().parents[1] / 'android' / name).is_file())
+
+    def test_bank_spreadsheet_examples_are_explicit_synthetic_distribution_inputs(self):
+        root = Path(__file__).resolve().parents[2]
+        examples = {
+            'Exemplo-BTG-Agosto-2026.csv': (';', 'Valor', 'Moeda', ('-42,75', '+123,40')),
+            'Exemplo-Rico-Agosto-2026.csv': (',', 'Movimento', 'Moeda', ('-31,60', '+8,25')),
+            'Exemplo-XP-Agosto-2026.csv': (';', 'Valor em reais', 'Moeda da transação', ('26,90', '-6,55')),
+        }
+        self.assertEqual({name for name in package.LOCAL_FILES if name.endswith('Agosto-2026.csv')}, set(examples))
+        all_names = package.LOCAL_FILES + package.PREVIEW_FILES + package.ANDROID_FILES
+        self.assertEqual(len(set(all_names)), len(all_names))
+        guide = (root / 'scripts/local/00-Comece-aqui.html').read_text(encoding='utf-8')
+        documentation = (root / 'docs/EXEMPLOS_BANCARIOS.md').read_text(encoding='utf-8')
+        unique_values = set()
+        for name, (separator, amount, currency, signed) in examples.items():
+            with self.subTest(name=name):
+                source = root / 'scripts/local' / name
+                self.assertIn(name, guide)
+                self.assertIn(name, documentation)
+                self.assertLess(source.stat().st_size, 65536)
+                with source.open(encoding='utf-8', newline='') as incoming:
+                    rows = list(csv.DictReader(incoming, delimiter=separator))
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(tuple(row[amount] for row in rows), signed)
+                for row in rows:
+                    self.assertEqual(row[currency], 'BRL')
+                    self.assertTrue(any('fictíci' in value for value in row.values()))
+                    unique_values.add(abs(Decimal(row[amount].replace(',', '.'))))
+        self.assertEqual(len(unique_values), 6)
 
     def test_sandbox_launcher_is_separate_and_has_no_parameter_for_credentials(self):
         self.assertIn('Consultar-Sandbox.cmd', package.PREVIEW_FILES)

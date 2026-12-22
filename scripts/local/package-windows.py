@@ -20,7 +20,8 @@ PG_REQUIRED = {'pgsql/bin/' + name for name in (
 PG_REQUIRED |= {'pgsql/' + name for name in LICENSES}
 LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd',
                'Abrir-Recuperado.cmd', 'Abrir-Celular.cmd', 'ClaraLocal.java', 'ClaraTailnet.ps1',
-               '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv')
+               '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv',
+               'Exemplo-BTG-Agosto-2026.csv', 'Exemplo-Rico-Agosto-2026.csv', 'Exemplo-XP-Agosto-2026.csv')
 PREVIEW_FILES = ('Abrir-Clara.cmd', 'ClaraPreview.java', 'Consultar-Sandbox.cmd')
 ANDROID_FILES = ('Abrir-Android-USB.cmd', 'ClaraAndroid.java')
 WINDOWS_RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$', re.I)
@@ -243,6 +244,7 @@ def build(root, postgres, destination):
                         output.write(path, 'Clara/' + path.name)
                     output.write(example, 'Clara/Exemplo-Julho-2026.ofx')
                     output.write(checked_file(root / 'docs' / 'ANDROID_USB.md'), 'Clara/docs/ANDROID_USB.md')
+                    output.write(checked_file(root / 'docs' / 'EXEMPLOS_BANCARIOS.md'), 'Clara/docs/EXEMPLOS_BANCARIOS.md')
                     app_stream.seek(0)
                     with output.open('Clara/app.jar', 'w') as outgoing:
                         shutil.copyfileobj(app_stream, outgoing, length=1024 * 1024)

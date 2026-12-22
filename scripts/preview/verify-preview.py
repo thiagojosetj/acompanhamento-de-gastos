@@ -66,7 +66,9 @@ def exercise(base, config):
 def run(folder, android=False):
     require(os.name == "nt", "Windows")
     folder = folder.resolve(strict=True)
-    required = ("Abrir-Clara.cmd", "ClaraPreview.java", "app.jar", "pg/bin/initdb.exe", "pg/bin/postgres.exe", "pg/bin/pg_ctl.exe")
+    required = ("Abrir-Clara.cmd", "ClaraPreview.java", "app.jar", "pg/bin/initdb.exe", "pg/bin/postgres.exe", "pg/bin/pg_ctl.exe",
+                "Exemplo-BTG-Agosto-2026.csv", "Exemplo-Rico-Agosto-2026.csv", "Exemplo-XP-Agosto-2026.csv",
+                "docs/EXEMPLOS_BANCARIOS.md")
     require(all((folder / name).is_file() for name in required), "Pacote de teste incompleto")
     temporary = Path(tempfile.mkdtemp(prefix="clara-verificacao-")).resolve()
     env = dict(os.environ, TEMP=str(temporary), TMP=str(temporary))
