@@ -127,8 +127,14 @@ function Add-ClaraUsbLink {
         throw 'A porta do aparelho ja possui um vinculo. Nenhum vinculo foi alterado.'
     }
     if ((Get-ClaraUsbSerial $Executable) -ne $serial) { throw 'O aparelho USB mudou.' }
-    $null = Invoke-ClaraAdb $Executable @('-s', $serial, 'reverse', '--no-rebind',
-        "tcp:$script:DevicePort", "tcp:$script:DevicePort")
+    try {
+        $null = Invoke-ClaraAdb $Executable @('-s', $serial, 'reverse', '--no-rebind',
+            "tcp:$script:DevicePort", "tcp:$script:DevicePort")
+    } catch {
+        # The device may have applied the mapping before the client failed or timed out.
+        # It may also belong to a concurrent tool. Do not remove an inconclusive mapping.
+        throw 'Criacao do vinculo nao confirmada. Confira o aparelho e a lista de vinculos conforme docs/ANDROID_USB.md antes de tentar novamente. Nenhuma remocao automatica foi feita.'
+    }
     return $serial
 }
 
@@ -153,7 +159,7 @@ function Start-ClaraUsb {
         $null = Read-Host 'Pressione Enter para remover este vinculo'
     } finally {
         if (-not (Remove-ClaraUsbLink $adb $serial)) {
-            Write-Warning 'Vinculo nao removido por seguranca. Confira o aparelho e consulte docs/ANDROID_USB.md para remocao manual.'
+            throw 'Vinculo nao removido por seguranca. Confira o aparelho e consulte docs/ANDROID_USB.md para remocao manual.'
         }
     }
 }
