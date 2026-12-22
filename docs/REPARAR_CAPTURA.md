@@ -7,3 +7,7 @@ O reparo recupera apenas os quatro recursos fixos da captura. O worker valida a 
 O cofre permanece no armazenamento local, separado do cache. Não limpe os dados do site para tentar reparar. Se o worker estiver desatualizado e não responder, feche as abas da Clara, reabra após a atualização do navegador e tente preparar novamente. Uma falha de conexão ou falta de espaço pode exigir nova tentativa.
 
 Os testes sintéticos do worker usam apenas respostas e caches fictícios. A validação em navegador com um cofre real continua sendo feita pelo titular.
+
+## Coordenação das abas
+
+A preparação e a desativação usam a mesma trava exclusiva do navegador. O reparo mantém a referência original ao cache enquanto aguarda a rede. Se ele for removido nesse intervalo, uma resposta atrasada não cria outro cache.

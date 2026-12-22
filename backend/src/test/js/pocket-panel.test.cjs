@@ -30,7 +30,8 @@ async function panel({owner = true, valid = true, confirm = true, foreign = fals
   const sandbox = {
     MessageChannel, setTimeout, clearTimeout,
     TextEncoder, URL, location: {origin}, isSecureContext: true, crypto: {subtle: {}}, confirm: () => confirm,
-    navigator: {locks: {}, serviceWorker: {getRegistration: async () => registration, register: async () => registration}},
+    navigator: {locks: {request: (_name, _options, action) => action()},
+      serviceWorker: {getRegistration: async () => registration, register: async () => registration}},
     caches: {has: async () => true, open: async () => ({
       keys: async () => incomplete ? [1, 2, 3] : [1, 2, 3, 4],
       match: async path => ({status: 200, url: origin + path, headers: {get: () =>

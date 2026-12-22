@@ -194,6 +194,23 @@ test("repair accepts only fixed messages from the Clara window and restores miss
   assert.equal(request.options.redirect, "error");
 });
 
+test("a delayed repair cannot reopen an offline cache deleted in another tab", async () => {
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const waiting = new Promise(resolve => { started = resolve; });
+  const sw = harness({active: true, download: async request => {
+    started();
+    await pending;
+    return assetResponse(request.url);
+  }});
+  const reply = sw.message({type:"CLARA_REPAIR_V1"});
+  await waiting;
+  sw.stores.delete(version);
+  release();
+  assert.equal((await reply).ok, false);
+  assert.equal(sw.stores.has(version), false);
+});
+
 test("failed repair preserves valid entries and never changes other caches", async () => {
   let fail = false;
   const sw = harness({existing:["unrelated"], download: request => Promise.resolve(

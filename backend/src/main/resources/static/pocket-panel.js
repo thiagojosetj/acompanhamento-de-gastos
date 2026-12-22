@@ -5,6 +5,7 @@
   const files = ["/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"];
   const script = "/clara-worker.js";
   const cacheName = "clara-bolso-v1";
+  const withSetupLock = task => navigator.locks.request("clara-offline-setup", {mode: "exclusive"}, task);
 
   function ourWorker(registration) {
     if (!registration) return;
@@ -64,6 +65,7 @@
       if (!current()) return;
       const latest = await navigator.serviceWorker.getRegistration("/");
       ourWorker(latest);
+      if (!current()) return;
       if (!latest?.active || latest.active.state !== "activated") throw new Error();
       await requestRepair(latest.active);
     }
@@ -113,7 +115,7 @@
 
   async function start(ctx) {
     if (!await verify(ctx)) return;
-    await install(ctx.current);
+    await withSetupLock(() => ctx.current() && install(ctx.current));
     if (!ctx.current()) return;
     await (ctx.loadStore ? ctx.loadStore() : import("/clara-pocket-store.js"));
     if (!ctx.current()) return;
@@ -148,7 +150,7 @@
             message.textContent = "Acesso mantido.";
             return;
           }
-          await disable(ctx.current);
+          await withSetupLock(() => ctx.current() && disable(ctx.current));
           if (ctx.current()) {
             ctx.reset();
             message.textContent = "Acesso offline desativado. Feche as abas da Clara. O conteúdo do cofre foi preservado.";

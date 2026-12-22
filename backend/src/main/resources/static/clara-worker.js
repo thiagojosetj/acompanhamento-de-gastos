@@ -39,17 +39,17 @@ function repairAssets() {
   if (!repairInProgress) {
     repairInProgress = (async () => {
       const missing = [];
-      if (await caches.has(CACHE_NAME)) {
-        const cache = await caches.open(CACHE_NAME);
-        for (const request of await cache.keys()) {
-          if (![...ASSETS.keys()].some(path => request.url === new URL(path, self.location.origin).href))
-            throw new Error("Unexpected cache entry");
-        }
-        for (const path of ASSETS.keys()) {
-          const response = await cache.match(assetRequest(path));
-          if (!validAsset(response, path) || !(await response.clone().arrayBuffer()).byteLength) missing.push(path);
-        }
-      } else missing.push(...ASSETS.keys());
+      // Keep the original handle. A late download must never reopen a cache that
+      // another tab removed after the setup request timed out or was cancelled.
+      const cache = await caches.open(CACHE_NAME);
+      for (const request of await cache.keys()) {
+        if (![...ASSETS.keys()].some(path => request.url === new URL(path, self.location.origin).href))
+          throw new Error("Unexpected cache entry");
+      }
+      for (const path of ASSETS.keys()) {
+        const response = await cache.match(assetRequest(path));
+        if (!validAsset(response, path) || !(await response.clone().arrayBuffer()).byteLength) missing.push(path);
+      }
       const downloaded = await Promise.all(missing.map(async path => {
         const request = assetRequest(path);
         const controller = new AbortController();
@@ -61,7 +61,6 @@ function repairAssets() {
           return [request, response];
         } finally { clearTimeout(timer); }
       }));
-      const cache = await caches.open(CACHE_NAME);
       // Preserve valid entries even if a later write fails.
       for (const [request, response] of downloaded) {
         const path = new URL(request.url).pathname;
