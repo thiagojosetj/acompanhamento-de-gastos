@@ -38,6 +38,9 @@ def jar_entries():
 
 
 class PackageWindowsTest(unittest.TestCase):
+    def test_private_mobile_launcher_and_checks_are_explicit_distribution_inputs(self):
+        self.assertIn('Abrir-Celular.cmd', package.LOCAL_FILES)
+        self.assertIn('ClaraTailnet.ps1', package.LOCAL_FILES)
     def test_postgres_input_accepts_parent_path_without_following_a_link(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

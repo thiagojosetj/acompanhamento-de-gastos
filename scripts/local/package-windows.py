@@ -19,7 +19,8 @@ PG_REQUIRED = {'pgsql/bin/' + name for name in (
     'postgres.exe', 'pg_ctl.exe', 'initdb.exe', 'pg_dump.exe', 'pg_restore.exe', 'psql.exe')}
 PG_REQUIRED |= {'pgsql/' + name for name in LICENSES}
 LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd',
-               'Abrir-Recuperado.cmd', 'ClaraLocal.java', '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv')
+               'Abrir-Recuperado.cmd', 'Abrir-Celular.cmd', 'ClaraLocal.java', 'ClaraTailnet.ps1',
+               '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv')
 PREVIEW_FILES = ('Abrir-Clara.cmd', 'ClaraPreview.java')
 WINDOWS_RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$', re.I)
 

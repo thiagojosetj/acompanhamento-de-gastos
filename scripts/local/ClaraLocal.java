@@ -2,6 +2,8 @@ import java.awt.Desktop;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
+import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.channels.FileChannel;
@@ -69,6 +71,7 @@ class ClaraLocal {
     private Path home, data, bin, powershell, javaExe;
     private String trustedPath;
     private Process database, application;
+    private RemoteSession remote;
     private boolean closing;
     private boolean failed;
 
@@ -91,12 +94,22 @@ class ClaraLocal {
         diagnostics = noBrowser;
         enterStage("pacote", "validacao do pacote");
         check((args.length == 1 || noBrowser)
-                && List.of("create", "open", "backup", "restore", "recovered").contains(args[0]));
+                && List.of("create", "open", "backup", "restore", "recovered", "mobile").contains(args[0]));
         check(System.getProperty("os.name").startsWith("Windows") && Runtime.version().feature() == 21);
         boolean backup = args[0].equals("backup");
         boolean restore = args[0].equals("restore");
         boolean create = args[0].equals("create") || restore;
         boolean recovered = args[0].equals("recovered") || restore;
+        boolean mobile = args[0].equals("mobile");
+        if (mobile) {
+            enterStage("consentimento", "confirmacao do acesso privado");
+            check(!noBrowser && System.console() != null);
+            System.out.println("ACESSO PRIVADO PELO CELULAR | Somente dados ficticios.");
+            System.out.println("Instale e conecte o Tailscale oficial nos dois aparelhos e revise as permissoes da tailnet.");
+            System.out.println("MagicDNS e HTTPS precisam estar habilitados. Nomes da maquina e da tailnet podem aparecer em registros publicos de certificados.");
+            System.out.println("O acesso fica ativo enquanto esta janela estiver aberta. O login da Clara continua obrigatorio.");
+            check("SIM".equals(System.console().readLine("Concorda e autoriza iniciar o acesso privado? Digite SIM: ")));
+        }
         System.out.println("CLARA | DIARIO LOCAL PARA TESTES");
         System.out.println("Os dados persistem neste perfil do Windows. Use somente dados ficticios.");
         if (recovered) System.out.println("COPIA RECUPERADA | O diario principal permanece separado.");
@@ -124,6 +137,10 @@ class ClaraLocal {
         }
         if (backup) required(bin, "pg_dump.exe");
         if (restore) required(bin, "pg_restore.exe");
+        if (mobile) {
+            enterStage("tailscale", "conferencia do Tailscale oficial");
+            remote = new RemoteSession(root);
+        }
         var copy = new LocalCopy(noBrowser);
         try {
             if (restore) {
@@ -163,6 +180,7 @@ class ClaraLocal {
     }
 
     private void start(boolean create, Path jar, boolean noBrowser, boolean backup, boolean restore, LocalCopy copy) throws Exception {
+        if (remote != null) remote.prepare();
         String dbPassword;
         String admin = null;
         if (create) {
@@ -238,20 +256,22 @@ class ClaraLocal {
         var env = Map.of("DB_URL", jdbc + "clara", "DB_USERNAME", "clara_app", "DB_PASSWORD", dbPassword,
                 "APP_USERNAME", USER, "APP_PASSWORD", password);
         var appReady = new CompletableFuture<Void>();
+        var appCommand = new java.util.ArrayList<>(List.of(javaExe.toString(), "-Xmx384m", "-XX:-UsePerfData", "-jar", jar.toString(),
+                "--server.address=127.0.0.1", "--server.port=18181", "--spring.config.location=classpath:/application.properties"));
+        if (remote != null) appCommand.add("--spring.profiles.active=remote");
         synchronized (this) {
             check(!closing && database.isAlive());
-            application = launch(List.of(javaExe.toString(), "-Xmx384m", "-XX:-UsePerfData", "-jar", jar.toString(),
-                    "--server.address=127.0.0.1", "--server.port=18181",
-                    "--spring.config.location=classpath:/application.properties"), env, appReady, "Tomcat started on port 18181");
+            application = launch(appCommand, env, appReady, "Tomcat started on port 18181");
         }
         appReady.get(120, TimeUnit.SECONDS);
         check(application.isAlive() && ownsDatabase());
+        String address = remote == null ? ADDRESS : remote.startServe();
         enterStage("sessao", "sessao local");
-        System.out.println("Endereco: " + ADDRESS);
+        System.out.println("Endereco: " + address);
         System.out.println("Usuario : " + USER);
         System.out.println("Senha   : " + password);
         System.out.println("Senha valida somente nesta abertura. Pressione Enter aqui para encerrar e manter o diario.");
-        if (!noBrowser && Desktop.isDesktopSupported()) {
+        if (remote == null && !noBrowser && Desktop.isDesktopSupported()) {
             try {
                 Desktop.getDesktop().browse(URI.create(ADDRESS));
             } catch (Exception ignored) {
@@ -268,8 +288,212 @@ class ClaraLocal {
                 end.complete(null);
             }
         });
-        CompletableFuture.anyOf(end, application.onExit(), database.onExit()).get();
+        if (remote == null) CompletableFuture.anyOf(end, application.onExit(), database.onExit()).get();
+        else CompletableFuture.anyOf(end, application.onExit(), database.onExit(), remote.serve.onExit(), remote.monitor).get();
         check(end.isDone());
+    }
+
+    private final class RemoteSession {
+        private final Path cli;
+        private final String script;
+        private String approvedHost;
+        private Process serve;
+        private final CompletableFuture<Void> monitor = new CompletableFuture<>();
+
+        RemoteSession(Path root) throws Exception {
+            cli = required(Path.of(System.getenv("ProgramFiles")).toRealPath(), "Tailscale/tailscale.exe");
+            script = Files.readString(required(root, "ClaraTailnet.ps1"), StandardCharsets.UTF_8);
+        }
+
+        void prepare() throws Exception {
+            enterStage("tailscale", "pre-verificacao do acesso privado");
+            check("OK".equals(rules("""
+                    $signature = Get-AuthenticodeSignature -LiteralPath (Value 0)
+                    Require-Private ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '(^|,\\s*)CN=Tailscale Inc\\.?(,|$)')
+                    [Console]::Write('OK')
+                    """, cli.toString())));
+            approvedHost = emptyTailnet();
+        }
+
+        private String emptyTailnet() throws Exception {
+            return rules("""
+                    Require-Private (Test-EmptyConfig (Value 1))
+                    Require-Private (Test-EmptyConfig (Value 2))
+                    Assert-NoServices (Value 3)
+                    [Console]::Write((Get-PrivateHost (Value 0)))
+                    """, tail("status", "--json"), tail("serve", "status", "--json"),
+                    tail("funnel", "status", "--json"), tail("serve", "get-config", "--all"));
+        }
+
+        private String tail(String... args) throws Exception {
+            var command = new java.util.ArrayList<>(List.of(cli.toString()));
+            command.addAll(List.of(args));
+            return capture(command, "", 2 * 1024 * 1024);
+        }
+
+        private String rules(String expression, String... values) throws Exception {
+            String input = String.join("|", Arrays.stream(values).map(value ->
+                    Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8))).toList());
+            String source = script + "\n$values=[Console]::ReadLine().Split('|')\n"
+                    + "function Value([int] $index) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($values[$index])) }\n"
+                    + expression;
+            String encoded = Base64.getEncoder().encodeToString(source.getBytes(StandardCharsets.UTF_16LE));
+            return capture(List.of(powershell.toString(), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded), input, 4096).strip();
+        }
+
+        String startServe() throws Exception {
+            enterStage("serve", "conferencia do aplicativo e inicio do Serve privado");
+            check("OK".equals(rules("""
+                    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 18181)
+                    Require-Private ($listeners.Count -eq 1 -and $listeners[0].LocalAddress -ceq '127.0.0.1' -and
+                        $listeners[0].OwningProcess -eq [long](Value 0))
+                    [Console]::Write('OK')
+                    """, Long.toString(application.pid()))));
+            verifyRemoteHttp(ADDRESS);
+            check(approvedHost.equals(emptyTailnet()) && validPrivateHost(approvedHost));
+            synchronized (ClaraLocal.this) {
+                check(!closing && application.isAlive() && ownsDatabase());
+                serve = builder(List.of(cli.toString(), "serve", "--https=443", "http://127.0.0.1:18181"), Map.of())
+                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                serve.getOutputStream().close();
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            String address = "https://" + approvedHost + "/";
+            while (System.nanoTime() < deadline) {
+                check(serve.isAlive() && application.isAlive() && ownsDatabase());
+                String config = tail("serve", "status", "--json");
+                if (emptyConfig(config)) { Thread.sleep(250); continue; }
+                verifyServe(config);
+                try {
+                    verifyRemoteHttp(address);
+                    check(serve.isAlive() && application.isAlive());
+                    Thread.startVirtualThread(this::monitorServe);
+                    return address;
+                } catch (java.io.IOException error) {
+                    // Certificate provisioning can take time. Never bypass the TLS check.
+                    Thread.sleep(500);
+                }
+            }
+            throw new IllegalStateException();
+        }
+
+        private void verifyServe(String config) throws Exception {
+            check("OK".equals(rules("""
+                    $name = Get-PrivateHost (Value 0)
+                    Require-Private ($name -ceq (Value 1))
+                    Assert-PrivateServe (Value 2) $name
+                    if (-not (Test-EmptyConfig (Value 3))) { Assert-PrivateServe (Value 3) $name }
+                    Assert-NoServices (Value 4)
+                    [Console]::Write('OK')
+                    """, tail("status", "--json"), approvedHost, config, tail("funnel", "status", "--json"),
+                    tail("serve", "get-config", "--all"))));
+        }
+
+        private void monitorServe() {
+            try {
+                while (serve.isAlive() && application.isAlive()) {
+                    Thread.sleep(5000);
+                    if (!serve.isAlive() || !application.isAlive()) break;
+                    verifyServe(tail("serve", "status", "--json"));
+                }
+                monitor.complete(null);
+            } catch (Exception error) {
+                monitor.completeExceptionally(error);
+            }
+        }
+
+        void stopServe() throws Exception {
+            if (serve == null) return;
+            terminateCommand(serve, new java.util.HashSet<>());
+        }
+
+        void verifyStopped() throws Exception {
+            if (serve == null) return;
+            // A foreground session should disappear when its own client disconnects. Do not reset anyone else's settings.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < deadline) {
+                if (emptyConfig(tail("serve", "status", "--json")) && emptyConfig(tail("funnel", "status", "--json"))) return;
+                Thread.sleep(250);
+            }
+            throw new IllegalStateException();
+        }
+    }
+
+    static boolean validPrivateHost(String host) {
+        String label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+        return host.matches(label + "\\." + label + "\\.ts\\.net");
+    }
+
+    private static boolean emptyConfig(String json) { return json.matches("\\s*(null|\\{\\s*})\\s*"); }
+
+    static boolean secureSessionCookie(List<String> cookies) {
+        var sessions = cookies.stream().filter(cookie -> cookie.startsWith("JSESSIONID=")).toList();
+        if (sessions.size() != 1 || !sessions.get(0).matches("JSESSIONID=[^;,\\s]+(?:;[^,]*)?")) return false;
+        var attributes = Arrays.stream(sessions.get(0).split(";", -1)).skip(1).map(String::strip)
+                .map(value -> value.toLowerCase(java.util.Locale.ROOT)).toList();
+        return attributes.contains("secure") && attributes.contains("httponly") && attributes.contains("samesite=strict")
+                && attributes.stream().filter(attribute -> attribute.startsWith("samesite=")).count() == 1;
+    }
+
+    private static void verifyRemoteHttp(String base) throws Exception {
+        HttpURLConnection csrf = (HttpURLConnection) URI.create(base + "api/csrf").toURL().openConnection(Proxy.NO_PROXY);
+        HttpURLConnection anonymous = (HttpURLConnection) URI.create(base + "api/transactions?month=2026-01").toURL().openConnection(Proxy.NO_PROXY);
+        try {
+            for (HttpURLConnection connection : List.of(csrf, anonymous)) {
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+            }
+            int csrfStatus = csrf.getResponseCode();
+            if (transientGatewayStatus(csrfStatus)) throw new java.io.IOException("HTTPS ainda indisponivel.");
+            var cookies = csrf.getHeaderFields().entrySet().stream().filter(entry -> "Set-Cookie".equalsIgnoreCase(entry.getKey()))
+                    .flatMap(entry -> entry.getValue().stream()).toList();
+            int anonymousStatus = anonymous.getResponseCode();
+            if (transientGatewayStatus(anonymousStatus)) throw new java.io.IOException("HTTPS ainda indisponivel.");
+            check(remoteHttpReady(csrfStatus, anonymousStatus, cookies));
+        } finally {
+            csrf.disconnect();
+            anonymous.disconnect();
+        }
+    }
+
+    static boolean remoteHttpReady(int csrfStatus, int anonymousStatus, List<String> cookies) {
+        return csrfStatus == 200 && anonymousStatus == 401 && secureSessionCookie(cookies);
+    }
+
+    static boolean transientGatewayStatus(int status) {
+        return status == 502 || status == 503 || status == 504;
+    }
+
+    private String capture(List<String> args, String input, int maximum) throws Exception {
+        var child = builder(args, Map.of()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        var output = new CompletableFuture<byte[]>();
+        var sent = new CompletableFuture<Void>();
+        Thread.startVirtualThread(() -> {
+            try (var stream = child.getInputStream()) { output.complete(stream.readNBytes(maximum + 1)); }
+            catch (Exception error) { output.completeExceptionally(error); }
+        });
+        Thread.startVirtualThread(() -> {
+            try (var stream = child.getOutputStream()) {
+                if (!input.isEmpty()) stream.write((input + "\r\n").getBytes(StandardCharsets.UTF_8));
+                sent.complete(null);
+            } catch (Exception error) { sent.completeExceptionally(error); }
+        });
+        var descendants = new java.util.HashSet<ProcessHandle>();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (child.isAlive() && System.nanoTime() < deadline) {
+                observeDescendants(child, descendants);
+                child.waitFor(50, TimeUnit.MILLISECONDS);
+            }
+            check(!child.isAlive() && child.exitValue() == 0);
+            sent.get(1, TimeUnit.SECONDS);
+            byte[] bytes = output.get(1, TimeUnit.SECONDS);
+            check(bytes.length <= maximum);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } finally {
+            terminateCommand(child, descendants);
+        }
     }
 
     private static void verifyLocalOwners(String jdbc, String secret) throws Exception {
@@ -537,9 +761,14 @@ class ClaraLocal {
         if (closing) return;
         closing = true;
         boolean incomplete = false;
+        if (remote != null) {
+            try { remote.stopServe(); }
+            catch (Exception error) { incomplete = true; }
+        }
         if (application != null && application.isAlive()) {
             application.destroy();
             try {
+                if (remote != null && !application.waitFor(5, TimeUnit.SECONDS)) application.destroyForcibly();
                 check(application.waitFor(15, TimeUnit.SECONDS));
             } catch (Exception error) {
                 incomplete = true;
@@ -557,6 +786,10 @@ class ClaraLocal {
             } catch (Exception error) {
                 incomplete = true;
             }
+        }
+        if (remote != null) {
+            try { remote.verifyStopped(); }
+            catch (Exception error) { incomplete = true; }
         }
         if (incomplete) {
             failed = true;
