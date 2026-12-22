@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,15 +28,17 @@ public final class PluggySandboxClient {
     private final Duration requestTimeout;
     private final int itemLimit;
     private final int requestLimit;
+    private final Clock clock;
     private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    private PluggySandboxClient(URI base, Duration requestTimeout, int itemLimit, int requestLimit) {
+    private PluggySandboxClient(URI base, Duration requestTimeout, int itemLimit, int requestLimit, Clock clock) {
         this.base = base;
         this.requestTimeout = requestTimeout;
         this.itemLimit = itemLimit;
         this.requestLimit = requestLimit;
+        this.clock = clock;
         var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER);
         if ("http".equals(base.getScheme())) builder.proxy(java.net.ProxySelector.of(null));
@@ -43,7 +46,7 @@ public final class PluggySandboxClient {
     }
 
     public static PluggySandboxClient create() {
-        return new PluggySandboxClient(URI.create("https://api.pluggy.ai"), Duration.ofSeconds(10), MAX_ITEMS, MAX_REQUESTS);
+        return new PluggySandboxClient(URI.create("https://api.pluggy.ai"), Duration.ofSeconds(10), MAX_ITEMS, MAX_REQUESTS, Clock.systemUTC());
     }
 
     static PluggySandboxClient forLoopbackTest(URI base) {
@@ -54,15 +57,19 @@ public final class PluggySandboxClient {
         return forLoopbackTest(base, timeout, MAX_ITEMS, MAX_REQUESTS);
     }
 
-    @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Literal loopback avoids DNS ambiguity in synthetic tests.
     static PluggySandboxClient forLoopbackTest(URI base, Duration timeout, int itemLimit, int requestLimit) {
+        return forLoopbackTest(base, timeout, itemLimit, requestLimit, Clock.systemUTC());
+    }
+
+    @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Literal loopback avoids DNS ambiguity in synthetic tests.
+    static PluggySandboxClient forLoopbackTest(URI base, Duration timeout, int itemLimit, int requestLimit, Clock clock) {
         if (!"http".equals(base.getScheme()) || !("localhost".equals(base.getHost()) || "127.0.0.1".equals(base.getHost()))
                 || base.getPort() < 1 || base.getUserInfo() != null || !base.getPath().isEmpty() || base.getQuery() != null || base.getFragment() != null
                 || timeout == null || timeout.isZero() || timeout.isNegative() || itemLimit < 1 || itemLimit > MAX_ITEMS
                 || requestLimit < 1 || requestLimit > MAX_REQUESTS) {
             throw new IllegalArgumentException("Test server must be a loopback origin");
         }
-        return new PluggySandboxClient(base, timeout, itemLimit, requestLimit);
+        return new PluggySandboxClient(base, timeout, itemLimit, requestLimit, java.util.Objects.requireNonNull(clock));
     }
 
     public Snapshot fetch(UUID itemId, String clientId, String clientSecret) {
@@ -86,13 +93,66 @@ public final class PluggySandboxClient {
                 throw new PluggyException("Sandbox item is not ready");
             }
             Instant updated = Instant.parse(requiredText(item, "lastUpdatedAt"));
+            budget.consentExpiresAt = optionalText(item, "consentExpiresAt").map(Instant::parse).orElse(null);
+            requireConsentValid(budget);
+            validateProducts(item);
             List<Account> accounts = accounts(itemId, apiKey, budget);
+            requireConsentValid(budget);
             return new Snapshot(updated, accounts);
         } catch (PluggyException | SyntheticLoopbackFlow.FlowException ex) {
             throw ex;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new PluggyException("Provider request or response failed");
+        }
+    }
+
+    private void requireConsentValid(Budget budget) {
+        if (budget.consentExpiresAt != null && !clock.instant().isBefore(budget.consentExpiresAt)) {
+            throw new PluggyException("Sandbox consent expired");
+        }
+    }
+
+    private static void validateProducts(JsonNode item) {
+        Set<String> products = new HashSet<>();
+        boolean declared = item.hasNonNull("products");
+        if (declared) {
+            for (JsonNode product : requiredArray(item, "products")) {
+                if (!product.isTextual() || product.textValue().isBlank()) {
+                    throw new PluggyException("Invalid product list");
+                }
+                products.add(product.textValue());
+            }
+            if (!products.contains("TRANSACTIONS") || !(products.contains("ACCOUNTS") || products.contains("CREDIT_CARDS"))) {
+                throw new PluggyException("Required sandbox products unavailable");
+            }
+        }
+        JsonNode details = item.get("statusDetail");
+        if (details == null || details.isNull()) return;
+        if (!details.isObject()) throw new PluggyException("Invalid product details");
+        // /accounts covers both bank accounts and credit accounts. A card-only item is valid.
+        boolean bankRequired = declared ? products.contains("ACCOUNTS") : !details.path("creditCards").isObject();
+        validateProduct(details, "accounts", bankRequired);
+        validateProduct(details, "creditCards", products.contains("CREDIT_CARDS"));
+        validateProduct(details, "transactions", true);
+    }
+
+    private static void validateProduct(JsonNode details, String field, boolean required) {
+        JsonNode product = details.get(field);
+        if (product == null) return;
+        if (product.isNull() && !required) return;
+        if (!product.isObject()) throw new PluggyException("Sandbox product unavailable");
+        JsonNode updated = product.get("isUpdated");
+        if (updated != null && (!updated.isBoolean() || !updated.booleanValue())) {
+            throw new PluggyException("Sandbox product not updated");
+        }
+        if (product.hasNonNull("warnings")) {
+            for (JsonNode warning : requiredArray(product, "warnings")) {
+                String code = optionalText(warning, "code").orElse("");
+                if ("004".equals(code) || "005".equals(code)) {
+                    throw new PluggyException("Sandbox product not updated");
+                }
+            }
         }
     }
 
@@ -178,6 +238,7 @@ public final class PluggySandboxClient {
         else builder.GET();
         var request = builder.build();
         budget.beforeSend.run();
+        requireConsentValid(budget);
         var pending = http.sendAsync(request, ignored -> new BoundedResponseBody());
         final HttpResponse<byte[]> response;
         try {
@@ -201,6 +262,7 @@ public final class PluggySandboxClient {
         private final int requestLimit;
         private int items;
         private int requests;
+        private Instant consentExpiresAt;
         private final Runnable beforeSend;
         Budget(int itemLimit, int requestLimit, Runnable beforeSend) {
             this.itemLimit = itemLimit;
