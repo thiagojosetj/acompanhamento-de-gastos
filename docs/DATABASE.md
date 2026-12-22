@@ -10,6 +10,8 @@ A correção não altera dados gravados. Sem evidência da data informada, não 
 
 Saldos manuais mantêm a data de referência informada junto com o valor, ou ambos ausentes. Nas faturas, o início, o fim e o vencimento também são datas civis. A comparação de períodos e reenvios considera os dias exatos. Compras e pagamentos exibem as datas dos lançamentos de origem, independentemente do fuso do servidor.
 
+O teste unitário `ManualInvoiceControllerTest` confirma as respostas HTTP do controlador nos limites de nome do cartão (120 caracteres após remoção de espaços externos e menos de 12 dígitos), datas das faturas (anos 0001 a 9998) e valor informado (nulo ou de 0 a 99999999999 centavos). Exercita também reenvios de vínculos de compras e pagamentos com revisão divergente, o bloqueio do lançamento correto para desvinculação e a leitura do cartão e da compra na consulta de faturas. Os nove casos usam JDBC simulado. A verificação das consultas e das garantias transacionais em PostgreSQL continua nos testes de integração.
+
 ## Tabelas e relacionamentos
 - users(id, email_normalizado único, auth_ref, created_at); credenciais delegadas a serviço de identidade selecionado.
 - accounts(id, user_id, instituição, tipo, moeda, estado, created_at, updated_at, deleted_at); cards(id, user_id, account_id opcional, nome, fechamento, vencimento, estado); não guardar número completo.
