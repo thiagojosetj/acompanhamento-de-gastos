@@ -8,6 +8,8 @@ O cofre comporta até 100 pendências. Para corrigir uma linha, exclua-a após c
 
 Se o cofre não existir, crie-o no painel. Se a gravação falhar, desbloqueie novamente para conferir o conteúdo antes de repetir. A disponibilidade offline depende da preparação da página e dos recursos pelo mecanismo de instalação da Clara.
 
+Durante a gravação, os campos ficam indisponíveis para evitar perder a próxima digitação. A descrição aceita apóstrofo e rejeita separadores de linha e sequências Unicode inválidas. A senha considera cada ponto de código Unicode como um caractere.
+
 ## Testes
 
 Execute `node --test backend/src/test/js/bolso.test.cjs` na raiz do projeto. Os testes usam dados sintéticos e sessões simuladas.

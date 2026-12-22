@@ -21,11 +21,11 @@
   }
   function validDescription(value) {
     return typeof value === "string" && value.length > 0 && value.length <= 120
-      && value === value.trim() && !/[,"'\p{Cc}]/u.test(value);
+      && value === value.trim() && !/[,"\p{Cc}\p{Cs}\u2028\u2029]/u.test(value);
   }
   function validRow(row) {
     return !!row && typeof row.id === "string"
-      && /^pocket_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(row.id)
+      && /^pocket_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(row.id)
       && validDate(row.date) && validDescription(row.description)
       && Number.isSafeInteger(row.amountMinor) && row.amountMinor >= 1 && row.amountMinor <= 99999999999
       && Object.hasOwn(labels, row.kind);
@@ -76,6 +76,7 @@
     list.replaceChildren();
     el("pocket-count").textContent = rows.length + " de 100 pendências";
     el("pocket-add").disabled = busy || rows.length >= 100;
+    for (const field of ["date", "description", "amount", "kind"]) el("pocket-" + field).disabled = busy;
     for (const row of rows) {
       const li = document.createElement("li");
       const text = document.createElement("span");
@@ -121,7 +122,7 @@
     event.preventDefault();
     const password = el("pocket-password").value;
     el("pocket-password").value = "";
-    if (!exists || password.length < 12 || password.length > 128) { status("Informe uma senha de 12 a 128 caracteres."); return; }
+    if (!exists || [...password].length < 12 || [...password].length > 128) { status("Informe uma senha de 12 a 128 caracteres."); return; }
     const version = ++generation;
     el("pocket-unlock").disabled = true;
     try {

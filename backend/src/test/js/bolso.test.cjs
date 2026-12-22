@@ -19,7 +19,8 @@ test("datas civis e centavos exatos", () => {
 });
 test("valida descrição, tipo, unicidade e limite", () => {
   assert.ok(pocket.validRow(row));
-  for (const description of ["", " início", "fim ", "a,b", 'a"b', "a\nb", "x".repeat(121)])
+  assert.ok(pocket.validDescription("Copo d'água 🥤"));
+  for (const description of ["", " início", "fim ", "a,b", 'a"b', "a\nb", "a\u2028b", "a\u2029b", "a\ud800b", "x".repeat(121)])
     assert.ok(!pocket.validRow({...row, description}));
   assert.ok(!pocket.validRow({...row, kind:"OTHER"}));
   assert.ok(!pocket.validRow({...row, amountMinor:1.2}));
@@ -68,6 +69,7 @@ test("bloqueio durante gravação impede renderização tardia", async () => {
   ui.get("pocket-kind").value = "EXPENSE";
   ui.get("pocket-entry-form").handlers.submit({preventDefault() {}});
   assert.equal(saved.length, 2);
+  for (const name of ["date", "description", "amount", "kind"]) assert.equal(ui.get("pocket-" + name).disabled, true);
   ui.get("pocket-lock").handlers.click();
   finish();
   await new Promise(resolve => setImmediate(resolve));
