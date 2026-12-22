@@ -118,6 +118,17 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 <p>Se a prévia oferecer <strong>Banco de teste</strong>, verifique se aparece <strong>Demonstração local</strong>. Autorize, consulte os saldos fictícios e escolha <strong>Revogar e limpar</strong>. Esses saldos não alteram o diário.</p>
 </section>
 <section class="backup">
+<h2>Experimente as planilhas bancárias de agosto</h2>
+<p>Os três arquivos abaixo são exemplos inteiramente fictícios, com colunas inventadas para praticar o mapeamento. Eles não reproduzem modelos oficiais de exportação dos bancos. Use a prévia descartável <code>Abrir-Clara.cmd</code> e selecione agosto de 2026.</p>
+<ol>
+<li>Em <strong>Mais seções → Extrato OFX</strong>, abra <strong>Importar planilha CSV do banco</strong> e escolha um dos arquivos na pasta Clara.</li>
+<li><code>Exemplo-BTG-Agosto-2026.csv</code>: banco BTG, origem Conta digital, apelido <strong>btg-exemplo</strong>. Escolha Data, Histórico, Valor e Identificador. Na revisão, marque a feira como Despesa (R$ 42,75) e a receita como Receita (R$ 123,40).</li>
+<li><code>Exemplo-Rico-Agosto-2026.csv</code>: banco Rico, origem Cartão · compra negativa, apelido <strong>rico-exemplo</strong>. Escolha Dia, Detalhe, Movimento e ID. Marque R$ 31,60 como Compra no cartão e deixe o crédito de R$ 8,25 de fora.</li>
+<li><code>Exemplo-XP-Agosto-2026.csv</code>: banco XP, origem Cartão · compra positiva, apelido <strong>xp-exemplo</strong>. Escolha Lançamento, Descrição, Valor em reais e Transação. Marque R$ 26,90 como Compra no cartão e deixe o crédito de R$ 6,55 de fora.</li>
+<li>Para cada arquivo, escolha <strong>Abrir revisão manual</strong>, selecione o tratamento de cada linha, use <strong>Preparar para conferência</strong> e só então <strong>Conferir prévia</strong> e <strong>Confirmar importação</strong>.</li>
+</ol>
+<p>Ao final, confira quatro lançamentos, com gasto de R$ 101,25 (R$ 42,75 de despesa e R$ 58,50 de compras de cartão) e receita de R$ 123,40. Os créditos do cartão ficam fora do lote e não alteram o saldo nem viram receitas. Ao repetir os arquivos, mantenha os mesmos apelidos, sinais e escolhas. Os quatro registros devem aparecer como já importados.</p>
+<p>Para mais detalhes, leia <code>docs/EXEMPLOS_BANCARIOS.md</code> na pasta Clara. Nenhum arquivo bancário real é necessário para o exercício.</p>
 <h2>Consulta opcional ao sandbox da Pluggy</h2>
 <p>Para experimentar sem chaves, escolha <code>Abrir-Clara.cmd</code> e use o banco fictício local. Se você já tem uma aplicação Pluggy exclusiva para testes e um item de sandbox, use <code>Consultar-Sandbox.cmd</code> no PC. O atalho exige confirmação e pede o ID do item fictício, o Client ID e o Client Secret com entrada oculta. Nunca informe dados de contas reais ou senha de banco.</p>
 <p>Em <strong>Banco de teste</strong>, confira se o modo é <strong>Sandbox Pluggy</strong>, autorize a leitura e consulte. As requisições ao provedor só começam ao consultar. <strong>Revogar e limpar</strong> encerra o acesso desta sessão. A chave da aplicação continua válida no provedor. Saia do painel e pressione Enter na janela para fechar o servidor.</p>
