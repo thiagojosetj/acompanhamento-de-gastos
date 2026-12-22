@@ -25,7 +25,7 @@ set "JDK_JAVA_OPTIONS="
 set "JAVA_TOOL_OPTIONS="
 set "_JAVA_OPTIONS="
 set "CLASSPATH="
-"%JDK%\bin\java.exe" -XX:-UsePerfData -cp "%~dp0postgresql.jar" "%~dp0ClaraLocal.java" open %NO_BROWSER%
+"%JDK%\bin\java.exe" -XX:-UsePerfData -cp "%~dp0postgresql.jar;%~dp0finance-tools.jar" "%~dp0ClaraLocal.java" open %NO_BROWSER%
 set "RESULT=%ERRORLEVEL%"
 if not defined NO_BROWSER (
     echo.

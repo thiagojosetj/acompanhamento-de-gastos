@@ -2,6 +2,8 @@
 
 A ferramenta gera um arquivo criptografado com autenticação, fora do repositório, e restaura somente para um banco **novo** indicado pelo operador. Ela não altera nem exclui um banco existente. O dump usa `pg_dump` em formato customizado e é criado de forma consistente; a recuperação usa `pg_restore --single-transaction`. Roles e permissões do servidor não são copiados (`--no-owner --no-acl`). A ferramenta atualmente opera com PostgreSQL em contêiner Docker já existente, Java 21 e Git, executada a partir deste repositório. O usuário PostgreSQL precisa de permissão para ler todos os dados no backup e `CREATEDB` na restauração.
 
+Para o diário persistente de testes com PostgreSQL nativo no Windows, use [Salvar e recuperar uma cópia](../scripts/local/LEIA-ME.md#salvar-e-recuperar-uma-cópia). Os comandos Docker abaixo continuam destinados ao ambiente em contêiner. Faça a recuperação com o mesmo tipo de instalação que gerou o arquivo.
+
 ## Criar uma cópia
 
 1. Escolha um diretório fora do repositório, acessível apenas à sua conta e não gravável por terceiros. O nome de saída não pode existir. Não coloque a cópia em diretório sincronizado publicamente nem no Git.

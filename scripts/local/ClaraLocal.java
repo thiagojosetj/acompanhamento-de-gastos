@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -86,15 +87,21 @@ class ClaraLocal {
 
     private void run(String[] args) throws Exception {
         boolean noBrowser = args.length == 2 && args[1].equals("--no-browser");
-        check((args.length == 1 || noBrowser) && List.of("create", "open").contains(args[0]));
+        check((args.length == 1 || noBrowser)
+                && List.of("create", "open", "backup", "restore", "recovered").contains(args[0]));
         check(System.getProperty("os.name").startsWith("Windows") && Runtime.version().feature() == 21);
-        boolean create = args[0].equals("create");
+        boolean backup = args[0].equals("backup");
+        boolean restore = args[0].equals("restore");
+        boolean create = args[0].equals("create") || restore;
+        boolean recovered = args[0].equals("recovered") || restore;
         System.out.println("CLARA | DIARIO LOCAL PARA TESTES");
         System.out.println("Os dados persistem neste perfil do Windows. Use somente dados ficticios.");
-        System.out.println("Para encerrar, pressione Enter quando o endereco aparecer.");
+        if (recovered) System.out.println("COPIA RECUPERADA | O diario principal permanece separado.");
+        if (!backup && !restore) System.out.println("Para encerrar, pressione Enter quando o endereco aparecer.");
         var root = Path.of("").toRealPath();
         var jar = required(root, "app.jar");
         required(root, "postgresql.jar");
+        required(root, "finance-tools.jar");
         bin = required(root, "pg/bin/postgres.exe").getParent();
         required(bin, "pg_ctl.exe");
         required(bin, "initdb.exe");
@@ -106,12 +113,33 @@ class ClaraLocal {
 
         var profile = Path.of(System.getenv("LOCALAPPDATA"));
         check(profile.isAbsolute() && !profile.toString().startsWith("\\\\"));
-        home = profile.toRealPath().resolve("ClaraDiario-v1");
+        home = profile.toRealPath().resolve(recovered ? "ClaraRecuperado-v1" : "ClaraDiario-v1");
         data = home.resolve("pgdata");
         stage = "reserva da porta local 18181 (feche outra instancia)";
         try (var socket = new ServerSocket(18181, 1, InetAddress.getByName("127.0.0.1"))) {
             check(socket.isBound());
         }
+        if (backup) required(bin, "pg_dump.exe");
+        if (restore) required(bin, "pg_restore.exe");
+        var copy = new LocalCopy(noBrowser);
+        try {
+            if (restore) {
+                stage = "conferencia do destino (a copia recuperada precisa de uma pasta nova)";
+                check(Files.notExists(home, LinkOption.NOFOLLOW_LINKS));
+                stage = "leitura da copia e confirmacao da senha";
+                copy.read();
+            }
+            if (backup) {
+                stage = "confirmacao da senha da copia";
+                copy.askPassword(true);
+            }
+            session(create, jar, noBrowser, backup, restore, copy);
+        } finally {
+            copy.clear();
+        }
+    }
+
+    private void session(boolean create, Path jar, boolean noBrowser, boolean backup, boolean restore, LocalCopy copy) throws Exception {
         if (create) {
             stage = "criacao da pasta privada (se ela ja existe, use Abrir-Diario)";
             Files.createDirectory(home);
@@ -124,14 +152,14 @@ class ClaraLocal {
              var lock = channel.tryLock()) {
             check(lock != null);
             try {
-                start(create, jar, noBrowser);
+                start(create, jar, noBrowser, backup, restore, copy);
             } finally {
                 stop();
             }
         }
     }
 
-    private void start(boolean create, Path jar, boolean noBrowser) throws Exception {
+    private void start(boolean create, Path jar, boolean noBrowser, boolean backup, boolean restore, LocalCopy copy) throws Exception {
         String dbPassword;
         String admin = null;
         if (create) {
@@ -181,7 +209,22 @@ class ClaraLocal {
                 query.execute("CREATE ROLE clara_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '" + dbPassword + "'");
                 query.execute("CREATE DATABASE clara OWNER clara_app");
             }
+            if (restore) {
+                stage = "restauracao da copia no banco novo";
+                copy.transfer(true, port, dbPassword);
+                stage = "conferencia da identidade do diario recuperado";
+                verifyLocalOwners(jdbc, dbPassword);
+            }
             Files.writeString(home.resolve("ready"), "Clara-local-v1", StandardOpenOption.CREATE_NEW);
+            if (restore) {
+                System.out.println("Copia restaurada separadamente. Confira em Abrir-Recuperado.cmd.");
+                return;
+            }
+        }
+        if (backup) {
+            stage = "criacao da copia protegida";
+            copy.transfer(false, port, dbPassword);
+            return;
         }
         stage = "inicializacao da Clara";
         String password = token(18);
@@ -220,6 +263,134 @@ class ClaraLocal {
         });
         CompletableFuture.anyOf(end, application.onExit(), database.onExit()).get();
         check(end.isDone());
+    }
+
+    private static void verifyLocalOwners(String jdbc, String secret) throws Exception {
+        try (var conn = DriverManager.getConnection(jdbc + "clara?socketTimeout=20", "clara_app", secret);
+             var tables = conn.prepareStatement("""
+                     SELECT c.table_name FROM information_schema.columns c
+                     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+                     WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.column_name = 'owner_id'
+                     """);
+             var names = tables.executeQuery()) {
+            boolean transactionTable = false;
+            while (names.next()) {
+                String table = names.getString(1);
+                check(table.matches("[a-z][a-z0-9_]{0,62}"));
+                if (table.equals("manual_transactions")) transactionTable = true;
+                try (var owners = conn.prepareStatement("SELECT 1 FROM public.\"" + table + "\" WHERE owner_id::text <> ? LIMIT 1")) {
+                    owners.setString(1, USER);
+                    try (var differentOwner = owners.executeQuery()) {
+                        check(!differentOwner.next());
+                    }
+                }
+            }
+            check(transactionTable);
+        }
+    }
+
+    private final class LocalCopy {
+        private final boolean unattended;
+        private final BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        private char[] password;
+        private byte[] dump;
+
+        LocalCopy(boolean noBrowser) {
+            unattended = noBrowser && System.console() == null;
+        }
+
+        private char[] prompt(String label) throws Exception {
+            if (unattended) {
+                var value = input.readLine();
+                check(value != null);
+                return value.toCharArray();
+            }
+            check(System.console() != null);
+            return System.console().readPassword("%s", label);
+        }
+
+        void askPassword(boolean confirm) throws Exception {
+            System.out.println("Guarde a senha da copia em local seguro. Use uma frase longa e exclusiva.");
+            password = prompt("Senha da copia (minimo de 12 caracteres): ");
+            check(password != null && password.length >= 12);
+            boolean nonblank = false;
+            for (char c : password) if (!Character.isWhitespace(c)) nonblank = true;
+            check(nonblank);
+            if (confirm) {
+                char[] again = prompt("Confirme a senha: ");
+                try {
+                    check(Arrays.equals(password, again));
+                } finally {
+                    if (again != null) Arrays.fill(again, '\0');
+                }
+            }
+        }
+
+        void read() throws Exception {
+            System.out.println("Abra somente um arquivo .gastosbackup criado por voce com este diario.");
+            Path file;
+            if (unattended) {
+                file = Path.of(input.readLine());
+            } else {
+                var dialog = new javax.swing.JFileChooser(home.getParent().resolve("ClaraDiario-v1/copias").toFile());
+                dialog.setDialogTitle("Escolha sua copia da Clara");
+                dialog.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Copia da Clara", "gastosbackup"));
+                check(dialog.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION);
+                file = dialog.getSelectedFile().toPath();
+            }
+            check(file.isAbsolute() && !file.toString().startsWith("\\\\")
+                    && file.getFileName().toString().endsWith(".gastosbackup")
+                    && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && file.equals(file.toRealPath()));
+            askPassword(false);
+            dump = FinanceBackup.readEncrypted(file, password);
+            check(dump.length > 5 && new String(dump, 0, 5, StandardCharsets.US_ASCII).equals("PGDMP"));
+        }
+
+        void transfer(boolean restore, int port, String secret) throws Exception {
+            var args = new java.util.ArrayList<>(List.of(bin.resolve(restore ? "pg_restore.exe" : "pg_dump.exe").toString(),
+                    "--no-password", "--no-owner", "--no-acl", "-h", "127.0.0.1", "-p", Integer.toString(port),
+                    "-U", "clara_app", "-d", "clara"));
+            args.addAll(restore ? List.of("--exit-on-error", "--single-transaction") : List.of("--format=custom"));
+            var child = builder(args, Map.of("PGPASSWORD", secret)).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> {
+                if (child.isAlive()) child.destroyForcibly();
+            });
+            try {
+                try (var stream = child.getOutputStream()) {
+                    if (restore) stream.write(dump);
+                }
+                if (!restore) {
+                    int max = 64 * 1024 * 1024;
+                    dump = child.getInputStream().readNBytes(max + 1);
+                    check(dump.length > 0 && dump.length <= max);
+                }
+                check(child.waitFor(120, TimeUnit.SECONDS) && child.exitValue() == 0);
+            } finally {
+                if (child.isAlive()) child.destroyForcibly();
+                check(child.waitFor(5, TimeUnit.SECONDS));
+            }
+            if (!restore) {
+                var folder = home.resolve("copias");
+                if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(folder);
+                check(folder.toRealPath().equals(folder) && Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS));
+                var stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss"));
+                var output = folder.resolve("Clara-" + stamp + "-" + token(6) + ".gastosbackup");
+                FinanceBackup.writeEncrypted(output, password, dump);
+                System.out.println("Copia salva em %LOCALAPPDATA%\\ClaraDiario-v1\\copias\\" + output.getFileName());
+                if (!unattended && Desktop.isDesktopSupported()) {
+                    try {
+                        Desktop.getDesktop().open(folder.toFile());
+                    } catch (Exception ignored) {
+                        // The relative path is printed even without a file manager.
+                    }
+                }
+            }
+        }
+
+        void clear() {
+            if (password != null) Arrays.fill(password, '\0');
+            if (dump != null) Arrays.fill(dump, (byte) 0);
+        }
     }
 
     private static void check(boolean ok) {

@@ -167,6 +167,14 @@ public final class FinanceBackup {
             throw new IllegalStateException("Dump exceeds supported limit");
         }
         if (dump.waitFor() != 0 || plaintext.length == 0) throw new IllegalStateException("pg_dump failed");
+        writeEncrypted(path, password, plaintext);
+        System.out.println("Encrypted backup created. Test restoration regularly.");
+    }
+
+    /** Accept an in-memory custom dump from a trusted local launcher. Never replace the target. */
+    public static void writeEncrypted(Path path, char[] password, byte[] plaintext) throws Exception {
+        if (plaintext.length == 0 || plaintext.length > MAX_DUMP || password.length < 12)
+            throw new IllegalArgumentException("Invalid dump or passphrase");
         byte[] salt = new byte[SALT_SIZE];
         byte[] nonce = new byte[NONCE_SIZE];
         RANDOM.nextBytes(salt);
@@ -191,7 +199,6 @@ public final class FinanceBackup {
             if (created) Files.deleteIfExists(path);
             throw error;
         }
-        System.out.println("Encrypted backup created. Test restoration regularly.");
     }
 
     private static void setPrivate(Path path) throws IOException {
@@ -205,7 +212,8 @@ public final class FinanceBackup {
         }
     }
 
-    private static void restore(String container, String user, String database, Path path, char[] password) throws Exception {
+    /** Authenticate the complete archive before any database is created. The caller clears the result. */
+    public static byte[] readEncrypted(Path path, char[] password) throws Exception {
         long size = Files.size(path);
         if (size < HEADER_SIZE + TAG_SIZE || size > (long) HEADER_SIZE + MAX_DUMP + TAG_SIZE) throw new IllegalArgumentException("Invalid backup size");
         byte[] file;
@@ -215,7 +223,11 @@ public final class FinanceBackup {
         if (file.length != size) throw new IllegalArgumentException("Backup changed while reading");
         byte[] header = Arrays.copyOf(file, HEADER_SIZE);
         if (!Arrays.equals(MAGIC, Arrays.copyOf(header, MAGIC.length))) throw new IllegalArgumentException("Invalid backup format");
-        byte[] plaintext = crypt(Cipher.DECRYPT_MODE, Arrays.copyOfRange(file, HEADER_SIZE, file.length), header, password);
+        return crypt(Cipher.DECRYPT_MODE, Arrays.copyOfRange(file, HEADER_SIZE, file.length), header, password);
+    }
+
+    private static void restore(String container, String user, String database, Path path, char[] password) throws Exception {
+        byte[] plaintext = readEncrypted(path, password);
         try {
             // createdb must fail if the target exists; never replace or drop any database.
             Process create = docker(List.of("docker", "exec", "-e", "PGPASSWORD", container, "createdb", "--no-password", "--template=template0", "-U", user, database));

@@ -20,8 +20,31 @@ O iniciador restringe a pasta ao usuário, recusa uma segunda instância e abre 
 - Em caso de falha de encerramento, preserve o perfil e confirme a parada antes de tentar novamente. Não apague o arquivo de controle do PostgreSQL. A validação de travas e a recuperação após interrupção cabem ao banco.
 - Não envie essa pasta, logs, senhas ou cópias ao GitHub. Não copie o banco enquanto estiver em uso.
 
+## Salvar e recuperar uma cópia
+
+1. Encerre o diário com Enter. Abra **Salvar-Copia.cmd** e digite uma frase secreta longa e exclusiva duas vezes. Ela precisa ter pelo menos 12 caracteres. A senha da cópia é escolhida por você e não muda quando o diário é reaberto.
+2. O arquivo `.gastosbackup` fica em `%LOCALAPPDATA%\ClaraDiario-v1\copias`. Guarde a senha separadamente. Sem ela não há recuperação. Uma cópia no mesmo computador também pode ser perdida com o disco. O iniciador não envia nada para a nuvem.
+3. Com o diário fechado, abra **Restaurar-Copia.cmd**, escolha apenas uma cópia que você mesmo criou por esse iniciador e digite a senha. A restauração verifica a integridade do arquivo antes de criar uma nova pasta. O banco recuperado fica em `%LOCALAPPDATA%\ClaraRecuperado-v1`.
+4. Use **Abrir-Recuperado.cmd** para conferir os lançamentos, as datas e os centavos. Feche a sessão com Enter. **Abrir-Diario.cmd** sempre aponta para o original. Alterações feitas na cópia ficam separadas e não são incorporadas ao diário principal.
+
+O utilitário reutiliza o formato criptografado do projeto e as ferramentas `pg_dump` e `pg_restore` do PostgreSQL 17. O limite do dump lógico é 64 MiB. As credenciais do banco de origem não são transferidas. A recuperação cria novas credenciais e confere os registros com proprietário no esquema público contra a identidade local. Não abra arquivos de terceiros nem arquivos de outra aplicação ou de outro tipo de instalação.
+
+Uma restauração sempre exige um destino novo. Se já existir uma recuperação ou se uma incompatibilidade interromper o processo após criar a pasta, o iniciador a preserva para inspeção. Para outro ensaio, confirme o encerramento de todos os processos da cópia e preserve a pasta recuperada inteira com outro nome, em local privado. Mantenha o original intacto. O utilitário não agenda backups nem promove o banco recuperado ao principal.
+
 ## Montagem e verificação
 
-Monte uma pasta de distribuição fora do Git. Copie os dois arquivos CMD e `ClaraLocal.java`. Inclua o JAR gerado pelo build como `app.jar`, uma distribuição nativa confiável de PostgreSQL 17 em `pg` com `bin`, `lib` e `share`, e o driver JDBC do próprio JAR (`BOOT-INF/lib/postgresql-<versão>.jar`) como `postgresql.jar`. Use o JDK 21 em `%ProgramFiles%\Java\jdk-21*` ou configure `JAVA_HOME` para sua instalação confiável.
+Monte uma pasta de distribuição fora do Git. Copie os cinco arquivos CMD de `scripts/local` e `ClaraLocal.java`. Inclua o JAR gerado pelo build como `app.jar`, uma distribuição nativa confiável de PostgreSQL 17 em `pg` com `bin`, `lib` e `share`, incluindo `pg_dump.exe` e `pg_restore.exe`, e o driver JDBC do próprio JAR (`BOOT-INF/lib/postgresql-<versão>.jar`) como `postgresql.jar`. A [página do PostgreSQL para Windows](https://www.postgresql.org/download/windows/) indica o [arquivo de binários da EDB](https://www.enterprisedb.com/download-postgresql-binaries). Confira a soma publicada e preserve as licenças. Use o JDK 21 em `%ProgramFiles%\Java\jdk-21*` ou configure `JAVA_HOME` para sua instalação confiável.
+
+Gere também `finance-tools.jar` com o JDK 21. Na raiz do repositório, aponte `$pacote` para a pasta externa de distribuição e execute no PowerShell.
+
+```powershell
+$classes = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+javac -Xlint:all -Werror -d $classes scripts/backup/FinanceBackup.java
+if ($LASTEXITCODE) { throw 'Falha ao compilar a ferramenta de backup' }
+jar --create --file (Join-Path $pacote 'finance-tools.jar') -C $classes .
+if ($LASTEXITCODE) { throw 'Falha ao empacotar a ferramenta de backup' }
+```
 
 Execute `python -B scripts/local/verify-local.py "<pasta do pacote>"` no Windows. O ensaio redireciona o perfil para uma pasta temporária, testa a API privada, cria e edita uma despesa, recusa uma segunda instância e uma segunda criação, reabre o diário, confere a mesma despesa e encerra a sessão. O ensaio bem-sucedido remove apenas o perfil sintético. A CI Linux não exercita o iniciador para Windows.
+
+Execute também `python -B scripts/local/verify-backup.py "<pasta do pacote>"` no Windows. O segundo ensaio confere a rejeição de senha incorreta e de arquivo alterado, a recuperação em uma pasta própria, a recusa de sobrescrita e a reabertura dos dois diários com o lançamento editado.
