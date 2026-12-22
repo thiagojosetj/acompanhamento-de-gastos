@@ -165,6 +165,7 @@ function showLogin() {
   clearFieldEditRetained(false);
   byId("balance-coverage").textContent = "—";
   byId("more-sections").open = false;
+  resetPocket();
   recurrenceOutcomeUnknown = false; categoryOutcomeUnknown = false; budgetOutcomeUnknown = false; budgetRecoveryDirty = false;
   categoryRecoveryPayload = null; categoryCreateReady = true; byId("category-recovery").hidden = true; byId("category-recovery-details").textContent = ""; byId("category-recovery-status").textContent = ""; byId("category-recovery-retry").disabled = true;
   byId("budget-recovery").hidden = true; byId("budget-recovery-message").textContent = ""; byId("budget-recovery-amount").value = ""; byId("budget-recovery-action").value = "set";
@@ -3421,6 +3422,52 @@ function resolvePendingForms(pending, status) {
     : status === "CANCELED" ? "Importação anterior cancelada. " : "Identificador usado por outra operação. ";
   invalidateCsvAttempt(result + "Confira uma nova prévia antes de importar.");
 }
+
+let pocketVersion = 0;
+function resetPocket() {
+  pocketVersion++;
+  for (const name of ["create", "import", "clean", "remove", "disable"]) byId("pocket-" + name).onclick = null;
+  for (const name of ["key", "repeat"]) byId("pocket-" + name).value = "";
+  for (const name of ["tools", "new", "saved", "open", "disable"]) byId("pocket-" + name).hidden = true;
+  byId("pocket-setup").disabled = false;
+  byId("pocket-setup").hidden = false;
+  byId("pocket-feedback").textContent = "";
+}
+
+document.addEventListener?.("visibilitychange", () => {
+  if (document.hidden) resetPocket();
+});
+if (typeof window !== "undefined") window.addEventListener?.("pagehide", resetPocket);
+
+byId("pocket-setup").addEventListener("click", async () => {
+  resetPocket();
+  const version = pocketVersion, session = sessionVersion, owner = ledgerOwnerToken;
+  const current = () => version === pocketVersion && session === sessionVersion && owner === ledgerOwnerToken;
+  const message = byId("pocket-feedback");
+  byId("pocket-setup").disabled = true;
+  message.textContent = "Preparando a tela de captura neste navegador…";
+  try {
+    if (!owner) throw new Error();
+    await Promise.all([import("/clara-pocket-store.js"), import("/pocket-panel.js")]);
+    if (!current()) return;
+    await globalThis.ClaraPocketPanel.start({
+      owner, current, reset: resetPocket, fetchLedger, csrf, matchesCsvPreview,
+      busy: () => ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled,
+      staged: () => byId("csv-input").value,
+      stage: body => {
+        const input = byId("csv-input");
+        input.value = body;
+        input.dispatchEvent(new Event("input", {bubbles: true}));
+        byId("csv-message").textContent = "Lote do aparelho preparado. Confira a prévia e confirme para gravar no diário.";
+        byId("csv-heading").focus();
+      }
+    });
+  } catch {
+    if (current()) message.textContent = "Não foi possível preparar. Confira sua sessão, a conexão e o armazenamento. Use HTTPS privado ou localhost em navegador compatível.";
+  } finally {
+    if (current()) byId("pocket-setup").disabled = false;
+  }
+});
 
 function matchesCsvPreview(rows, body) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 200) return false;

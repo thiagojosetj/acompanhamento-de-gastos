@@ -818,6 +818,93 @@ async function checkInstallationAssets(page) {
   }
 }
 
+async function checkOffline(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 }, locale: "pt-BR", serviceWorkers: "allow",
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [], key = "exemplo de teste local", item = "Feira offline simulada";
+  page.on("pageerror", error => errors.push(error.name));
+  const setup = async () => {
+    await expectText(page, "#expenses", "R$");
+    await page.click("#pocket-setup");
+    await expectText(page, "#pocket-feedback", "Tela offline disponível");
+  };
+  const action = async id => {
+    await page.fill("#pocket-key", key);
+    await page.click("#pocket-" + id);
+    assert.equal(await page.inputValue("#pocket-key"), "");
+  };
+  const unlock = async () => {
+    await page.fill("#pocket-password", key);
+    await page.click("#pocket-unlock");
+    await page.waitForSelector("#pocket-workspace");
+  };
+  try {
+    await page.goto(host);
+    await page.fill("#username", "qa-ui");
+    await page.fill("#password", password);
+    await page.press("#password", "Enter");
+    await setup();
+    await page.fill("#pocket-repeat", key);
+    await action("create");
+    await expectText(page, "#pocket-feedback", "Cofre criado");
+    await page.click("#pocket-open");
+    await page.waitForSelector("#pocket-password");
+    await context.setOffline(true);
+    await page.goto(host, {waitUntil: "domcontentloaded"});
+    await page.fill("#pocket-password", "exemplo incorreto");
+    await page.click("#pocket-unlock");
+    await expectText(page, "#pocket-status", "Confira a senha");
+    await unlock();
+    await page.fill("#pocket-date", "2026-09-19");
+    await page.fill("#pocket-description", item);
+    await page.fill("#pocket-amount", "19,85");
+    await page.selectOption("#pocket-kind", "EXPENSE");
+    await page.click("#pocket-add");
+    await expectText(page, "#pocket-list", item);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const state = await page.evaluate(async ([name, secret]) => {
+      const values = JSON.stringify(localStorage);
+      const cache = await caches.open("clara-bolso-v1");
+      return [!!localStorage.getItem("clara-pocket-v1"), !values.includes(name) && !values.includes(secret),
+        (await cache.keys()).map(entry => new URL(entry.url).pathname).sort()];
+    }, [item, key]);
+    assert.deepEqual(state, [true, true, ["/bolso.css", "/bolso.html", "/bolso.js", "/clara-pocket-store.js"]]);
+    await page.click("#pocket-lock");
+    assert.equal(await page.textContent("#pocket-list"), "");
+    await page.reload({waitUntil: "domcontentloaded"});
+    await unlock();
+    await expectText(page, "#pocket-list", item);
+    await context.setOffline(false);
+    await page.click("#pocket-back");
+    await setup();
+    await action("clean");
+    await expectText(page, "#pocket-feedback", "Nenhum item idêntico");
+    await action("import");
+    await expectText(page, "#csv-message", "Lote do aparelho preparado");
+    assert.ok((await page.inputValue("#csv-input")).endsWith(",2026-09-19," + item + ",1985,EXPENSE"));
+    await page.click("#csv-preview");
+    await expectText(page, "#csv-list", "novo");
+    await page.click("#csv-apply");
+    await expectText(page, "#csv-message", "Importação confirmada");
+    page.once("dialog", dialog => dialog.accept());
+    await action("clean");
+    await expectText(page, "#pocket-feedback", "Restam 0");
+    page.once("dialog", dialog => dialog.accept());
+    await action("remove");
+    await expectText(page, "#pocket-feedback", "Cofre vazio removido");
+    page.once("dialog", dialog => dialog.accept());
+    await page.click("#pocket-disable");
+    await expectText(page, "#pocket-feedback", "Acesso offline desativado");
+    assert.equal(await page.evaluate(() => caches.has("clara-bolso-v1")), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -863,6 +950,7 @@ async function run() {
     assert.equal(await page.locator("#recurrence-list > li").count(), 0);
     assert.deepEqual(errors, []);
     console.log("Painel e saída conferidos em sessão descartável.");
+    await checkOffline(browser);
   } finally {
     await browser.close();
   }

@@ -50,7 +50,7 @@ Com o diário em execução, abra `http://127.0.0.1:8080/` no computador. Procur
 
 No celular, a instalação depende primeiro da configuração e validação do [acesso privado por HTTPS](docs/ACESSO_REMOTO.md). A opção pode aparecer como **Adicionar à tela inicial** ou **Instalar aplicativo**, conforme a plataforma. A disponibilidade e o comportamento da instalação ainda precisam ser confirmados nos aparelhos do titular.
 
-A Clara instalada continua exigindo acesso ao servidor em execução e login para consultar ou alterar dados. Este incremento entrega o manifesto e os ícones, sem service worker ou recursos de modo offline.
+A Clara instalada precisa de conexão com o PC e login para consultar o diário ou confirmar uma importação. No endereço fixo do seu diário, abra **Mais seções → Captura offline → Preparar neste aparelho** e crie uma senha exclusiva. Depois de testar sem rede, você poderá guardar até 100 lançamentos no cofre local com o PC desligado. Reconecte o aparelho ao mesmo endereço para [revisar e importar os rascunhos](docs/CAPTURA.md). A cópia de segurança do diário não inclui esses rascunhos.
 
 ## Verificar uma alteração
 
