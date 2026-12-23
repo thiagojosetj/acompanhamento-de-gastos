@@ -18,6 +18,9 @@ import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -72,6 +75,8 @@ class ClaraLocal {
     private String trustedPath;
     private Process database, application;
     private RemoteSession remote;
+    private final Map<String, String> passportEnv = new HashMap<>();
+    private boolean passportMode;
     private boolean closing;
     private boolean failed;
 
@@ -84,6 +89,7 @@ class ClaraLocal {
             session.failed = true;
             System.err.println("Falha na etapa de " + session.stage + ". Nenhum diario sera substituido.");
         } finally {
+            session.passportEnv.clear();
             session.stop();
         }
         if (session.failed) System.exit(1);
@@ -94,13 +100,27 @@ class ClaraLocal {
         diagnostics = noBrowser;
         enterStage("pacote", "validacao do pacote");
         check((args.length == 1 || noBrowser)
-                && List.of("create", "open", "backup", "restore", "recovered", "mobile").contains(args[0]));
+                && List.of("create", "open", "backup", "restore", "recovered", "mobile", "banks").contains(args[0]));
         check(System.getProperty("os.name").startsWith("Windows") && Runtime.version().feature() == 21);
         boolean backup = args[0].equals("backup");
         boolean restore = args[0].equals("restore");
         boolean create = args[0].equals("create") || restore;
         boolean recovered = args[0].equals("recovered") || restore;
         boolean mobile = args[0].equals("mobile");
+        passportMode = args[0].equals("banks");
+        if (passportMode) {
+            enterStage("consentimento", "confirmacao da leitura bancaria pessoal");
+            check(!noBrowser && System.console() != null);
+            System.out.println("BANCOS | Somente as suas conexoes pessoais autorizadas no Pluggy Passport.");
+            System.out.println("Este modo abre o diario persistente neste PC, sem acesso remoto.");
+            System.out.println("A leitura ocorre no login e a cada 60 minutos enquanto o painel estiver aberto, por ate 2 horas.");
+            System.out.println("Os movimentos ficam para sua revisao. Nenhum lancamento e criado automaticamente.");
+            System.out.println("O Client ID e o Client Secret podem permitir acesso amplo as conexoes selecionadas na aplicacao.");
+            System.out.println("Autorize apenas as suas conexoes no Passport. Revogue o acesso no Passport quando quiser.");
+            System.out.println("Fechar esta sessao encerra a leitura local, mas nao revoga a autorizacao externa.");
+            check("SIM".equals(System.console().readLine("Autoriza a leitura nesta sessao? Digite SIM: ")));
+            passportEnv.putAll(readPassport());
+        }
         if (mobile) {
             enterStage("consentimento", "confirmacao do acesso privado");
             check(!noBrowser && System.console() != null);
@@ -110,8 +130,9 @@ class ClaraLocal {
             System.out.println("O acesso fica ativo enquanto esta janela estiver aberta. O login da Clara continua obrigatorio.");
             check("SIM".equals(System.console().readLine("Concorda e autoriza iniciar o acesso privado? Digite SIM: ")));
         }
-        System.out.println("CLARA | DIARIO LOCAL PARA TESTES");
-        System.out.println("Os dados persistem neste perfil do Windows. Use somente dados ficticios.");
+        System.out.println(passportMode ? "CLARA | DIARIO LOCAL COM LEITURA BANCARIA PESSOAL" : "CLARA | DIARIO LOCAL PARA TESTES");
+        System.out.println(passportMode ? "Os dados persistem neste perfil do Windows. Revise os movimentos antes de importar."
+                : "Os dados persistem neste perfil do Windows. Use somente dados ficticios.");
         if (recovered) System.out.println("COPIA RECUPERADA | O diario principal permanece separado.");
         if (!backup && !restore) System.out.println("Para encerrar, pressione Enter quando o endereco aparecer.");
         var root = Path.of("").toRealPath();
@@ -253,15 +274,21 @@ class ClaraLocal {
         }
         enterStage("aplicacao", "inicializacao da Clara");
         String password = token(18);
-        var env = Map.of("DB_URL", jdbc + "clara", "DB_USERNAME", "clara_app", "DB_PASSWORD", dbPassword,
-                "APP_USERNAME", USER, "APP_PASSWORD", password);
+        var env = new HashMap<>(Map.of("DB_URL", jdbc + "clara", "DB_USERNAME", "clara_app", "DB_PASSWORD", dbPassword,
+                "APP_USERNAME", USER, "APP_PASSWORD", password));
+        if (passportMode) env.putAll(passportEnv);
         var appReady = new CompletableFuture<Void>();
         var appCommand = new java.util.ArrayList<>(List.of(javaExe.toString(), "-Xmx384m", "-XX:-UsePerfData", "-jar", jar.toString(),
                 "--server.address=127.0.0.1", "--server.port=18181", "--spring.config.location=classpath:/application.properties"));
         if (remote != null) appCommand.add("--spring.profiles.active=remote");
         synchronized (this) {
             check(!closing && database.isAlive());
-            application = launch(appCommand, env, appReady, "Tomcat started on port 18181");
+            try {
+                application = launch(appCommand, env, appReady, "Tomcat started on port 18181");
+            } finally {
+                env.keySet().removeIf(key -> key.startsWith("CLARA_PASSPORT_"));
+                passportEnv.clear();
+            }
         }
         appReady.get(120, TimeUnit.SECONDS);
         check(application.isAlive() && ownsDatabase());
@@ -271,6 +298,7 @@ class ClaraLocal {
         System.out.println("Usuario : " + USER);
         System.out.println("Senha   : " + password);
         System.out.println("Senha valida somente nesta abertura. Pressione Enter aqui para encerrar e manter o diario.");
+        if (passportMode) System.out.println("A autorizacao bancaria local vence em 2 horas. Feche apos concluir suas revisoes.");
         if (remote == null && !noBrowser && Desktop.isDesktopSupported()) {
             try {
                 Desktop.getDesktop().browse(URI.create(ADDRESS));
@@ -291,6 +319,54 @@ class ClaraLocal {
         if (remote == null) CompletableFuture.anyOf(end, application.onExit(), database.onExit()).get();
         else CompletableFuture.anyOf(end, application.onExit(), database.onExit(), remote.serve.onExit(), remote.monitor).get();
         check(end.isDone());
+    }
+
+    private static Map<String, String> readPassport() {
+        var console = System.console();
+        check(console != null);
+        return readPassport(console::readPassword);
+    }
+
+    static Map<String, String> readPassport(java.util.function.Function<String, char[]> read) {
+        char[][] fields = new char[5][];
+        try {
+            fields[0] = read.apply("Client ID do Passport: ");
+            fields[1] = read.apply("Client Secret do Passport: ");
+            fields[2] = read.apply("itemId BTG PF (Enter para omitir): ");
+            fields[3] = read.apply("itemId Rico (Enter para omitir): ");
+            fields[4] = read.apply("itemId XP Banking (Enter para omitir): ");
+            return passportEnvironment(fields[0], fields[1], fields[2], fields[3], fields[4]);
+        } finally {
+            for (char[] field : fields) if (field != null) Arrays.fill(field, '\0');
+        }
+    }
+
+    static Map<String, String> passportEnvironment(char[] id, char[] secret, char[] btg, char[] rico, char[] xp) {
+        var environment = new HashMap<String, String>();
+        environment.put("CLARA_PASSPORT_ENABLED", "true");
+        environment.put("CLARA_PASSPORT_CLIENT_ID", passportCredential(id));
+        environment.put("CLARA_PASSPORT_CLIENT_SECRET", passportCredential(secret));
+        var items = new HashSet<UUID>();
+        char[][] selected = {btg, rico, xp};
+        String[] names = {"BTG", "RICO", "XP"};
+        for (int index = 0; index < names.length; index++) {
+            check(selected[index] != null);
+            if (selected[index].length == 0) continue;
+            String raw = new String(selected[index]);
+            check(raw.matches("[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"));
+            UUID item = UUID.fromString(raw);
+            check(items.add(item));
+            environment.put("CLARA_PASSPORT_" + names[index], item.toString());
+        }
+        check(!items.isEmpty());
+        return environment;
+    }
+
+    private static String passportCredential(char[] field) {
+        check(field != null && field.length > 0 && field.length <= 512);
+        String value = new String(field);
+        check(value.matches("[a-zA-Z0-9._~+/=-]{1,512}"));
+        return value;
     }
 
     private final class RemoteSession {
@@ -654,12 +730,16 @@ class ClaraLocal {
     private ProcessBuilder builder(List<String> args, Map<String, String> additions) {
         var builder = new ProcessBuilder(args).directory(home.toFile());
         var env = builder.environment();
-        env.keySet().removeIf(key -> !List.of("SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC",
-                "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
-                "HOMEDRIVE", "HOMEPATH", "PROGRAMFILES", "PROGRAMFILES(X86)").contains(key.toUpperCase(java.util.Locale.ROOT)));
+        restrictInheritedEnvironment(env);
         env.put("PATH", trustedPath);
         env.putAll(additions);
         return builder;
+    }
+
+    static void restrictInheritedEnvironment(Map<String, String> env) {
+        env.keySet().removeIf(key -> !List.of("SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC",
+                "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+                "HOMEDRIVE", "HOMEPATH", "PROGRAMFILES", "PROGRAMFILES(X86)").contains(key.toUpperCase(java.util.Locale.ROOT)));
     }
 
     private String windows(String script, String value) throws Exception {

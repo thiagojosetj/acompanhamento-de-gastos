@@ -82,6 +82,16 @@ class PackageWindowsTest(unittest.TestCase):
         self.assertNotIn('%*', content)
         self.assertNotIn('CLARA_SANDBOX_', content)
 
+    def test_personal_passport_launcher_is_local_only_and_accepts_no_credentials_as_arguments(self):
+        self.assertIn('Abrir-Bancos.cmd', package.LOCAL_FILES)
+        self.assertNotIn('Abrir-Bancos.cmd', package.PREVIEW_FILES)
+        launcher = Path(__file__).resolve().parent / 'Abrir-Bancos.cmd'
+        content = launcher.read_text(encoding='ascii')
+        self.assertIn('ClaraLocal.java" banks', content)
+        self.assertIn('if not "%~1"=="" goto usage', content)
+        self.assertNotIn('%*', content)
+        self.assertNotIn('CLARA_PASSPORT_', content)
+
     def test_private_mobile_launcher_and_checks_are_explicit_distribution_inputs(self):
         self.assertIn('Abrir-Celular.cmd', package.LOCAL_FILES)
         self.assertIn('ClaraTailnet.ps1', package.LOCAL_FILES)
