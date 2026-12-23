@@ -499,6 +499,18 @@
             </form>
             <ul id="category-list" class="category-list"></ul>
           </section>
+          <section class="categories-panel passport-panel" aria-labelledby="passport-heading" hidden id="passport-panel">
+            <h2 id="passport-heading" tabindex="-1">Bancos conectados</h2>
+            <p>Últimos 30 dias em reais. A Clara consulta o Passport ao entrar e a cada hora com a página visível e a sessão ativa. A atualização dos dados depende do banco.</p>
+            <p>Revise os movimentos antes de confirmar. Encerrar aqui interrompe as leituras da Clara. Para cancelar o compartilhamento, use o Passport ou o banco.</p>
+            <div class="entry-form">
+              <button id="passport-status" type="button" class="text-button">Verificar conexão</button>
+              <button id="passport-read" type="button" class="button primary">Atualizar leitura</button>
+              <button id="passport-revoke" type="button" class="text-button">Encerrar conexão local</button>
+            </div>
+            <p id="passport-message" role="status" class="message"></p>
+            <div id="passport-results"></div>
+          </section>
           <section class="categories-panel sandbox-panel" aria-labelledby="sandbox-heading">
             <h2 id="sandbox-heading" tabindex="-1">Banco de teste</h2>
             <p>Teste a consulta de saldos e movimentos fictícios. O retorno pode ser parcial, e o saldo informado pode diferir do valor disponível para uso. Nada será adicionado ao diário.</p>

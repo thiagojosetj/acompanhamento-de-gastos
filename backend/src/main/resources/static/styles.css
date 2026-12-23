@@ -423,3 +423,8 @@
   #app-view :is(h1,h2,input,select,button,a,summary) { scroll-margin-bottom: 76px; }
   #app-view.mobile-nav-editing #mobile-nav { display: none; }
 }
+
+/* Contas conectadas */
+.passport-account { border: 1px solid var(--border, #dedbd4); border-radius: 12px; padding: 1rem; margin: .75rem 0; }
+.passport-account h4 { margin: 0; }
+.passport-panel[hidden] { display: none; }

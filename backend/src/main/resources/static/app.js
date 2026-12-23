@@ -6,6 +6,23 @@ const appView = byId("app-view");
 const loginForm = byId("login-form");
 const entryForm = byId("transaction-form");
 const globalMessage = byId("global-message");
+let passport = null;
+function startPassport() {
+  if (passport) { passport.start(); return; }
+  const session = sessionVersion, owner = ledgerOwnerToken;
+  import("/passport-ui.js").then(() => {
+    if (!authenticated || session !== sessionVersion || owner !== ledgerOwnerToken || !owner) return;
+    if (!passport) passport = globalThis.ClaraPassportUI.create({
+      byId, fetchLedger: (...args) => fetchLedger(...args), send: (...args) => send(...args),
+      identity: () => ({owner: ledgerOwnerToken, session: sessionVersion, authenticated}),
+      unauthorized: () => showLogin(),
+      clearOfx: () => clearOfx(), ofxVersion: () => ofxVersion,
+      hasReview: () => !byId("ofx-actions").hidden || !!sheetTable,
+      render: (...args) => renderOfxReview(...args)
+    });
+    passport.start();
+  }).catch(() => { /* The connected-bank panel remains hidden. */ });
+}
 const kinds = {
   EXPENSE: "Despesa",
   INCOME: "Receita",
@@ -214,6 +231,7 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
 }
 
 function showLogin() {
+  passport?.reset();
   if (typeof CustomEvent !== "undefined") document.dispatchEvent?.(new CustomEvent("clara:login"));
   if (typeof ofxVersion !== "undefined") clearOfx();
   closeFieldEdit("none");
@@ -1382,6 +1400,7 @@ async function loadMonth() {
     byId("expenses").textContent = expenses;
     byId("income").textContent = income;
     showApp();
+    if (typeof window !== "undefined" && window.location?.origin) startPassport();
     if (evolutionAtStart === evolutionVersion && byId("month").value === month) refreshEvolution();
     loadCategories();
     loadAccounts();

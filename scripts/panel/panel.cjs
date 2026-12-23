@@ -1203,6 +1203,88 @@ async function checkOffline(browser) {
   }
 }
 
+async function checkPassport(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 800 }, locale: "pt-BR", serviceWorkers: "block",
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors = [], calls = [];
+    let active = true, writes = 0;
+    const expiresAt = new Date(Date.now() + 7200000).toISOString();
+    const movement = {id: "ofx_" + "f".repeat(32), date: "2026-07-10",
+      description: "Padaria fictícia", amountMinor: "-2345", type: "DEBIT"};
+    page.on("pageerror", error => errors.push(error.name));
+    await context.route("**/*", async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== host) { errors.push("external"); return route.abort(); }
+      if (!url.pathname.startsWith("/api/passport/")) {
+        if (request.method() === "POST" && url.pathname.includes("import")) writes++;
+        return route.continue();
+      }
+      const action = url.pathname.split("/").pop();
+      calls.push(action);
+      if (url.search || request.postData() || !(await request.headerValue("X-Ledger-Context"))) errors.push("context");
+      if (action === "status" && request.method() === "GET") {
+        return route.fulfill({json: {active, expiresAt, sources: ["btg", "rico", "xp"]}});
+      }
+      if (request.method() !== "POST" || !(await request.headerValue("X-CSRF-TOKEN"))) errors.push("csrf");
+      if (action === "read" && active) return route.fulfill({json: {
+        expiresAt, checkedAt: new Date().toISOString(), sources: [
+          {bank:"btg", state:"OK", accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[movement]}]},
+          {bank:"rico", state:"UNAVAILABLE", accounts:[]},
+          {bank:"xp", state:"OK", accounts:[]}
+        ]
+      }});
+      if (action === "revoke") { active = false; return route.fulfill({status:204}); }
+      errors.push("unexpected request");
+      return route.abort();
+    });
+    await page.goto(host);
+    await page.waitForSelector("#username");
+    assert.deepEqual(calls, []);
+    await page.fill("#username", "qa-ui");
+    await page.fill("#password", password);
+    await page.press("#password", "Enter");
+    await expectText(page, "#passport-results", "BTG Pactual");
+    await expectText(page, "#passport-results", "1 pendente fora do lote");
+    await expectText(page, "#passport-results", "Leitura indisponível");
+    await expectText(page, "#passport-results", "XP Banking");
+    assert.deepEqual(calls, ["status", "read"]);
+    await checkWidth(page);
+    assert.equal(writes, 0);
+    await selectMonth(page, "2026-07");
+    for (const state of ["novo", "já importado"]) {
+      await page.click("#passport-results button");
+      await expectText(page, "#ofx-rows", "Padaria fictícia");
+      await page.selectOption("#ofx-kind-0", "EXPENSE");
+      await page.click("#ofx-prepare");
+      assert.ok((await page.inputValue("#csv-input")).includes(movement.id));
+      await page.click("#csv-preview");
+      await expectText(page, "#csv-list", state);
+      if (state === "novo") {
+        await page.click("#csv-apply");
+        await expectText(page, "#csv-message", "Importação confirmada");
+        await page.fill("#csv-input", "");
+      }
+    }
+    await page.click("#passport-results button");
+    await page.waitForSelector("#ofx-kind-0");
+    page.once("dialog", dialog => dialog.accept());
+    await page.click("#passport-revoke");
+    await expectText(page, "#passport-message", "encerrada");
+    assert.equal(await page.locator("#ofx-rows > li").count(), 0);
+    assert.equal(await page.textContent("#passport-results"), "");
+    assert.equal(await page.isDisabled("#passport-read"), true);
+    assert.ok((await page.inputValue("#csv-input")).includes(movement.id));
+    assert.deepEqual(calls, ["status", "read", "revoke"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -1251,6 +1333,8 @@ async function run() {
     assert.deepEqual(errors, []);
     console.log("Painel e saída conferidos em sessão descartável.");
     await checkOffline(browser);
+    console.log("Executando checkPassport");
+    await checkPassport(browser);
   } finally {
     await browser.close();
   }
