@@ -106,12 +106,13 @@ public final class PassportController {
                 String bank = entry.getKey();
                 requireCurrent(session, sessionId);
                 try {
-                    var accounts = reader.fetch(bank, entry.getValue(), current.client(), current.secret(),
+                    var snapshot = reader.fetch(bank, entry.getValue(), current.client(), current.secret(),
                             () -> requireCurrent(session, sessionId));
-                    sources.add(new Source(bank, "OK", List.copyOf(accounts)));
+                    sources.add(new Source(bank, "OK", snapshot.accounts(), snapshot.updatedAt().toString(),
+                            snapshot.from().toString(), snapshot.to().toString()));
                 } catch (RuntimeException ignored) {
                     requireCurrent(session, sessionId);
-                    sources.add(new Source(bank, "UNAVAILABLE", List.of()));
+                    sources.add(new Source(bank, "UNAVAILABLE", List.of(), null, null, null));
                 }
             }
             synchronized (this) {
@@ -180,7 +181,7 @@ public final class PassportController {
 
     @FunctionalInterface
     interface Reader {
-        List<PassportClient.Account> fetch(String bank, UUID item, String client, String secret, Runnable check);
+        PassportClient.Snapshot fetch(String bank, UUID item, String client, String secret, Runnable check);
     }
 
     record Grant(String client, String secret, Map<String, UUID> sources) {
@@ -190,7 +191,8 @@ public final class PassportController {
     public record Report(String checkedAt, String expiresAt, List<Source> sources) {
         @Override public String toString() { return "Report[redacted]"; }
     }
-    public record Source(String bank, String state, List<PassportClient.Account> accounts) {
+    public record Source(String bank, String state, List<PassportClient.Account> accounts,
+            String updatedAt, String from, String to) {
         @Override public String toString() { return "Source[redacted]"; }
     }
 }

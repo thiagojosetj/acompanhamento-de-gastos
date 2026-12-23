@@ -69,7 +69,7 @@ public final class PassportClient {
         return new PassportClient(base, timeout, clock);
     }
 
-    public List<Account> fetch(String bank, UUID itemId, String clientId, String clientSecret, Runnable check) {
+    public Snapshot fetch(String bank, UUID itemId, String clientId, String clientSecret, Runnable check) {
         if (bank == null || !CONNECTORS.containsKey(bank) || itemId == null || !credential(clientId)
                 || !credential(clientSecret) || check == null) throw failure("Missing configuration");
         if ("http".equals(base.getScheme()) && (!"synthetic-id".equals(clientId) || !"synthetic-secret".equals(clientSecret))) {
@@ -87,7 +87,7 @@ public final class PassportClient {
             if (!before.equals(authorization(bank, itemId, apiKey, budget))) throw failure("Authorization or item changed");
             check.run();
             requireValid(budget.expiresAt);
-            return List.copyOf(accounts);
+            return new Snapshot(before.updatedAt(), start, end, accounts);
         } catch (ReadFailure error) {
             throw error;
         } catch (Exception error) {
@@ -114,6 +114,7 @@ public final class PassportClient {
             throw failure("Resource authorization incomplete");
         }
         Instant updatedAt = Instant.parse(text(item, "lastUpdatedAt"));
+        if (updatedAt.isAfter(clock.instant())) throw failure("Invalid item update date");
         Instant itemExpiry = optionalInstant(item, "consentExpiresAt");
         requireValid(itemExpiry);
         budget.expiresAt = earliest(budget.expiresAt, itemExpiry);
@@ -145,16 +146,17 @@ public final class PassportClient {
     private Consent latestConsent(List<JsonNode> records, UUID itemId) {
         Consent latest = null;
         Set<UUID> ids = new HashSet<>();
+        Set<Instant> dates = new HashSet<>();
         for (JsonNode entry : records) {
             UUID id = uuid(entry, "id");
             if (!itemId.equals(uuid(entry, "itemId")) || !ids.add(id)
                     || !entry.has("expiresAt") || !entry.has("revokedAt")) throw failure("Invalid consent");
             Instant createdAt = Instant.parse(text(entry, "createdAt"));
             if (createdAt.isAfter(clock.instant())) throw failure("Invalid consent date");
+            if (!dates.add(createdAt)) throw failure("Ambiguous consent");
             Consent candidate = new Consent(id, createdAt, optionalInstant(entry, "expiresAt"),
                     optionalInstant(entry, "revokedAt"), products(entry),
                     entry.hasNonNull("openFinancePermissionsGranted") ? strings(entry, "openFinancePermissionsGranted") : Set.of());
-            if (latest != null && createdAt.equals(latest.createdAt())) throw failure("Ambiguous consent");
             if (latest == null || createdAt.isAfter(latest.createdAt())) latest = candidate;
         }
         if (latest == null || latest.revokedAt() != null) throw failure("Consent unavailable");
@@ -407,6 +409,15 @@ public final class PassportClient {
         Budget(Runnable check) { this.check = Objects.requireNonNull(check); }
     }
 
+    public record Snapshot(Instant updatedAt, LocalDate from, LocalDate to, List<Account> accounts) {
+        public Snapshot {
+            Objects.requireNonNull(updatedAt);
+            Objects.requireNonNull(from);
+            Objects.requireNonNull(to);
+            accounts = List.copyOf(accounts);
+        }
+        @Override public String toString() { return "Snapshot[redacted]"; }
+    }
     public record Account(String key, boolean card, List<Movement> movements, int pending) {
         public Account { movements = List.copyOf(movements); }
         @Override public String toString() { return "Account[redacted]"; }
