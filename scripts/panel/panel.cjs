@@ -1214,7 +1214,8 @@ async function checkPassport(browser) {
     let active = true, writes = 0;
     const expiresAt = new Date(Date.now() + 7200000).toISOString();
     const movement = {id: "ofx_" + "f".repeat(32), date: "2026-07-10",
-      description: "Padaria fictícia", amountMinor: "-2345", type: "DEBIT"};
+      description: "Padaria fictícia", amountMinor: "-2345", type: "DEBIT", history: "NEW"};
+    const imported = {...movement, id:"ofx_" + "b".repeat(32), description:"Exemplo já conferido", history:"IMPORTED"};
     page.on("pageerror", error => errors.push(error.name));
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
@@ -1233,7 +1234,7 @@ async function checkPassport(browser) {
       if (action === "read" && active) return route.fulfill({json: {
         expiresAt, checkedAt: "2026-07-15T12:00:00Z", sources: [
           {bank:"btg", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-10T12:00:00Z",
-            accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[movement]},
+            accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[imported, movement]},
               {key:"account_" + "c".repeat(32), card:false, pending:0, movements:[]}]},
           {bank:"rico", state:"UNAVAILABLE", accounts:[]},
           {bank:"xp", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z", accounts:[]}
@@ -1251,6 +1252,8 @@ async function checkPassport(browser) {
     await page.press("#password", "Enter");
     await expectText(page, "#passport-results", "BTG Pactual");
     await expectText(page, "#passport-results", "1 pendente fora do lote");
+    await expectText(page, "#passport-results", "1 já constava no diário");
+    await expectText(page, "#passport-results", "Revisar 1 restante");
     await expectText(page, "#passport-results", "Leitura indisponível");
     await expectText(page, "#passport-results", "XP Banking");
     await expectText(page, "#passport-results", "16/06/2026 a 15/07/2026");
@@ -1269,11 +1272,15 @@ async function checkPassport(browser) {
     assert.equal(writes, 0);
     await selectMonth(page, "2026-07");
     for (const state of ["novo", "já importado"]) {
-      await page.click("#passport-results button");
+      await page.click("#passport-results button:not(.passport-all)");
       await expectText(page, "#ofx-rows", "Padaria fictícia");
+      await expectText(page, "#ofx-rows", "Sem importação com esta referência");
+      assert.equal(await page.locator("#ofx-rows > li").count(), 1);
+      assert.equal(await page.isDisabled("#ofx-prepare"), true);
       await page.selectOption("#ofx-kind-0", "EXPENSE");
       await page.click("#ofx-prepare");
       assert.ok((await page.inputValue("#csv-input")).includes(movement.id));
+      assert.ok(!(await page.inputValue("#csv-input")).includes(imported.id));
       await page.click("#csv-preview");
       await expectText(page, "#csv-list", state);
       if (state === "novo") {
@@ -1282,8 +1289,11 @@ async function checkPassport(browser) {
         await page.fill("#csv-input", "");
       }
     }
-    await page.click("#passport-results button");
+    await page.click("#passport-results .passport-all");
     await page.waitForSelector("#ofx-kind-0");
+    assert.equal(await page.locator("#ofx-rows > li").count(), 2);
+    await expectText(page, "#ofx-rows", "Já importado");
+    assert.equal(await page.isDisabled("#ofx-prepare"), true);
     page.once("dialog", dialog => dialog.accept());
     await page.click("#passport-revoke");
     await expectText(page, "#passport-message", "encerrada");

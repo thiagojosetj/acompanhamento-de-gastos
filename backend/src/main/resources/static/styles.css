@@ -441,3 +441,7 @@
 .passport-account h4 { margin: 0 0 .5rem; font-size: 15px; }
 .passport-account .text-button { display: block; width: 100%; margin-top: .75rem; background: #e6f3eb; border-radius: 8px; }
 .passport-panel[hidden] { display: none; }
+.passport-panel .entry-form { gap: 6px; }
+.passport-panel .primary { justify-content: center; }
+.passport-account .passport-all { background: transparent; text-decoration: underline; margin-top: .2rem; }
+#ofx-rows .bank-review-state { display: block; margin-top: .3rem; font-size: 13px; color: var(--secondary-text); }

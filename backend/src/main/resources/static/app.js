@@ -3433,6 +3433,15 @@ function renderOfxReview(transactions, card, current, message, prepare) {
       const date = document.createElement("small");
       date.textContent = row.date.split("-").reverse().join("/");
       label.append(date, document.createTextNode(row.description));
+      if (row.history) {
+        const history = document.createElement("small");
+        history.className = "bank-review-state";
+        history.textContent = row.history === "IMPORTED" ? "Já importado" :
+          row.history === "NEW" ? "Sem importação com esta referência" :
+          row.history === "CHECK" ? "Registro divergente ou alterado. Confira no diário." :
+          "Comparação indisponível. Confira no diário.";
+        label.append(history);
+      }
       amount.textContent = review.money(row.amountMinor);
       amount.id = "ofx-amount-" + index;
       select.setAttribute("aria-describedby", amount.id);
