@@ -1,0 +1,204 @@
+(function (root) {
+  "use strict";
+  const validTime = v => typeof v === "string" && Number.isFinite(Date.parse(v));
+  const validId = (id, card) => typeof id === "string" &&
+    (card ? /^ofx_card_[a-f0-9]{32}$/ : /^ofx_[a-f0-9]{32}$/).test(id);
+  function validMovement(row, card) {
+    if (!row || !validId(row.id, card) || typeof row.date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !validTime(row.date) ||
+        new Date(row.date).toISOString().slice(0,10) !== row.date ||
+        typeof row.description !== "string" || !row.description || row.description.length > 120 ||
+        row.description.trim() !== row.description || /[\x00-\x1f\x7f",]/.test(row.description) ||
+        typeof row.amountMinor !== "string" || !/^-?[1-9][0-9]{0,10}$/.test(row.amountMinor)) return false;
+    return row.type === "DEBIT" ? row.amountMinor.startsWith("-") :
+      row.type === "CREDIT" && !row.amountMinor.startsWith("-");
+  }
+  function reviewRows(account) {
+    if (!account || typeof account.card !== "boolean" || !Array.isArray(account.movements) ||
+        account.movements.length > 200 || !account.movements.length) return null;
+    const ids = new Set();
+    for (const row of account.movements) {
+      if (!validMovement(row, account.card) || ids.has(row.id)) return null;
+      ids.add(row.id);
+    }
+    return account.movements.map(({id,date,description,amountMinor,type}) => ({id,date,description,amountMinor,type}));
+  }
+  function create(deps) {
+    const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
+    let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = 0;
+    let reviewVersion = null, started = false, stopped = false;
+    const panel = byId("passport-panel"), results = byId("passport-results");
+    const message = byId("passport-message");
+    const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
+    const say = value => { message.textContent = value; };
+    const clearTimers = () => { clearTimeout(timer); clearTimeout(expiry); timer = expiry = null; };
+    function reset() {
+      generation++; running = false; started = stopped = false; deadline = next = 0; clearTimers();
+      panel.hidden = true; results.replaceChildren(); say("");
+      status.disabled = read.disabled = revoke.disabled = false;
+      if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
+      reviewVersion = null;
+    }
+    function context() {
+      const {owner, session, authenticated} = identity();
+      const g = generation;
+      return () => {
+        const now = identity();
+        return !!owner && authenticated && now.authenticated && now.owner === owner &&
+          now.session === session && generation === g;
+      };
+    }
+    function expire() {
+      reset();
+      panel.hidden = false;
+      say("Conexão local encerrada. Abra o iniciador de bancos para uma nova autorização.");
+      status.disabled = read.disabled = revoke.disabled = true;
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (stopped || !deadline || document.hidden) return;
+      timer = setTimeout(() => { if (!document.hidden) update(false); }, Math.max(0, next - Date.now()));
+    }
+    function arm(expires) {
+      deadline = Date.parse(expires);
+      clearTimeout(expiry);
+      expiry = setTimeout(expire, Math.max(0, deadline - Date.now()));
+    }
+    function element(tag, value) {
+      const el = document.createElement(tag);
+      if (value) el.textContent = value;
+      return el;
+    }
+    function paint(data, current) {
+      if (!data || !validTime(data.checkedAt) || !validTime(data.expiresAt) ||
+          !Array.isArray(data.sources) || data.sources.length > 3) throw new Error();
+      const fragment = document.createDocumentFragment();
+      for (const source of data.sources) {
+        if (!source || !["btg","rico","xp"].includes(source.bank) ||
+            !["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
+            source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length)) throw new Error();
+        const section = element("section");
+        section.append(element("h3", {btg:"BTG Pactual", rico:"Rico", xp:"XP Banking"}[source.bank]));
+        if (source.state !== "OK") section.append(element("p", "Leitura indisponível. Confira novamente mais tarde."));
+        else if (!source.accounts.length) section.append(element("p", "Nenhuma conta informada nesta leitura."));
+        source.accounts.forEach((account, index) => {
+          if (!account || typeof account.key !== "string" || !/^account_[a-f0-9]{32}$/.test(account.key) || typeof account.card !== "boolean" || !Number.isSafeInteger(account.pending) ||
+              account.pending < 0) throw new Error();
+          const box = element("div");
+          box.className = "passport-account";
+          box.append(element("h4", (account.card ? "Cartão" : "Conta") + " " + (index + 1)));
+          const rows = reviewRows(account);
+          if (rows) box.append(element("p", rows.length === 1 ? "1 movimento confirmado" : rows.length + " movimentos confirmados"));
+          if (account.pending) box.append(element("p", account.pending === 1 ? "1 pendente fora do lote" : account.pending + " pendentes fora do lote"));
+          const button = element("button", "Revisar movimentos");
+          button.type = "button"; button.className = "text-button";
+          button.disabled = !rows;
+          if (!rows) box.append(element("p", "Sem movimentos revisáveis neste lote. Dados desconhecidos ou inválidos exigem conferência na origem."));
+          button.onclick = async () => {
+            if (!current() || Date.now() >= deadline || !button.isConnected) return;
+            try { await import("/ofx-review.js"); }
+            catch (error) { if (current()) say("Não foi possível abrir a revisão."); return; }
+            if (!current() || Date.now() >= deadline || !button.isConnected) return;
+            if (hasReview() && !root.confirm("Descartar a revisão atual para abrir esta conta?")) return;
+            if (!current()) return;
+            clearOfx();
+            const version = ofxVersion();
+            reviewVersion = version;
+            const fresh = () => current() && version === ofxVersion() && Date.now() < deadline;
+            render(rows, account.card, fresh, byId("ofx-message"), byId("ofx-prepare"));
+            byId("ofx-actions").scrollIntoView({block: "start"});
+          };
+          box.append(button); section.append(box);
+        });
+        fragment.append(section);
+      }
+      results.replaceChildren(fragment);
+    }
+    async function update(checkOnly) {
+      if (running || stopped || document.hidden) return;
+      const current = context();
+      if (!current()) return;
+      if (deadline && Date.now() >= deadline) return expire();
+      running = true; status.disabled = read.disabled = true; revoke.disabled = false;
+      try {
+        const response = await fetchLedger("/api/passport/status", {cache:"no-store"});
+        if (!current()) return;
+        if (response.status === 401) { unauthorized?.(); return; }
+        if (response.status === 404 || response.status === 403) { reset(); return; }
+        if (!response.ok) throw new Error();
+        const state = await response.json();
+        if (!current()) return;
+        if (!state.active || !validTime(state.expiresAt) || Date.parse(state.expiresAt) <= Date.now()) {
+          if (deadline) expire(); else { panel.hidden = true; }
+          return;
+        }
+        panel.hidden = false; arm(state.expiresAt);
+        if (checkOnly || document.hidden) { say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + "."); return; }
+        say("Consultando fontes autorizadas…");
+        const responseRead = await send("/api/passport/read", "POST");
+        if (!current()) return;
+        if (responseRead.status === 401) { unauthorized?.(); return; }
+        if (responseRead.status === 410) { expire(); return; }
+        if (responseRead.status === 409) { results.replaceChildren(); say("Leitura temporariamente indisponível. Aguarde um minuto antes de tentar novamente."); return; }
+        if (!responseRead.ok) throw new Error();
+        const data = await responseRead.json();
+        if (!current() || Date.now() >= deadline) return;
+        if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
+        if (Date.now() >= deadline) { expire(); return; }
+        paint(data, current);
+        say("Leitura consultada em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". Confira cada conta antes de preparar o lote.");
+      } catch (error) {
+        if (current()) { results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente."); }
+      } finally {
+        if (current()) {
+          running = false; status.disabled = read.disabled = revoke.disabled = false;
+          if (!checkOnly || !next) next = Date.now() + 60 * 60 * 1000;
+          schedule();
+        }
+      }
+    }
+    async function stop() {
+      if (!root.confirm("Encerrar a conexão local e limpar a leitura?")) return;
+      generation++; stopped = true; clearTimers(); running = false;
+      results.replaceChildren();
+      if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
+      reviewVersion = null;
+      const current = context();
+      if (!current()) return;
+      running = true; status.disabled = read.disabled = revoke.disabled = true;
+      try {
+        const response = await send("/api/passport/revoke", "POST");
+        if (!current()) return;
+        if (response.status === 401) { unauthorized?.(); return; }
+        if (response.status === 204 || response.status === 410) { expire(); return; }
+      } catch (error) { /* The server may still have an active grant. Only retry the stop. */ }
+      finally {
+        if (current()) {
+          say("Leituras suspensas nesta aba. Encerramento sem confirmação. Tente encerrar novamente ou feche o iniciador no computador.");
+          running = false; revoke.disabled = false;
+          if (deadline) arm(new Date(deadline).toISOString());
+        }
+      }
+    }
+    status.addEventListener("click", () => update(true));
+    read.addEventListener("click", () => update(false));
+    revoke.addEventListener("click", stop);
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(timer);
+      if (!document.hidden && started && !stopped) {
+        if (deadline && Date.now() >= deadline) expire();
+        else if (!deadline && next) return;
+        else if (Date.now() >= next) update(false);
+        else schedule();
+      }
+    });
+    function start() {
+      if (started || stopped || !identity().owner) return;
+      started = true; update(false);
+    }
+    return {start, reset};
+  }
+  const api = {create, validMovement, reviewRows};
+  root.ClaraPassportUI = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})(globalThis);
