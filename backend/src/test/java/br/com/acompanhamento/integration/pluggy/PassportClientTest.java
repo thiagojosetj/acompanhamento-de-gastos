@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,12 +39,15 @@ class PassportClientTest {
     private ObjectNode item;
     private ObjectNode consent;
     private ObjectNode otherConsent;
+    private ObjectNode thirdConsent;
+    private boolean reverseConsentOrder;
     private ObjectNode accounts;
     private ObjectNode bankMovements;
     private ObjectNode cardMovements;
     private ObjectNode nextPage;
     private boolean revokeAfter;
     private boolean changeItemAfter;
+    private boolean partialAfter;
     private boolean badRedirect;
     private boolean oversized;
     private String authBody;
@@ -77,7 +81,12 @@ class PassportClientTest {
     @Test
     void readsConsentedAccountsAndNormalizesDirectionsForBothAccountTypes() {
         AtomicInteger checks = new AtomicInteger();
-        var result = client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", checks::incrementAndGet);
+        var snapshot = client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", checks::incrementAndGet);
+        assertEquals(Instant.parse("2026-12-22T12:00:00Z"), snapshot.updatedAt());
+        assertEquals(LocalDate.parse("2026-11-23"), snapshot.from());
+        assertEquals(LocalDate.parse("2026-12-22"), snapshot.to());
+        assertEquals("Snapshot[redacted]", snapshot.toString());
+        var result = snapshot.accounts();
         assertEquals(List.of("/auth", "/items/" + ITEM, "/consents?itemId=" + ITEM,
                 "/accounts?itemId=" + ITEM, "/v2/transactions?accountId=" + BANK + WINDOW,
                 "/v2/transactions?accountId=" + CARD + WINDOW, "/items/" + ITEM, "/consents?itemId=" + ITEM), requests);
@@ -98,7 +107,7 @@ class PassportClientTest {
         assertEquals(List.of("DEBIT", "CREDIT"), result.getLast().movements().stream().map(PassportClient.Movement::type).toList());
         assertEquals("Account[redacted]", bank.toString());
         assertEquals("Movement[redacted]", bank.movements().getFirst().toString());
-        assertEquals(result, client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> { }));
+        assertEquals(snapshot, client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> { }));
     }
 
     @Test
@@ -148,6 +157,36 @@ class PassportClientTest {
         assertThrows(RuntimeException.class, () -> fetch("btg"));
         otherConsent.put("createdAt", "2026-12-01T00:00:00Z").put("itemId", CARD.toString());
         assertThrows(RuntimeException.class, () -> fetch("btg"));
+    }
+
+    @Test
+    void rejectsEqualOlderConsentDatesInEitherOrder() {
+        otherConsent = consent.deepCopy().put("id", "66666666-6666-4666-8666-666666666666")
+                .put("createdAt", "2026-10-01T00:00:00Z");
+        thirdConsent = otherConsent.deepCopy().put("id", "77777777-7777-4777-8777-777777777777");
+        for (boolean reverse : List.of(false, true)) {
+            reset();
+            reverseConsentOrder = reverse;
+            assertThrows(RuntimeException.class, () -> fetch("btg"));
+            assertEquals(3, requests.size());
+        }
+    }
+
+    @Test
+    void rejectsFutureUpdateAndExplicitIncompleteRefreshEvenOnFinalCheck() {
+        item.put("lastUpdatedAt", NOW.plusSeconds(1).toString());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, requests.size());
+        reset();
+        item.put("lastUpdatedAt", NOW.toString());
+        partialAfter = true;
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, itemReads);
+        assertEquals(1, consentReads);
+        reset();
+        partialAfter = false;
+        item.putObject("statusDetail");
+        assertEquals(2, fetch("btg").size());
     }
 
     @Test
@@ -339,7 +378,7 @@ class PassportClientTest {
     }
 
     private List<PassportClient.Account> fetch(String bank) {
-        return client().fetch(bank, ITEM, "synthetic-id", "synthetic-secret", () -> { });
+        return client().fetch(bank, ITEM, "synthetic-id", "synthetic-secret", () -> { }).accounts();
     }
 
     private void reset() { requests.clear(); itemReads = consentReads = 0; }
@@ -389,11 +428,16 @@ class PassportClientTest {
             headersCorrect &= "GET".equals(exchange.getRequestMethod()) && "synthetic-token".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"));
             if (path.equals("/items/" + ITEM)) {
                 body = item.deepCopy();
-                if (++itemReads == 2 && changeItemAfter) body.put("lastUpdatedAt", "2026-12-22T12:01:00Z");
+                if (++itemReads == 2) {
+                    if (changeItemAfter) body.put("lastUpdatedAt", "2026-12-22T12:01:00Z");
+                    if (partialAfter) body.putObject("statusDetail").putObject("transactions").put("isUpdated", false);
+                }
             } else if (path.equals("/consents?itemId=" + ITEM)) {
                 ObjectNode selected = consent.deepCopy();
                 if (++consentReads == 2 && revokeAfter) selected.put("revokedAt", NOW.toString());
-                if (otherConsent == null) body = page(List.of(selected));
+                if (thirdConsent != null) body = page(reverseConsentOrder
+                        ? List.of(otherConsent, thirdConsent, selected) : List.of(selected, otherConsent, thirdConsent));
+                else if (otherConsent == null) body = page(List.of(selected));
                 else body = page(consentReads == 1 ? List.of(selected, otherConsent) : List.of(otherConsent, selected));
             } else if (path.equals("/accounts?itemId=" + ITEM)) body = accounts;
             else if (path.startsWith("/v2/transactions?accountId=" + BANK)) body = path.contains("&after=") ? nextPage : bankMovements;

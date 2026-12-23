@@ -6,8 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import br.com.acompanhamento.security.SecurityConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -65,6 +67,11 @@ class PassportControllerTest {
         return new PassportController(PassportController.configuration(environment()), clock, reader);
     }
 
+    private static PassportClient.Snapshot snapshot(List<PassportClient.Account> accounts) {
+        return new PassportClient.Snapshot(START.minusSeconds(3600), LocalDate.parse("2026-01-31"),
+                LocalDate.parse("2026-03-01"), accounts);
+    }
+
     private static void rejects(int status, Runnable invoke) {
         assertEquals(status, assertThrows(ResponseStatusException.class, invoke::run).getStatusCode().value());
     }
@@ -87,7 +94,7 @@ class PassportControllerTest {
     }
 
     @Test
-    void separatesFailuresWithoutCachingOrForwardingProviderErrors() {
+    void separatesFailuresWithoutCachingOrForwardingProviderErrors() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         var controller = controller((bank, item, client, secret, check) -> {
             calls.incrementAndGet();
@@ -96,7 +103,7 @@ class PassportControllerTest {
             assertEquals("btg".equals(bank) ? BTG : RICO, item.toString());
             check.run();
             if ("btg".equals(bank)) throw new IllegalArgumentException("sensitive");
-            return List.of(new PassportClient.Account("synthetic", true, List.of(), 2));
+            return snapshot(List.of(new PassportClient.Account("synthetic", true, List.of(), 2)));
         });
         var status = controller.status(USER, request).getBody();
         assertEquals(List.of("btg", "rico"), status.sources());
@@ -108,8 +115,20 @@ class PassportControllerTest {
         assertEquals(status.expiresAt(), report.expiresAt());
         assertEquals("UNAVAILABLE", report.sources().getFirst().state());
         assertTrue(report.sources().getFirst().accounts().isEmpty());
+        assertNull(report.sources().getFirst().updatedAt());
+        assertNull(report.sources().getFirst().from());
+        assertNull(report.sources().getFirst().to());
         assertEquals("OK", report.sources().getLast().state());
+        assertEquals(START.minusSeconds(3600).toString(), report.sources().getLast().updatedAt());
+        assertEquals("2026-01-31", report.sources().getLast().from());
+        assertEquals("2026-03-01", report.sources().getLast().to());
         assertEquals(2, report.sources().getLast().accounts().getFirst().pending());
+        var mapper = new ObjectMapper();
+        var json = mapper.readTree(mapper.writeValueAsString(report)).get("sources");
+        for (String field : List.of("updatedAt", "from", "to")) {
+            assertTrue(json.get(0).has(field) && json.get(0).get(field).isNull());
+            assertTrue(json.get(1).get(field).isTextual());
+        }
         assertFalse(report.toString().contains("synthetic"));
         clock.now = START.plusSeconds(59);
         rejects(409, () -> controller.read(USER, request()));
@@ -190,7 +209,7 @@ class PassportControllerTest {
             } catch (InterruptedException interrupted) {
                 throw new AssertionError(interrupted);
             }
-            return List.of();
+            return snapshot(List.of());
         });
         try (var pool = Executors.newSingleThreadExecutor()) {
             var read = pool.submit(() -> rejects(410, () -> controller.read(USER, request)));
