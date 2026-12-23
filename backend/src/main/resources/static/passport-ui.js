@@ -52,6 +52,19 @@
     }
     return account.movements.map(({id,date,description,amountMinor,type}) => ({id,date,description,amountMinor,type}));
   }
+  function reviewOptions(account, period) {
+    const rows = reviewRows(account, period);
+    if (!rows) return null;
+    let imported = 0, uncertain = 0;
+    const all = rows.map((row, i) => {
+      const value = account.movements[i].history;
+      const history = ["NEW","IMPORTED","CHECK"].includes(value) ? value : "UNKNOWN";
+      if (history === "IMPORTED") imported++;
+      if (history === "UNKNOWN" || history === "CHECK") uncertain++;
+      return {...row, history};
+    });
+    return {all, remaining:all.filter(row => row.history !== "IMPORTED"), imported, uncertain};
+  }
   function create(deps) {
     const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
     const minute = 60 * 1000, interval = 60 * minute;
@@ -150,16 +163,24 @@
           const box = element("div");
           box.className = "passport-account";
           box.append(element("h4", labels[index]));
-          const rows = reviewRows(account, source);
-          if (rows) box.append(element("p", rows.length === 1 ? "1 movimento confirmado" : rows.length + " movimentos confirmados"));
+          const options = reviewOptions(account, source);
           if (account.pending) box.append(element("p", account.pending === 1 ? "1 pendente fora do lote" : account.pending + " pendentes fora do lote"));
-          const button = element("button", "Revisar movimentos");
-          button.type = "button"; button.className = "text-button";
-          button.setAttribute("aria-label", "Revisar movimentos de " + labels[index] + " em " + institution);
-          button.disabled = !rows;
-          if (!rows) box.append(element("p", Array.isArray(account.movements) && !account.movements.length ?
-            "Nenhum movimento confirmado neste período." : "Lote inconsistente. Confira o extrato no banco."));
-          button.onclick = async () => {
+          if (!options) {
+            box.append(element("p", Array.isArray(account.movements) && !account.movements.length ?
+              "Nenhum movimento confirmado neste período." : "Lote inconsistente. Confira o extrato no banco."));
+            section.append(box);
+            return;
+          }
+          const {all, remaining, imported, uncertain} = options;
+          box.append(element("p", all.length === 1 ? "1 movimento confirmado" : all.length + " movimentos confirmados"));
+          if (imported) box.append(element("p", imported === 1 ? "1 já constava no diário" : imported + " já constavam no diário"));
+          if (uncertain) {
+            const note = element("p", uncertain === 1 ? "1 sem correspondência segura. Confira no diário." :
+              uncertain + " sem correspondência segura. Confira no diário.");
+            note.className = "passport-warning";
+            box.append(note);
+          }
+          const openReview = async (button, rows) => {
             if (!current() || Date.now() >= deadline || !button.isConnected) return;
             try { await import("/ofx-review.js"); }
             catch (error) { if (current()) say("Não foi possível abrir a revisão."); return; }
@@ -171,9 +192,24 @@
             reviewVersion = version;
             const fresh = () => current() && version === ofxVersion() && Date.now() < deadline;
             render(rows, account.card, fresh, byId("ofx-message"), byId("ofx-prepare"));
+            byId("ofx-message").textContent += " Comparação feita na consulta. Confira na prévia antes de importar.";
+            byId("ofx-kind-0")?.focus({preventScroll:true});
             byId("ofx-actions").scrollIntoView({block: "start"});
           };
-          box.append(button); section.append(box);
+          function choice(title, rows, secondary = false) {
+            const button = element("button", title);
+            button.type = "button";
+            button.className = secondary ? "text-button passport-all" : "text-button";
+            button.setAttribute("aria-label", title + " de " + labels[index] + " em " + institution);
+            button.onclick = () => openReview(button, rows);
+            box.append(button);
+          }
+          const canFilter = imported > 0 && remaining.length > 0;
+          if (canFilter) {
+            choice(remaining.length === 1 ? "Revisar 1 restante" : "Revisar " + remaining.length + " restantes", remaining);
+          }
+          choice(imported ? "Revisar todos" : "Revisar movimentos", all, canFilter);
+          section.append(box);
         });
         fragment.append(section);
       }
@@ -303,7 +339,7 @@
     }
     return {start, reset};
   }
-  const api = {create, validMovement, reviewRows, sourceDates, accountLabels};
+  const api = {create, validMovement, reviewRows, sourceDates, accountLabels, reviewOptions};
   root.ClaraPassportUI = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(globalThis);
