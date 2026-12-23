@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Prazo da verificação no GitHub em 23/12/2026
+
+Na [primeira execução do PR #87](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51411622065/attempts/1), o job foi cancelado aos 35 minutos durante o PIT. Os 559 testes Java já haviam passado. Em duas execuções bem-sucedidas, o tempo entre a primeira e a última linha do log chegou a [33 min 50 s no #85](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51410589140/job/158853410555) e [33 min 59 s no #86](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51411017285/job/158854895678).
+
+O limite do job passa de 35 para 45 minutos para acomodar a variação entre execuções. A alteração permite até dez minutos extras de uso do executor quando necessário. O prazo interno de cada mutação, os testes, o PostgreSQL descartável, as verificações dos relatórios e a exigência de CI verde continuam iguais.
+
 ## Conferência das conexões em 23/12/2026
 
 O proprietário pediu continuidade do desenvolvimento com commits, publicação dos ramos, revisão de PRs por agentes e integração com CI verde. O PR #82 acrescentou testes de consentimento e cobertura de contas e cartões. No painel, o atalho **Bancos conectados** aparece após a autorização local.
