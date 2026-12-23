@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Leitura automática pelo diário local em 22/12/2026
+
+O proprietário pediu prioridade à integração automática com BTG, Rico e XP, com revisão por agente, PR e integração após a CI verde. A opção de uso pessoal escolhida foi o [Pluggy Passport](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use). Cada instituição exige sua própria autorização. O teste do serviço usa conexões fictícias e não comprova a disponibilidade de produtos de uma conta real.
+
+O [serviço de leitura](SERVICO_PASSPORT.md) mantém a permissão local por até duas horas por execução do diário no Windows. A captura de dados e a confirmação de lançamentos são etapas separadas. A demonstração, o acesso remoto e o modo de bolso não consultam o Passport.
+
 ## Acesso pelo celular e extratos em 22/12/2026
 
 O diário persistente segue no Windows. No telefone, o caminho escolhido foi manter a Clara como aplicativo web instalável. O modo de bolso guarda até 100 anotações por navegador com senha própria enquanto o PC estiver desligado. A consulta do histórico, a prévia e a gravação no diário exigem conexão ao PC. A instalação da tela é opcional e a importação exige confirmação.
