@@ -37,6 +37,7 @@ class PassportClientTest {
     private HttpServer server;
     private ObjectNode item;
     private ObjectNode consent;
+    private ObjectNode otherConsent;
     private ObjectNode accounts;
     private ObjectNode bankMovements;
     private ObjectNode cardMovements;
@@ -132,6 +133,88 @@ class PassportClientTest {
         var rico = fetch("rico").getFirst();
         assertFalse(btg.key().equals(rico.key()));
         assertFalse(btg.movements().getFirst().id().equals(rico.movements().getFirst().id()));
+    }
+
+    @Test
+    void renewedConsentWinsRegardlessOfOrderButAmbiguousOrForeignHistoryIsRejected() {
+        otherConsent = consent.deepCopy().put("id", "66666666-6666-4666-8666-666666666666")
+                .put("createdAt", "2026-10-01T00:00:00Z").put("revokedAt", "2026-10-31T15:00:00Z");
+        assertEquals(2, fetch("btg").size());
+        otherConsent.put("createdAt", "2026-12-01T00:00:00Z").put("revokedAt", "2026-12-02T00:00:00Z");
+        reset();
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+        otherConsent.putNull("revokedAt").put("createdAt", consent.get("createdAt").textValue());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        otherConsent.put("createdAt", "2026-12-01T00:00:00Z").put("itemId", CARD.toString());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+    }
+
+    @Test
+    void ricoCardOnlyDoesNotRequireBankAccountPermissionsOrReadBankMovements() {
+        ((ObjectNode) item.get("connector")).put("id", 605);
+        for (ObjectNode scope : List.of(item, consent)) {
+            scope.putArray("products").add("CREDIT_CARDS").add("TRANSACTIONS");
+        }
+        consent.putArray("openFinancePermissionsGranted").add("CREDIT_CARDS_LIST").add("CREDIT_CARDS_TRANSACTIONS");
+        accounts = page(List.of(account(CARD, "CREDIT")));
+        var details = item.putObject("statusDetail").putNull("accounts");
+        details.putObject("creditCards").put("isUpdated", true).putArray("warnings");
+        details.putObject("transactions").put("isUpdated", true);
+        var cards = fetch("rico");
+        assertEquals(1, cards.size());
+        assertTrue(cards.getFirst().card());
+        assertFalse(requests.stream().anyMatch(path -> path.contains(BANK.toString())));
+        consent.putArray("openFinancePermissionsGranted").add("CREDIT_CARDS_LIST").add("ACCOUNTS_TRANSACTIONS");
+        reset();
+        assertThrows(RuntimeException.class, () -> fetch("rico"));
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void xpRequiresCompleteProductUpdatesAndRejectsAccountsOutsideTheGrantedScope() {
+        ((ObjectNode) item.get("connector")).put("id", 602);
+        var details = item.putObject("statusDetail");
+        for (String field : List.of("transactions", "accounts", "creditCards")) {
+            reset();
+            details.putObject(field).put("isUpdated", false);
+            assertThrows(RuntimeException.class, () -> fetch("xp"));
+            assertEquals(2, requests.size());
+            details.putObject(field).put("isUpdated", true).putArray("warnings").add("synthetic");
+            assertThrows(RuntimeException.class, () -> fetch("xp"));
+            details.putNull(field);
+            assertThrows(RuntimeException.class, () -> fetch("xp"));
+            details.putObject(field).put("isUpdated", true).putNull("warnings");
+        }
+        consent.putArray("products").add("ACCOUNTS").add("TRANSACTIONS");
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_ALL");
+        accounts = page(List.of(account(CARD, "CREDIT")));
+        reset();
+        assertThrows(RuntimeException.class, () -> fetch("xp"));
+        assertEquals(4, requests.size());
+        accounts = page(List.of(account(BANK, "BANK")));
+        assertEquals(1, fetch("xp").size());
+    }
+
+    @Test
+    void acceptsTheWindowAndAmountBoundariesWithoutRoundingOrUsingForeignCurrency() {
+        var movement = transaction(BANK, 1, "DEBIT", "POSTED", -1).put("date", "2026-11-23");
+        movement.put("amount", new java.math.BigDecimal("-999999999.99"));
+        bankMovements = transactionPage(List.of(movement));
+        assertEquals("-99999999999", fetch("btg").getFirst().movements().getFirst().amountMinor());
+        movement.put("date", "2026-12-22").put("amount", new java.math.BigDecimal("-0.01"));
+        assertEquals("-1", fetch("btg").getFirst().movements().getFirst().amountMinor());
+        for (String date : List.of("2026-11-22", "2026-12-23")) {
+            movement.put("date", date);
+            assertThrows(RuntimeException.class, () -> fetch("btg"));
+        }
+        movement.put("date", "2026-12-22");
+        for (String amount : List.of("-1000000000.00", "-0.009", "0")) {
+            movement.put("amount", new java.math.BigDecimal(amount));
+            assertThrows(RuntimeException.class, () -> fetch("btg"));
+        }
+        movement.put("amount", -1).put("currencyCode", "USD");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
     }
 
     @Test
@@ -310,7 +393,8 @@ class PassportClientTest {
             } else if (path.equals("/consents?itemId=" + ITEM)) {
                 ObjectNode selected = consent.deepCopy();
                 if (++consentReads == 2 && revokeAfter) selected.put("revokedAt", NOW.toString());
-                body = page(List.of(selected));
+                if (otherConsent == null) body = page(List.of(selected));
+                else body = page(consentReads == 1 ? List.of(selected, otherConsent) : List.of(otherConsent, selected));
             } else if (path.equals("/accounts?itemId=" + ITEM)) body = accounts;
             else if (path.startsWith("/v2/transactions?accountId=" + BANK)) body = path.contains("&after=") ? nextPage : bankMovements;
             else if (path.equals("/v2/transactions?accountId=" + CARD + WINDOW)) body = cardMovements;
