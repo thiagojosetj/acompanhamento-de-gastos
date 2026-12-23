@@ -12,6 +12,8 @@ A chamada executa `check.run()` antes de cada pedido externo e imediatamente ant
 
 ## Movimentações e limites
 
+A suíte sintética também confere consentimentos renovados em ordem variável, titularidade do item, escopo exclusivo de cartão na Rico, alertas de atualização na XP e limites de centavos, moeda e datas no BTG. Esses cenários verificam as regras do leitor e não comprovam o conteúdo de uma conexão real.
+
 Quando o provedor informa recursos aguardando autorização, a Clara recusa a leitura. As consultas retornam os dados disponíveis no provedor. A data de consulta não garante atualização recente na instituição. Após renovar ou recriar uma conexão, compare as linhas com o diário, pois os identificadores externos podem mudar.
 
 O leitor recebe exclusivamente contas `BANK` em BRL (corrente ou poupança) ou `CREDIT` em BRL com subtipo cartão de crédito. A consulta `GET /v2/transactions` delimita uma janela de 30 dias civis inclusivos até o dia atual de São Paulo. A paginação só aceita cursores do caminho previsto, com os filtros originais preservados. As datas usam a parte civil da data ISO retornada pela API. Somente movimentos `POSTED` entram na revisão; os `PENDING` dentro da janela são contados, sem importar seus detalhes. Outros estados, moedas, sinais incompatíveis ou dados inválidos impedem a entrega do lote. O leitor não consulta investimentos.
