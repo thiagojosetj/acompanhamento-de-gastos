@@ -1,6 +1,34 @@
 (function (root) {
   "use strict";
   const validTime = v => typeof v === "string" && Number.isFinite(Date.parse(v));
+  const civilDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    validTime(value) && new Date(value).toISOString().slice(0, 10) === value;
+  const day = 86400000;
+  const dateLabel = value => value.split("-").reverse().join("/");
+  const instant = value => typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value) &&
+    civilDate(value.slice(0, 10)) && validTime(value);
+  function sourceDates(source, checkedAt) {
+    if (source.state !== "OK" || !civilDate(source.from) || !civilDate(source.to) ||
+        Date.parse(source.to) - Date.parse(source.from) !== 29 * day ||
+        !instant(source.updatedAt) || !instant(checkedAt)) return null;
+    const age = Date.parse(checkedAt) - Date.parse(source.updatedAt);
+    if (age < 0) return null;
+    return {
+      period: dateLabel(source.from) + " a " + dateLabel(source.to),
+      updated: new Date(source.updatedAt).toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"}),
+      delayed: age >= day
+    };
+  }
+  function accountLabels(accounts) {
+    const labels = accounts.map(a => {
+      const label = a.card ? "Cartão" : "Conta";
+      return accounts.filter(other => other.card === a.card).length > 1
+        ? label + " · ref. " + a.key.slice(-6).toUpperCase() : label;
+    });
+    return new Set(labels).size === labels.length && new Set(accounts.map(a => a.key)).size === accounts.length
+      ? labels : null;
+  }
   const validId = (id, card) => typeof id === "string" &&
     (card ? /^ofx_card_[a-f0-9]{32}$/ : /^ofx_[a-f0-9]{32}$/).test(id);
   function validMovement(row, card) {
@@ -13,12 +41,13 @@
     return row.type === "DEBIT" ? row.amountMinor.startsWith("-") :
       row.type === "CREDIT" && !row.amountMinor.startsWith("-");
   }
-  function reviewRows(account) {
+  function reviewRows(account, period) {
     if (!account || typeof account.card !== "boolean" || !Array.isArray(account.movements) ||
         account.movements.length > 200 || !account.movements.length) return null;
     const ids = new Set();
     for (const row of account.movements) {
-      if (!validMovement(row, account.card) || ids.has(row.id)) return null;
+      if (!validMovement(row, account.card) || ids.has(row.id) ||
+          period && (row.date < period.from || row.date > period.to)) return null;
       ids.add(row.id);
     }
     return account.movements.map(({id,date,description,amountMinor,type}) => ({id,date,description,amountMinor,type}));
@@ -78,27 +107,58 @@
       if (!data || !validTime(data.checkedAt) || !validTime(data.expiresAt) ||
           !Array.isArray(data.sources) || data.sources.length > 3) throw new Error();
       const fragment = document.createDocumentFragment();
+      const banks = new Set();
       for (const source of data.sources) {
         if (!source || !["btg","rico","xp"].includes(source.bank) ||
             !["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
-            source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length)) throw new Error();
+            source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length) || banks.has(source.bank)) throw new Error();
+        banks.add(source.bank);
         const section = element("section");
-        section.append(element("h3", {btg:"BTG Pactual", rico:"Rico", xp:"XP Banking"}[source.bank]));
-        if (source.state !== "OK") section.append(element("p", "Leitura indisponível. Confira novamente mais tarde."));
-        else if (!source.accounts.length) section.append(element("p", "Nenhuma conta informada nesta leitura."));
+        section.className = "passport-source";
+        const institution = {btg:"BTG Pactual", rico:"Rico", xp:"XP Banking"}[source.bank];
+        section.append(element("h3", institution));
+        const dates = sourceDates(source, data.checkedAt);
+        if (!dates) {
+          const warning = element("p", source.state === "OK" ? "Não foi possível confirmar o período. Atualize a leitura." :
+            "Leitura indisponível. Confira o compartilhamento no Passport e tente novamente.");
+          warning.className = "passport-warning";
+          section.append(warning);
+          fragment.append(section);
+          continue;
+        }
+        const updated = element("time", "Atualização no Passport em " + dates.updated);
+        updated.dateTime = source.updatedAt;
+        section.append(element("p", "Período de " + dates.period), updated);
+        if (dates.delayed) {
+          const warning = element("p", "Atualização há pelo menos 24 horas. Pode haver movimentos mais recentes no banco.");
+          warning.className = "passport-warning";
+          section.append(warning);
+        }
+        if (!source.accounts.length) section.append(element("p", "Nenhuma conta informada nesta leitura."));
+        if (source.accounts.some(a => !a || typeof a.key !== "string" || !/^account_[a-f0-9]{32}$/.test(a.key) ||
+            typeof a.card !== "boolean" || !Number.isSafeInteger(a.pending) || a.pending < 0)) throw new Error();
+        const labels = accountLabels(source.accounts);
+        if (!labels) {
+          section.append(element("p", "Não foi possível distinguir as contas. Confira os dados no banco."));
+          fragment.append(section);
+          continue;
+        }
+        if (labels.some(label => label.includes("ref."))) {
+          section.append(element("small", "A referência da Clara distingue contas da mesma conexão. Pode mudar após reconectar."));
+        }
         source.accounts.forEach((account, index) => {
-          if (!account || typeof account.key !== "string" || !/^account_[a-f0-9]{32}$/.test(account.key) || typeof account.card !== "boolean" || !Number.isSafeInteger(account.pending) ||
-              account.pending < 0) throw new Error();
           const box = element("div");
           box.className = "passport-account";
-          box.append(element("h4", (account.card ? "Cartão" : "Conta") + " " + (index + 1)));
-          const rows = reviewRows(account);
+          box.append(element("h4", labels[index]));
+          const rows = reviewRows(account, source);
           if (rows) box.append(element("p", rows.length === 1 ? "1 movimento confirmado" : rows.length + " movimentos confirmados"));
           if (account.pending) box.append(element("p", account.pending === 1 ? "1 pendente fora do lote" : account.pending + " pendentes fora do lote"));
           const button = element("button", "Revisar movimentos");
           button.type = "button"; button.className = "text-button";
+          button.setAttribute("aria-label", "Revisar movimentos de " + labels[index] + " em " + institution);
           button.disabled = !rows;
-          if (!rows) box.append(element("p", "Sem movimentos revisáveis neste lote. Dados desconhecidos ou inválidos exigem conferência na origem."));
+          if (!rows) box.append(element("p", Array.isArray(account.movements) && !account.movements.length ?
+            "Nenhum movimento confirmado neste período." : "Lote inconsistente. Confira o extrato no banco."));
           button.onclick = async () => {
             if (!current() || Date.now() >= deadline || !button.isConnected) return;
             try { await import("/ofx-review.js"); }
@@ -243,7 +303,7 @@
     }
     return {start, reset};
   }
-  const api = {create, validMovement, reviewRows};
+  const api = {create, validMovement, reviewRows, sourceDates, accountLabels};
   root.ClaraPassportUI = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(globalThis);

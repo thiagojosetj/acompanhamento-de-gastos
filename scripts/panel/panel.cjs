@@ -1231,10 +1231,12 @@ async function checkPassport(browser) {
       }
       if (request.method() !== "POST" || !(await request.headerValue("X-CSRF-TOKEN"))) errors.push("csrf");
       if (action === "read" && active) return route.fulfill({json: {
-        expiresAt, checkedAt: new Date().toISOString(), sources: [
-          {bank:"btg", state:"OK", accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[movement]}]},
+        expiresAt, checkedAt: "2026-07-15T12:00:00Z", sources: [
+          {bank:"btg", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-10T12:00:00Z",
+            accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[movement]},
+              {key:"account_" + "c".repeat(32), card:false, pending:0, movements:[]}]},
           {bank:"rico", state:"UNAVAILABLE", accounts:[]},
-          {bank:"xp", state:"OK", accounts:[]}
+          {bank:"xp", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z", accounts:[]}
         ]
       }});
       if (action === "revoke") { active = false; return route.fulfill({status:204}); }
@@ -1251,6 +1253,17 @@ async function checkPassport(browser) {
     await expectText(page, "#passport-results", "1 pendente fora do lote");
     await expectText(page, "#passport-results", "Leitura indisponível");
     await expectText(page, "#passport-results", "XP Banking");
+    await expectText(page, "#passport-results", "16/06/2026 a 15/07/2026");
+    await expectText(page, "#passport-results", "há pelo menos 24 horas");
+    await expectText(page, "#passport-results", "Conta · ref. DDDDDD");
+    await expectText(page, "#passport-results", "Nenhum movimento confirmado neste período.");
+    assert.equal(await page.locator("#passport-results time").first().getAttribute("datetime"), "2026-07-10T12:00:00Z");
+    assert.equal(await page.locator("#passport-results .passport-warning").count(), 2);
+    await page.click(".passport-shortcut");
+    assert.ok(await page.isVisible("#passport-heading"));
+    await page.setViewportSize({ width:320, height:740 });
+    await checkWidth(page);
+    await page.setViewportSize({ width:360, height:800 });
     assert.deepEqual(calls, ["status", "read"]);
     await checkWidth(page);
     assert.equal(writes, 0);
@@ -1311,6 +1324,7 @@ async function run() {
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
     await expectText(page, "#expenses", "R$");
+    assert.ok(await page.isHidden(".passport-shortcut"));
     await checkSandbox(page);
     for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);

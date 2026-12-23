@@ -425,6 +425,19 @@
 }
 
 /* Contas conectadas */
-.passport-account { border: 1px solid var(--border, #dedbd4); border-radius: 12px; padding: 1rem; margin: .75rem 0; }
-.passport-account h4 { margin: 0; }
+#panel-nav .passport-shortcut { display: none; }
+.app-shell:has(#passport-panel:not([hidden])) #panel-nav .passport-shortcut {
+  display: inline-flex; background: #e6f3eb; color: #245b40; border-radius: 8px;
+}
+.passport-panel p, .passport-source time, .passport-source small {
+  display: block; color: var(--secondary-text); line-height: 1.5; font-size: 14px; margin: .35rem 0;
+}
+.passport-panel .entry-form { margin: 1rem 0; }
+.passport-panel .text-button { min-height: 44px; }
+.passport-source { border-top: 1px solid #e2ebe3; padding-top: 1.1rem; margin-top: 1.1rem; }
+.passport-source h3 { margin: 0 0 .55rem; font-size: 17px; }
+.passport-panel .passport-warning { color: #784613; background: #fff5df; padding: .7rem; margin-top: .75rem; border-radius: 8px; }
+.passport-account { border: 1px solid #dce7de; border-radius: 12px; padding: 1rem; margin: .75rem 0; }
+.passport-account h4 { margin: 0 0 .5rem; font-size: 15px; }
+.passport-account .text-button { display: block; width: 100%; margin-top: .75rem; background: #e6f3eb; border-radius: 8px; }
 .passport-panel[hidden] { display: none; }

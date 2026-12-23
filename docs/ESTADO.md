@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Conferência das conexões em 23/12/2026
+
+O proprietário pediu continuidade do desenvolvimento com commits, publicação dos ramos, revisão de PRs por agentes e integração com CI verde. O PR #82 acrescentou testes de consentimento e cobertura de contas e cartões. No painel, o atalho **Bancos conectados** aparece após a autorização local.
+
+Confira o período e a última atualização de cada instituição. O intervalo de 30 dias segue o calendário de São Paulo e independe do mês escolhido no diário. A atualização do Passport e a consulta pela Clara podem acontecer em momentos diferentes. Quando houver pelo menos 24 horas entre elas, o painel mostra um aviso. Esse critério é um lembrete para comparar com o extrato e não mede se a lista está completa.
+
+Quando houver duas contas ou dois cartões na mesma conexão, cada um recebe uma referência curta derivada de seu identificador interno da Clara. A referência independe da ordem da resposta e pode mudar ao recriar a conexão. Em caso de referências iguais, o painel pede uma conferência no banco antes de liberar a revisão. A revisão também recusa lotes fora do período anunciado. A validação usa registros fictícios. Falta o titular conferir a disponibilidade das conexões reais.
+
 ## Leitura automática pelo diário local em 22/12/2026
 
 O proprietário pediu prioridade à integração automática com BTG, Rico e XP, com revisão por agente, PR e integração após a CI verde. A opção de uso pessoal escolhida foi o [Pluggy Passport](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use). Cada instituição exige sua própria autorização. O teste do serviço usa conexões fictícias e não comprova a disponibilidade de produtos de uma conta real.
