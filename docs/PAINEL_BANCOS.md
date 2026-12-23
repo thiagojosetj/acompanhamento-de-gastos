@@ -9,3 +9,5 @@ Encerrar conexão local suspende a leitura na aba e, após confirmação do serv
 Se a rede falhar ao encerrar, a aba suspende as leituras imediatamente. Tente encerrar outra vez ou feche o iniciador para interromper o serviço. Até a confirmação, outras abas ou uma página recarregada ainda podem acessar a conexão local.
 
 Os testes de interface usam dados fictícios e podem ser executados com `node --test backend/src/test/js/passport-ui.test.cjs`. O exercício do navegador em `scripts/panel/panel.cjs` simula três fontes, verifica a prévia e confirma a identificação de uma segunda importação.
+
+O ensaio `checkPassportTabs` no navegador abre duas abas autenticadas do mesmo diário. A primeira inicia uma revisão. A segunda encontra a janela de um minuto ocupada e encerra a conexão. O ensaio verifica se ambas perdem acesso aos resultados e se a revisão ainda não convertida em CSV é descartada, sem gravar no diário. As respostas do Passport são simuladas no navegador.

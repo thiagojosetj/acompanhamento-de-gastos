@@ -1285,6 +1285,66 @@ async function checkPassport(browser) {
   }
 }
 
+async function checkPassportTabs(browser) {
+  const context = await browser.newContext({locale:"pt-BR", serviceWorkers:"block", viewport:{width:360, height:800}});
+  context.setDefaultTimeout(12000);
+  try {
+    const errors = [], calls = [];
+    const expiresAt = new Date(Date.now() + 7200000).toISOString();
+    const row = {id:"ofx_" + "d".repeat(32), date:"2026-07-10", type:"DEBIT",
+      description:"Exemplo de duas abas", amountMinor:"-500", history:"NEW"};
+    const account = {key:"account_" + "e".repeat(32), pending:0, card:false, movements:[row]};
+    const source = {bank:"rico", state:"OK", accounts:[account], from:"2026-06-16", to:"2026-07-15",
+      updatedAt:"2026-07-14T12:00:00Z"};
+    let reads = 0, active = true;
+    await context.route("**/*", route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== host) { errors.push("external"); return route.abort(); }
+      if (!url.pathname.startsWith("/api/passport/")) return route.continue();
+      const action = request.method() + " " + url.pathname.split("/").pop();
+      calls.push(action);
+      if (action === "GET status") return route.fulfill({json:{active, expiresAt, sources:["rico"]}});
+      if (active && action === "POST read") {
+        // The other tab has just consumed the shared minute-long allowance.
+        if (++reads > 1) return route.fulfill({status:409});
+        return route.fulfill({json:{checkedAt:"2026-07-15T12:00:00Z", expiresAt, sources:[source]}});
+      }
+      if (active && action === "POST revoke") {
+        active = false;
+        return route.fulfill({status:204});
+      }
+      errors.push("unexpected bank request");
+      return route.abort();
+    });
+    context.on("page", page => page.on("pageerror", error => errors.push(error.name)));
+    const review = await context.newPage();
+    await review.goto(host);
+    await review.fill("#username", "qa-ui");
+    await review.fill("#password", password);
+    await review.press("#password", "Enter");
+    await review.click("#passport-results button");
+    await expectText(review, "#ofx-rows", row.description);
+    await review.selectOption("#ofx-kind-0", "EXPENSE");
+    assert.equal(await review.isEnabled("#ofx-prepare"), true);
+    const control = await context.newPage();
+    await control.goto(host);
+    await expectText(control, "#passport-message", "Aguarde um minuto");
+    control.once("dialog", dialog => dialog.accept());
+    await control.click("#passport-revoke");
+    for (const page of [control, review]) {
+      await expectText(page, "#passport-message", "encerrada");
+      assert.equal(await page.locator("#ofx-rows > li").count(), 0);
+      assert.equal(await page.textContent("#passport-results"), "");
+      assert.equal(await page.isDisabled("#passport-read"), true);
+      assert.equal(await page.inputValue("#csv-input"), "");
+    }
+    assert.deepEqual(calls, ["GET status","POST read","GET status","POST read","POST revoke"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -1335,6 +1395,8 @@ async function run() {
     await checkOffline(browser);
     console.log("Executando checkPassport");
     await checkPassport(browser);
+    console.log("Executando checkPassportTabs");
+    await checkPassportTabs(browser);
   } finally {
     await browser.close();
   }
