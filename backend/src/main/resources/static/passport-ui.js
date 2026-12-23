@@ -26,14 +26,14 @@
   function create(deps) {
     const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
     let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = 0;
-    let reviewVersion = null, started = false;
+    let reviewVersion = null, started = false, stopped = false;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
     const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
     const say = value => { message.textContent = value; };
     const clearTimers = () => { clearTimeout(timer); clearTimeout(expiry); timer = expiry = null; };
     function reset() {
-      generation++; running = false; started = false; deadline = next = 0; clearTimers();
+      generation++; running = false; started = stopped = false; deadline = next = 0; clearTimers();
       panel.hidden = true; results.replaceChildren(); say("");
       status.disabled = read.disabled = revoke.disabled = false;
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
@@ -56,7 +56,7 @@
     }
     function schedule() {
       clearTimeout(timer);
-      if (!deadline || document.hidden) return;
+      if (stopped || !deadline || document.hidden) return;
       timer = setTimeout(() => { if (!document.hidden) update(false); }, Math.max(0, next - Date.now()));
     }
     function arm(expires) {
@@ -115,7 +115,7 @@
       results.replaceChildren(fragment);
     }
     async function update(checkOnly) {
-      if (running) return;
+      if (running || stopped || document.hidden) return;
       const current = context();
       if (!current()) return;
       if (deadline && Date.now() >= deadline) return expire();
@@ -133,7 +133,7 @@
           return;
         }
         panel.hidden = false; arm(state.expiresAt);
-        if (checkOnly) { say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + "."); return; }
+        if (checkOnly || document.hidden) { say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + "."); return; }
         say("Consultando fontes autorizadas…");
         const responseRead = await send("/api/passport/read", "POST");
         if (!current()) return;
@@ -159,7 +159,7 @@
     }
     async function stop() {
       if (!root.confirm("Encerrar a conexão local e limpar a leitura?")) return;
-      generation++; clearTimers(); running = false;
+      generation++; stopped = true; clearTimers(); running = false;
       results.replaceChildren();
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
       reviewVersion = null;
@@ -171,23 +171,29 @@
         if (!current()) return;
         if (response.status === 401) { unauthorized?.(); return; }
         if (response.status === 204 || response.status === 410) { expire(); return; }
-        say("Não foi possível confirmar o encerramento local.");
-      } catch (error) { if (current()) say("Não foi possível confirmar o encerramento local."); }
-      finally { if (current()) { running = false; status.disabled = read.disabled = revoke.disabled = false; if (deadline) { arm(new Date(deadline).toISOString()); schedule(); } } }
+      } catch (error) { /* The server may still have an active grant. Only retry the stop. */ }
+      finally {
+        if (current()) {
+          say("Leituras suspensas nesta aba. Encerramento sem confirmação. Tente encerrar novamente ou feche o iniciador no computador.");
+          running = false; revoke.disabled = false;
+          if (deadline) arm(new Date(deadline).toISOString());
+        }
+      }
     }
     status.addEventListener("click", () => update(true));
     read.addEventListener("click", () => update(false));
     revoke.addEventListener("click", stop);
     document.addEventListener("visibilitychange", () => {
       clearTimeout(timer);
-      if (!document.hidden && started && deadline) {
-        if (Date.now() >= deadline) expire();
+      if (!document.hidden && started && !stopped) {
+        if (deadline && Date.now() >= deadline) expire();
+        else if (!deadline && next) return;
         else if (Date.now() >= next) update(false);
         else schedule();
       }
     });
     function start() {
-      if (started || !identity().owner) return;
+      if (started || stopped || !identity().owner) return;
       started = true; update(false);
     }
     return {start, reset};
