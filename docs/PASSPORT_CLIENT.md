@@ -1,0 +1,43 @@
+# Leitor pessoal de dados do Passport
+
+O adaptador `PassportClient` prepara movimentos para revisão. A criação de conexões e a seleção de quais itens ficam acessíveis pela API são feitas pelo titular no Passport. O leitor não cadastra, atualiza, renova ou remove itens do provedor e não grava no diário.
+
+## Escopo e autorização
+
+O método `fetch(bank, itemId, clientId, clientSecret, check)` recebe um UUID de item previamente selecionado e aceita somente `btg`, `rico` ou `xp`. Esses nomes correspondem aos conectores Open Finance 675, 605 e 602, respectivamente. O item deve identificar a origem real esperada, com `isOpenFinance=true`, `isSandbox=false`, estado `UPDATED`, execução `SUCCESS`, data de atualização válida e cobertura dos produtos consultados.
+
+O acesso ao consentimento usa `GET /consents?itemId=...`. Todos os registros recuperados devem pertencer ao item. O leitor seleciona o consentimento de criação mais recente e recusa datas ambíguas, revogação, validade vencida ou metadados de validade ausentes. O consentimento sem prazo precisa declarar `expiresAt: null`. Para os produtos efetivamente utilizados, exige permissões `ACCOUNTS_ALL` ou `ACCOUNTS_LIST` e `ACCOUNTS_TRANSACTIONS`; para cartões, `CREDIT_CARDS_ALL` ou `CREDIT_CARDS_LIST` e `CREDIT_CARDS_TRANSACTIONS`. O campo efetivamente concedido `openFinancePermissionsGranted` é considerado separadamente dos produtos solicitados. O item e o consentimento são lidos novamente ao fim e o estado, a revisão temporal e todo o escopo relevante devem continuar iguais. O prazo recebido é verificado antes de cada envio subsequente. Detalhes de produto que indicam ausência, falha de atualização ou avisos relevantes impedem a publicação de resultados incompletos.
+
+A chamada executa `check.run()` antes de cada pedido externo e imediatamente antes de retornar resultados. A política local que fornece essa função é responsabilidade do chamador. A única origem de produção é `https://api.pluggy.ai`, sem redirecionamentos, proxy ou configuração de URL. O Client ID e Client Secret são enviados exclusivamente em `POST /auth`; as leituras seguintes usam o token no cabeçalho `X-API-KEY`. Os erros são fixos e os modelos têm representação textual redigida. A conexão de teste aceita somente loopback literal e credenciais fictícias.
+
+## Movimentações e limites
+
+Quando o provedor informa recursos aguardando autorização, a Clara recusa a leitura. As consultas retornam os dados disponíveis no provedor. A data de consulta não garante atualização recente na instituição. Após renovar ou recriar uma conexão, compare as linhas com o diário, pois os identificadores externos podem mudar.
+
+O leitor recebe exclusivamente contas `BANK` em BRL (corrente ou poupança) ou `CREDIT` em BRL com subtipo cartão de crédito. A consulta `GET /v2/transactions` delimita uma janela de 30 dias civis inclusivos até o dia atual de São Paulo. A paginação só aceita cursores do caminho previsto, com os filtros originais preservados. As datas usam a parte civil da data ISO retornada pela API. Somente movimentos `POSTED` entram na revisão; os `PENDING` dentro da janela são contados, sem importar seus detalhes. Outros estados, moedas, sinais incompatíveis ou dados inválidos impedem a entrega do lote. O leitor não consulta investimentos.
+
+O sinal bruto documentado para `BANK` é negativo para débito e positivo para crédito. No cartão, a convenção é positiva para compras/debitos e negativa para créditos/pagamentos. O tipo explícito deve concordar com a convenção; a saída normaliza centavos para débito negativo e crédito positivo em ambas as famílias. Valores são decimais exatos, não podem ser zero e seguem o limite de 99.999.999.999 centavos. Vírgulas na descrição são substituídas por espaço e aspas duplas por apóstrofos para permitir o CSV restrito; outros controles e descrições acima do limite são recusados. A classificação e a revisão continuam explícitas.
+
+Os identificadores de conta são `account_` e os de movimento são `ofx_` ou `ofx_card_`, seguidos de 32 caracteres hexadecimais derivados de SHA-256. Os domínios são separados por origem e incluem o banco e as identidades do provedor. A referência original não é devolvida separadamente; o hash não garante anonimato e alterações de IDs na reconexão podem exigir conciliação. A revisão existente da Clara recebe a lista de movimentos com data, descrição, valor em centavos como string e tipo.
+
+Limites de uma leitura: dez contas, 200 movimentos por conta (incluindo pendentes), mil no conjunto, vinte páginas por lista, 120 requisições totais, 1 MiB por resposta e dez segundos por pedido. Exceder um limite ou detectar lista incompleta, cursores repetidos ou identidades duplicadas resulta em falha integral. Uma lista vazia ainda não comprova ausência de movimentação. Não há saldo nem totais no resultado, somente lotes para revisão.
+
+O cliente consulta dados previamente sincronizados pela Pluggy. Autorizações do banco podem mudar entre chamadas ou sem que a API reflita a revogação imediatamente. Conferir as respostas inicial e final reduz o risco de usar uma sessão alterada durante a leitura, sem transformar a consulta em um retrato atômico da instituição. Nunca usar credenciais pessoais em testes ou em código-fonte.
+
+## Verificação
+
+Os testes de `PassportClientTest` usam HTTP loopback, dados e credenciais sintéticas. Nenhum item real foi consultado. Com Java 21, a partir da raiz:
+
+```powershell
+mvn -B -C --settings .github/maven-settings.xml -f backend/pom.xml test "-Dtest=PassportClientTest"
+mvn -B -C --settings .github/maven-settings.xml -f backend/pom.xml verify "-DskipTests"
+```
+
+Referências oficiais:
+
+- [Acesso pessoal](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use)
+- [Cobertura de instituições](https://docs.pluggy.ai/en/docs/open-finance/institutions-coverage)
+- [Item](https://docs.pluggy.ai/en/reference/items/items-retrieve) e [lista de consentimentos](https://docs.pluggy.ai/en/reference/consent/consents-list)
+- [Permissões de consentimento](https://docs.pluggy.ai/en/reference/consent/consent-retrieve)
+- [Contas](https://docs.pluggy.ai/en/reference/account/accounts-list) e [tipos de conta](https://docs.pluggy.ai/en/reference/account/accounts-retrieve)
+- [Movimentos e sinal dos cartões](https://docs.pluggy.ai/en/docs/products/transactions) e [paginação v2](https://docs.pluggy.ai/en/reference/transaction/transactions-list-by-cursor)

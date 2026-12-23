@@ -1,0 +1,324 @@
+package br.com.acompanhamento.integration.pluggy;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class PassportClientTest {
+    private static final UUID ITEM = UUID.fromString("11111111-1111-4111-8111-111111111111");
+    private static final UUID BANK = UUID.fromString("22222222-2222-4222-8222-222222222222");
+    private static final UUID CARD = UUID.fromString("33333333-3333-4333-8333-333333333333");
+    private static final UUID CONSENT = UUID.fromString("44444444-4444-4444-8444-444444444444");
+    private static final Instant NOW = Instant.parse("2026-12-22T15:00:00Z");
+    private static final String WINDOW = "&dateFrom=2026-11-23&dateTo=2026-12-22";
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final List<String> requests = new ArrayList<>();
+    private HttpServer server;
+    private ObjectNode item;
+    private ObjectNode consent;
+    private ObjectNode accounts;
+    private ObjectNode bankMovements;
+    private ObjectNode cardMovements;
+    private ObjectNode nextPage;
+    private boolean revokeAfter;
+    private boolean changeItemAfter;
+    private boolean badRedirect;
+    private boolean oversized;
+    private String authBody;
+    private boolean headersCorrect = true;
+    private int consentReads;
+    private int itemReads;
+
+    @BeforeEach
+    void setup() throws IOException {
+        item = mapper.createObjectNode().put("id", ITEM.toString()).put("status", "UPDATED").put("executionStatus", "SUCCESS")
+                .put("lastUpdatedAt", "2026-12-22T12:00:00Z").putNull("consentExpiresAt");
+        item.putObject("connector").put("id", 675).put("isOpenFinance", true).put("isSandbox", false);
+        addProducts(item);
+        consent = mapper.createObjectNode().put("id", CONSENT.toString()).put("itemId", ITEM.toString())
+                .put("createdAt", "2026-11-01T00:00:00Z").putNull("revokedAt").putNull("expiresAt");
+        addProducts(consent);
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_ALL").add("CREDIT_CARDS_ALL");
+        accounts = page(List.of(account(BANK, "BANK"), account(CARD, "CREDIT")));
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", -12.34),
+                transaction(BANK, 2, "CREDIT", "PENDING", 1)));
+        cardMovements = transactionPage(List.of(transaction(CARD, 3, "DEBIT", "POSTED", 55.55),
+                transaction(CARD, 4, "CREDIT", "POSTED", -3.25)));
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", this::respond);
+        server.start();
+    }
+
+    @AfterEach
+    void close() { server.stop(0); }
+
+    @Test
+    void readsConsentedAccountsAndNormalizesDirectionsForBothAccountTypes() {
+        AtomicInteger checks = new AtomicInteger();
+        var result = client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", checks::incrementAndGet);
+        assertEquals(List.of("/auth", "/items/" + ITEM, "/consents?itemId=" + ITEM,
+                "/accounts?itemId=" + ITEM, "/v2/transactions?accountId=" + BANK + WINDOW,
+                "/v2/transactions?accountId=" + CARD + WINDOW, "/items/" + ITEM, "/consents?itemId=" + ITEM), requests);
+        assertEquals(requests.size() + 1, checks.get());
+        assertTrue(headersCorrect);
+        assertTrue(authBody.contains("synthetic-id") && authBody.contains("synthetic-secret"));
+        var bank = result.getFirst();
+        assertFalse(bank.card());
+        assertEquals(1, bank.pending());
+        assertTrue(bank.key().matches("account_[0-9a-f]{32}"));
+        assertEquals("-1234", bank.movements().getFirst().amountMinor());
+        assertEquals("2026-12-21", bank.movements().getFirst().date());
+        assertEquals("Compra  'Teste'", bank.movements().getFirst().description());
+        assertTrue(bank.movements().getFirst().id().matches("ofx_[0-9a-f]{32}"));
+        assertTrue(result.getLast().card());
+        assertTrue(result.getLast().movements().getFirst().id().matches("ofx_card_[0-9a-f]{32}"));
+        assertEquals(List.of("-5555", "325"), result.getLast().movements().stream().map(PassportClient.Movement::amountMinor).toList());
+        assertEquals(List.of("DEBIT", "CREDIT"), result.getLast().movements().stream().map(PassportClient.Movement::type).toList());
+        assertEquals("Account[redacted]", bank.toString());
+        assertEquals("Movement[redacted]", bank.movements().getFirst().toString());
+        assertEquals(result, client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> { }));
+    }
+
+    @Test
+    void rejectsUnknownBankAndWrongConnectorOrSandboxBeforeReadingAccounts() {
+        assertThrows(RuntimeException.class, () -> fetch("other"));
+        assertTrue(requests.isEmpty());
+        assertThrows(RuntimeException.class, () -> fetch("rico"));
+        assertEquals(2, requests.size());
+        reset();
+        ((ObjectNode) item.get("connector")).put("isSandbox", true);
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, requests.size());
+        reset();
+        ((ObjectNode) item.get("connector")).put("isSandbox", false).put("id", 605);
+        assertEquals(2, fetch("rico").size());
+        reset();
+        ((ObjectNode) item.get("connector")).put("id", 602);
+        assertEquals(2, fetch("xp").size());
+    }
+
+    @Test
+    void refusesPendingResourcesAndKeepsIdentifiersSeparateAcrossInstitutions() {
+        item.put("hasResourcesPendingAuthorization", true);
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, requests.size());
+        item.put("hasResourcesPendingAuthorization", "false");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(4, requests.size());
+        item.put("hasResourcesPendingAuthorization", false);
+        var btg = fetch("btg").getFirst();
+        ((ObjectNode) item.get("connector")).put("id", 605);
+        var rico = fetch("rico").getFirst();
+        assertFalse(btg.key().equals(rico.key()));
+        assertFalse(btg.movements().getFirst().id().equals(rico.movements().getFirst().id()));
+    }
+
+    @Test
+    void refusesExpiredRevokedOrProductRestrictedAuthorization() {
+        item.put("consentExpiresAt", NOW.toString());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, requests.size());
+        reset();
+        item.putNull("consentExpiresAt");
+        consent.put("revokedAt", NOW.minusSeconds(1).toString());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+        reset();
+        consent.putNull("revokedAt").put("expiresAt", NOW.toString());
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+        reset();
+        consent.putNull("expiresAt").putArray("products").add("INVESTMENTS");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void rechecksItemAndConsentAfterReadingBeforeReturningAnyResults() {
+        revokeAfter = true;
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, consentReads);
+        reset();
+        revokeAfter = false;
+        changeItemAfter = true;
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(2, itemReads);
+        reset();
+        changeItemAfter = false;
+        var expectedCalls = new AtomicInteger();
+        assertThrows(RuntimeException.class, () -> client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> {
+            if (expectedCalls.incrementAndGet() == 9) throw new IllegalArgumentException("private-proof");
+        }));
+        assertEquals(8, requests.size());
+        assertEquals(9, expectedCalls.get());
+    }
+
+    @Test
+    void verifiesCursorFiltersAndRejectsDuplicatesOrInvalidMovements() {
+        String filter = "?accountId=" + BANK + WINDOW;
+        bankMovements.put("next", filter + "&after=abc%2Fdef");
+        nextPage = transactionPage(List.of(transaction(BANK, 5, "CREDIT", "POSTED", 3)));
+        assertEquals(2, fetch("btg").getFirst().movements().size());
+        reset();
+        bankMovements.put("next", "?accountId=" + CARD + WINDOW + "&after=abc");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements.put("next", filter + "&after=abc");
+        nextPage = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", 5)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "OTHER", "POSTED", 1)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", 1.234)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", -1.234)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", 1)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        bankMovements = transactionPage(List.of(transaction(BANK, 1, "DEBIT", "POSTED", -1)));
+        cardMovements = transactionPage(List.of(transaction(CARD, 2, "DEBIT", "POSTED", -1)));
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+    }
+
+    @Test
+    void refusesMissingOrIncompleteActualPermissionsAndAcceptsExplicitGroups() {
+        consent.remove("openFinancePermissionsGranted");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+        reset();
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_LIST").add("CREDIT_CARDS_ALL");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+        reset();
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_LIST").add("ACCOUNTS_TRANSACTIONS")
+                .add("CREDIT_CARDS_LIST").add("CREDIT_CARDS_TRANSACTIONS");
+        assertEquals(2, fetch("btg").size());
+        reset();
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_ALL").add("CREDIT_CARDS_LIST");
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void stopsBeforeNetworkOnDeniedCheckAndRejectsRedirectAndTooManyAccountsOrRows() {
+        assertThrows(RuntimeException.class, () -> client().fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> {
+            throw new IllegalStateException("private");
+        }));
+        assertTrue(requests.isEmpty());
+        badRedirect = true;
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(List.of("/auth"), requests);
+        reset();
+        badRedirect = false;
+        accounts.put("total", 11);
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(4, requests.size());
+        reset();
+        accounts = page(List.of(account(BANK, "BANK"), account(CARD, "CREDIT")));
+        List<ObjectNode> rows = new ArrayList<>();
+        for (int i = 1; i <= 201; i++) rows.add(transaction(BANK, i, "DEBIT", "POSTED", -1));
+        bankMovements = transactionPage(rows);
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        reset();
+        oversized = true;
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(1, requests.size());
+    }
+
+    private PassportClient client() {
+        return PassportClient.forLoopbackTest(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                Duration.ofSeconds(5), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private List<PassportClient.Account> fetch(String bank) {
+        return client().fetch(bank, ITEM, "synthetic-id", "synthetic-secret", () -> { });
+    }
+
+    private void reset() { requests.clear(); itemReads = consentReads = 0; }
+
+    private void addProducts(ObjectNode node) { node.putArray("products").add("ACCOUNTS").add("CREDIT_CARDS").add("TRANSACTIONS"); }
+
+    private ObjectNode account(UUID id, String type) {
+        return mapper.createObjectNode().put("id", id.toString()).put("itemId", ITEM.toString())
+                .put("type", type).put("subtype", "CREDIT".equals(type) ? "CREDIT_CARD" : "CHECKING_ACCOUNT").put("currencyCode", "BRL");
+    }
+
+    private ObjectNode transaction(UUID account, int number, String type, String status, double amount) {
+        String id = "55555555-5555-4555-8555-" + String.format("%012d", number);
+        return mapper.createObjectNode().put("id", id).put("accountId", account.toString()).put("date", "2026-12-21T00:00:00Z")
+                .put("type", type).put("status", status).put("currencyCode", "BRL").put("amount", amount)
+                .put("description", "Compra, \"Teste\"");
+    }
+
+    private ObjectNode page(List<? extends JsonNode> rows) {
+        ObjectNode page = mapper.createObjectNode().put("page", 1).put("totalPages", 1).put("total", rows.size());
+        page.putArray("results").addAll(rows);
+        return page;
+    }
+
+    private ObjectNode transactionPage(List<? extends JsonNode> rows) {
+        ObjectNode page = mapper.createObjectNode().putNull("next");
+        page.putArray("results").addAll(rows);
+        return page;
+    }
+
+    private void respond(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().toString();
+        requests.add(path);
+        int code = 200;
+        ObjectNode body;
+        if ("/auth".equals(path)) {
+            headersCorrect &= "POST".equals(exchange.getRequestMethod()) && exchange.getRequestHeaders().getFirst("X-API-KEY") == null;
+            authBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (badRedirect) {
+                exchange.getResponseHeaders().set("Location", "/redirected");
+                exchange.sendResponseHeaders(302, -1);
+                exchange.close();
+                return;
+            }
+            body = mapper.createObjectNode().put("apiKey", oversized ? "x".repeat(1_048_577) : "synthetic-token");
+        } else {
+            headersCorrect &= "GET".equals(exchange.getRequestMethod()) && "synthetic-token".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"));
+            if (path.equals("/items/" + ITEM)) {
+                body = item.deepCopy();
+                if (++itemReads == 2 && changeItemAfter) body.put("lastUpdatedAt", "2026-12-22T12:01:00Z");
+            } else if (path.equals("/consents?itemId=" + ITEM)) {
+                ObjectNode selected = consent.deepCopy();
+                if (++consentReads == 2 && revokeAfter) selected.put("revokedAt", NOW.toString());
+                body = page(List.of(selected));
+            } else if (path.equals("/accounts?itemId=" + ITEM)) body = accounts;
+            else if (path.startsWith("/v2/transactions?accountId=" + BANK)) body = path.contains("&after=") ? nextPage : bankMovements;
+            else if (path.equals("/v2/transactions?accountId=" + CARD + WINDOW)) body = cardMovements;
+            else { code = 404; body = mapper.createObjectNode(); }
+        }
+        byte[] bytes = mapper.writeValueAsBytes(body);
+        exchange.sendResponseHeaders(code, bytes.length);
+        try (var output = exchange.getResponseBody()) { output.write(bytes); }
+        exchange.close();
+    }
+}
