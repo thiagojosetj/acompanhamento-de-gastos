@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -38,22 +39,24 @@ public final class PassportController {
     private final Instant start;
     private final Instant end;
     private final Reader reader;
+    private final PassportImportHistory history;
     private Grant grant;
     private Instant retryAfter;
     private boolean reading;
 
     @Autowired
-    public PassportController(Environment environment) {
-        this(configuration(environment), Clock.systemUTC(), PassportClient.create()::fetch);
+    public PassportController(Environment environment, PassportImportHistory history) {
+        this(configuration(environment), Clock.systemUTC(), PassportClient.create()::fetch, history);
     }
 
-    PassportController(Grant grant, Clock clock, Reader reader) {
+    PassportController(Grant grant, Clock clock, Reader reader, PassportImportHistory history) {
         this.grant = grant;
         this.clock = clock;
         this.start = clock.instant();
         this.end = start.plus(LIFETIME);
         this.retryAfter = start;
         this.reader = reader;
+        this.history = history;
     }
 
     static Grant configuration(Environment environment) {
@@ -108,7 +111,10 @@ public final class PassportController {
                 try {
                     var snapshot = reader.fetch(bank, entry.getValue(), current.client(), current.secret(),
                             () -> requireCurrent(session, sessionId));
-                    sources.add(new Source(bank, "OK", snapshot.accounts(), snapshot.updatedAt().toString(),
+                    requireCurrent(session, sessionId);
+                    var accounts = withHistory(auth.getName(), snapshot.accounts());
+                    requireCurrent(session, sessionId);
+                    sources.add(new Source(bank, "OK", accounts, snapshot.updatedAt().toString(),
                             snapshot.from().toString(), snapshot.to().toString()));
                 } catch (RuntimeException ignored) {
                     requireCurrent(session, sessionId);
@@ -122,6 +128,21 @@ public final class PassportController {
         } finally {
             synchronized (this) { reading = false; }
         }
+    }
+
+    private List<Account> withHistory(String owner, List<PassportClient.Account> accounts) {
+        Map<String, PassportImportHistory.State> comparison;
+        try {
+            comparison = history.compare(owner, accounts);
+        } catch (DataAccessException unavailable) {
+            comparison = Map.of();
+        }
+        var states = comparison;
+        return accounts.stream().map(account -> new Account(account.key(), account.card(),
+                account.movements().stream().map(movement -> new Movement(movement.id(), movement.date(),
+                        movement.description(), movement.amountMinor(), movement.type(),
+                        states.getOrDefault(movement.id(), PassportImportHistory.State.UNKNOWN))).toList(),
+                account.pending())).toList();
     }
 
     private synchronized Grant begin(HttpSession session, String sessionId) {
@@ -191,7 +212,14 @@ public final class PassportController {
     public record Report(String checkedAt, String expiresAt, List<Source> sources) {
         @Override public String toString() { return "Report[redacted]"; }
     }
-    public record Source(String bank, String state, List<PassportClient.Account> accounts,
+    public record Account(String key, boolean card, List<Movement> movements, int pending) {
+        @Override public String toString() { return "Account[redacted]"; }
+    }
+    public record Movement(String id, String date, String description, String amountMinor, String type,
+            PassportImportHistory.State history) {
+        @Override public String toString() { return "Movement[redacted]"; }
+    }
+    public record Source(String bank, String state, List<Account> accounts,
             String updatedAt, String from, String to) {
         @Override public String toString() { return "Source[redacted]"; }
     }

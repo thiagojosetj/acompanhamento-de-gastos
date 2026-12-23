@@ -11,8 +11,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import br.com.acompanhamento.domain.Transaction;
+import br.com.acompanhamento.integration.pluggy.PassportClient;
+import br.com.acompanhamento.integration.pluggy.PassportImportHistory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -48,6 +51,7 @@ class LedgerIntegrationTest {
     @Autowired AccountOperationService accountOperationService;
     @Autowired TransferService transferService;
     @Autowired ManualCsvService manualCsvService;
+    @Autowired PassportImportHistory passportHistory;
     @Autowired CategoryController categories;
     @Autowired AccountController accounts;
     @Autowired BudgetController budgets;
@@ -63,6 +67,59 @@ class LedgerIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     private String alice;
     private String bob;
+
+    @Test
+    void passportHistoryComparesCurrentAndOriginalImportRowsInOneOwner() {
+        String header = "id,date,description,amount_minor,kind\n";
+        String[] ids = {"expense","payment","income","card","creditCard","transfer","editedDate","editedDesc",
+                "editedAmount","editedKind","deleted","differentDate","differentDesc","differentAmount","wrongDirection"};
+        String[] kinds = {"EXPENSE","INVOICE_PAYMENT","INCOME","CARD_PURCHASE","CARD_PURCHASE","OWN_TRANSFER",
+                "EXPENSE","EXPENSE","EXPENSE","EXPENSE","EXPENSE","EXPENSE","EXPENSE","EXPENSE","INCOME"};
+        var csv = new StringBuilder(header);
+        for (int i = 0; i < ids.length; i++) {
+            csv.append(ids[i]).append(",2026-12-01,Synthetic,100,").append(kinds[i]).append('\n');
+        }
+        manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-a", ManualCsv.parse(csv.toString().stripTrailing()));
+        manualCsvService.apply(bob, UUID.randomUUID(), "synthetic-b", ManualCsv.parse(header
+                + "otherOwner,2026-12-01,Synthetic,100,EXPENSE"));
+        for (String edited : List.of("editedDate", "editedDesc", "editedAmount", "editedKind", "deleted")) {
+            UUID id = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = ?",
+                    UUID.class, alice, edited);
+            switch (edited) {
+                case "editedDate" -> jdbc.update("UPDATE manual_transactions SET occurred_on = DATE '2026-12-02' WHERE owner_id = ? AND id = ?", alice, id);
+                case "editedDesc" -> jdbc.update("UPDATE manual_transactions SET description = 'Changed' WHERE owner_id = ? AND id = ?", alice, id);
+                case "editedAmount" -> jdbc.update("UPDATE manual_transactions SET amount_minor = 101 WHERE owner_id = ? AND id = ?", alice, id);
+                case "editedKind" -> jdbc.update("UPDATE manual_transactions SET kind = 'INVOICE_PAYMENT' WHERE owner_id = ? AND id = ?", alice, id);
+                default -> jdbc.update("UPDATE manual_transactions SET deleted_at = now() WHERE owner_id = ? AND id = ?", alice, id);
+            }
+        }
+
+        var bank = new java.util.ArrayList<PassportClient.Movement>();
+        for (String id : List.of("expense","payment","income","transfer","editedDate","editedDesc","editedAmount","editedKind",
+                "deleted","differentDate","differentDesc","differentAmount","wrongDirection","otherOwner","missing")) {
+            bank.add(new PassportClient.Movement(id, "differentDate".equals(id) ? "2026-12-02" : "2026-12-01",
+                    "differentDesc".equals(id) ? "Changed" : "Synthetic", "differentAmount".equals(id) ? "-101"
+                    : "income".equals(id) ? "100" : "-100", "income".equals(id) ? "CREDIT" : "DEBIT"));
+        }
+        var card = List.of(new PassportClient.Movement("card", "2026-12-01", "Synthetic", "-100", "DEBIT"),
+                new PassportClient.Movement("creditCard", "2026-12-01", "Synthetic", "100", "CREDIT"));
+        var accountsToCheck = List.of(new PassportClient.Account("bank", false, bank, 0), new PassportClient.Account("card", true, card, 0));
+        var result = passportHistory.compare(alice, accountsToCheck);
+        assertEquals(bank.size() + card.size(), result.size());
+        for (String expected : List.of("expense", "payment", "income", "card")) {
+            assertEquals(PassportImportHistory.State.IMPORTED, result.get(expected));
+        }
+        for (String expected : List.of("otherOwner", "missing")) {
+            assertEquals(PassportImportHistory.State.NEW, result.get(expected));
+        }
+        for (String expected : List.of("creditCard", "transfer", "editedDate", "editedDesc", "editedAmount", "editedKind",
+                "deleted", "differentDate", "differentDesc", "differentAmount", "wrongDirection")) {
+            assertEquals(PassportImportHistory.State.CHECK, result.get(expected));
+        }
+        assertEquals(PassportImportHistory.State.NEW, passportHistory.compare(bob, accountsToCheck).get("expense"));
+        assertEquals(PassportImportHistory.State.IMPORTED, passportHistory.compare(bob, accountsToCheck).get("otherOwner"));
+        assertEquals(ids.length, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Integer.class, alice));
+    }
 
     @Test
     void competingDifferentReservationsCannotShareAnOperation() throws Exception {
