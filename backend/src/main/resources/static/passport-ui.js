@@ -25,7 +25,9 @@
   }
   function create(deps) {
     const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
-    let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = 0;
+    const minute = 60 * 1000, interval = 60 * minute;
+    let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = null;
+    let initialRetry = false, busyRetry = false, channel = null;
     let reviewVersion = null, started = false, stopped = false;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
@@ -33,7 +35,9 @@
     const say = value => { message.textContent = value; };
     const clearTimers = () => { clearTimeout(timer); clearTimeout(expiry); timer = expiry = null; };
     function reset() {
-      generation++; running = false; started = stopped = false; deadline = next = 0; clearTimers();
+      generation++; running = false; started = stopped = false; deadline = 0; next = null; clearTimers();
+      initialRetry = busyRetry = false;
+      if (channel) { channel.close(); channel = null; }
       panel.hidden = true; results.replaceChildren(); say("");
       status.disabled = read.disabled = revoke.disabled = false;
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
@@ -48,15 +52,16 @@
           now.session === session && generation === g;
       };
     }
-    function expire() {
-      reset();
+    function expire(show = true) {
+      reset(); started = stopped = true;
+      if (!show) return;
       panel.hidden = false;
       say("Conexão local encerrada. Abra o iniciador de bancos para uma nova autorização.");
       status.disabled = read.disabled = revoke.disabled = true;
     }
     function schedule() {
       clearTimeout(timer);
-      if (stopped || !deadline || document.hidden) return;
+      if (stopped || next === null || document.hidden) return;
       timer = setTimeout(() => { if (!document.hidden) update(false); }, Math.max(0, next - Date.now()));
     }
     function arm(expires) {
@@ -123,36 +128,55 @@
       try {
         const response = await fetchLedger("/api/passport/status", {cache:"no-store"});
         if (!current()) return;
-        if (response.status === 401) { unauthorized?.(); return; }
-        if (response.status === 404 || response.status === 403) { reset(); return; }
+        if (response.status === 401) { reset(); unauthorized?.(); return; }
+        if (response.status === 404 || response.status === 403) { reset(); started = stopped = true; return; }
         if (!response.ok) throw new Error();
         const state = await response.json();
         if (!current()) return;
         if (!state.active || !validTime(state.expiresAt) || Date.parse(state.expiresAt) <= Date.now()) {
-          if (deadline) expire(); else { panel.hidden = true; }
+          if (deadline) expire(); else { reset(); started = stopped = true; }
           return;
         }
+        initialRetry = false;
         panel.hidden = false; arm(state.expiresAt);
-        if (checkOnly || document.hidden) { say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + "."); return; }
+        if (checkOnly || document.hidden) {
+          if (!checkOnly || next === null) next = Date.now();
+          say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
+          return;
+        }
+        next = Date.now() + interval;
         say("Consultando fontes autorizadas…");
         const responseRead = await send("/api/passport/read", "POST");
         if (!current()) return;
-        if (responseRead.status === 401) { unauthorized?.(); return; }
+        if (responseRead.status === 401) { reset(); unauthorized?.(); return; }
         if (responseRead.status === 410) { expire(); return; }
-        if (responseRead.status === 409) { results.replaceChildren(); say("Leitura temporariamente indisponível. Aguarde um minuto antes de tentar novamente."); return; }
+        if (responseRead.status === 409) {
+          results.replaceChildren();
+          next = Date.now() + (busyRetry ? interval : minute);
+          busyRetry = !busyRetry;
+          say("Leitura temporariamente indisponível. Aguarde um minuto antes de tentar novamente.");
+          return;
+        }
+        busyRetry = false;
         if (!responseRead.ok) throw new Error();
         const data = await responseRead.json();
         if (!current() || Date.now() >= deadline) return;
         if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
         if (Date.now() >= deadline) { expire(); return; }
         paint(data, current);
-        say("Leitura consultada em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". Confira cada conta antes de preparar o lote.");
+        next = Date.now() + interval;
+        say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". Confira cada conta antes de preparar o lote.");
       } catch (error) {
-        if (current()) { results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente."); }
+        if (current()) {
+          results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente.");
+          if (!deadline) {
+            next = initialRetry ? null : Date.now() + minute;
+            initialRetry = true;
+          } else if (!checkOnly) { next = Date.now() + interval; busyRetry = false; }
+        }
       } finally {
         if (current()) {
           running = false; status.disabled = read.disabled = revoke.disabled = false;
-          if (!checkOnly || !next) next = Date.now() + 60 * 60 * 1000;
           schedule();
         }
       }
@@ -169,8 +193,11 @@
       try {
         const response = await send("/api/passport/revoke", "POST");
         if (!current()) return;
-        if (response.status === 401) { unauthorized?.(); return; }
-        if (response.status === 204 || response.status === 410) { expire(); return; }
+        if (response.status === 401) { reset(); unauthorized?.(); return; }
+        if (response.status === 204 || response.status === 410) {
+          try { channel?.postMessage("revoked"); } catch (error) { /* Other tabs check the server independently. */ }
+          expire(); return;
+        }
       } catch (error) { /* The server may still have an active grant. Only retry the stop. */ }
       finally {
         if (current()) {
@@ -187,14 +214,32 @@
       clearTimeout(timer);
       if (!document.hidden && started && !stopped) {
         if (deadline && Date.now() >= deadline) expire();
-        else if (!deadline && next) return;
+        else if (next === null) return;
         else if (Date.now() >= next) update(false);
         else schedule();
       }
     });
     function start() {
-      if (started || stopped || !identity().owner) return;
-      started = true; update(false);
+      const {owner, session, authenticated} = identity();
+      if (stopped || !owner || !authenticated) return;
+      if (started) {
+        if (next === null && initialRetry) {
+          next = Date.now(); update(false);
+        }
+        return;
+      }
+      if (typeof root.BroadcastChannel === "function") {
+        try {
+          const connection = new root.BroadcastChannel("clara-passport-invalidation");
+          channel = connection;
+          connection.onmessage = event => {
+            const now = identity();
+            if (event.data === "revoked" && connection === channel && now.authenticated &&
+                now.owner === owner && now.session === session) expire(!panel.hidden);
+          };
+        } catch (error) { /* Other tabs check the server independently. */ }
+      }
+      started = true; next = Date.now(); update(false);
     }
     return {start, reset};
   }
