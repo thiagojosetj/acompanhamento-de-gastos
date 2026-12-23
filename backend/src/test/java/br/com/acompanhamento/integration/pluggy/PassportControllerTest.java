@@ -1,6 +1,7 @@
 package br.com.acompanhamento.integration.pluggy;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -21,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -47,6 +50,7 @@ class PassportControllerTest {
     private static final UsernamePasswordAuthenticationToken USER =
             UsernamePasswordAuthenticationToken.authenticated(OWNER, null, List.of());
     private final TestClock clock = new TestClock();
+    private final PassportImportHistory history = mock(PassportImportHistory.class);
     private final MockHttpServletRequest request = request();
 
     private static MockEnvironment environment() {
@@ -64,7 +68,7 @@ class PassportControllerTest {
     }
 
     private PassportController controller(PassportController.Reader reader) {
-        return new PassportController(PassportController.configuration(environment()), clock, reader);
+        return new PassportController(PassportController.configuration(environment()), clock, reader, history);
     }
 
     private static PassportClient.Snapshot snapshot(List<PassportClient.Account> accounts) {
@@ -135,6 +139,44 @@ class PassportControllerTest {
         clock.now = START.plusSeconds(60);
         controller.read(USER, request());
         assertEquals(4, calls.get());
+    }
+
+    @Test
+    void addsOwnerScopedHistoryWithoutHidingMovementsAndKeepsSourceAvailableOnDatabaseFailure() throws Exception {
+        var movement = new PassportClient.Movement("synthetic-id", "2026-02-10", "Synthetic", "-100", "DEBIT");
+        var account = new PassportClient.Account("synthetic-account", false, List.of(movement), 1);
+        var snapshot = snapshot(List.of(account));
+        when(history.compare(OWNER, snapshot.accounts()))
+                .thenReturn(Map.of(movement.id(), PassportImportHistory.State.IMPORTED))
+                .thenThrow(new DataAccessResourceFailureException("synthetic failure"));
+        var controller = controller((bank, item, client, secret, check) -> snapshot);
+        var report = controller.read(USER, request).getBody();
+        assertEquals(List.of("OK", "OK"), report.sources().stream().map(PassportController.Source::state).toList());
+        assertEquals(1, report.sources().getFirst().accounts().getFirst().pending());
+        var mapper = new ObjectMapper();
+        var sources = mapper.readTree(mapper.writeValueAsString(report)).get("sources");
+        for (int i = 0; i < 2; i++) {
+            var row = sources.get(i).get("accounts").get(0).get("movements").get(0);
+            assertEquals(movement.id(), row.get("id").textValue());
+            assertEquals(movement.amountMinor(), row.get("amountMinor").textValue());
+            assertEquals(i == 0 ? "IMPORTED" : "UNKNOWN", row.get("history").textValue());
+            assertEquals(6, row.size());
+        }
+        verify(history, times(2)).compare(OWNER, snapshot.accounts());
+    }
+
+    @Test
+    void discardsHistoryIfRevokedDuringComparison() {
+        var movement = new PassportClient.Movement("synthetic-id", "2026-02-10", "Synthetic", "-100", "DEBIT");
+        var account = new PassportClient.Account("synthetic-account", false, List.of(movement), 0);
+        var snapshot = snapshot(List.of(account));
+        var controller = controller((bank, item, client, secret, check) -> snapshot);
+        when(history.compare(OWNER, snapshot.accounts())).thenAnswer(call -> {
+            assertEquals(204, controller.revoke(USER, request()).getStatusCode().value());
+            return Map.of(movement.id(), PassportImportHistory.State.IMPORTED);
+        });
+        rejects(410, () -> controller.read(USER, request));
+        verify(history).compare(OWNER, snapshot.accounts());
     }
 
     @Test
@@ -257,5 +299,7 @@ class PassportControllerTest {
     @Configuration
     @EnableWebMvc
     @EnableWebSecurity
-    static class WebConfig { }
+    static class WebConfig {
+        @Bean PassportImportHistory history() { return mock(PassportImportHistory.class); }
+    }
 }
