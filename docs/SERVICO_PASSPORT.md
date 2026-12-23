@@ -11,3 +11,13 @@ O painel solicita uma leitura ao entrar e tenta atualizá-la a cada hora enquant
 - Feche o processo da Clara após o uso. As credenciais permanecem no ambiente do processo até a saída, mesmo após a revogação local. Para cancelar a autorização externa, encerre também o compartilhamento no [Pluggy Passport](https://meu.pluggy.ai/) ou na instituição. Não compartilhe chaves, identificadores, logs ou extratos.
 
 Os testes de `PassportControllerTest` exercitam a cadeia de autenticação, o limite de tempo, falhas parciais, a exclusão de leituras simultâneas, o encerramento da sessão e a revogação durante uma consulta. São usados relógio controlado, sessão de teste e leitor sintético. O banco real depende da confirmação do titular no provedor.
+
+## Lembrar as conexões no Windows
+
+A opção começa desativada. Ao abrir o diário pelo iniciador de bancos, uma segunda confirmação permite guardar apenas os nomes das instituições e os identificadores dos itens escolhidos. O Client ID e o Client Secret continuam sendo solicitados com entrada oculta em cada execução.
+
+- Use **USAR** para reutilizar a seleção exibida.
+- Use **EDITAR** para indicar os itens manualmente e confirme se quiser substituir a seleção salva.
+- Use **ESQUECER** para remover o arquivo local. Para revogar o compartilhamento externo, acesse também o Passport ou o banco.
+
+O Windows cifra a seleção com DPAPI no escopo do usuário atual. O arquivo `passport-selection.dpapi` fica na pasta privada do diário, fora do PostgreSQL e das cópias de segurança. Só o iniciador de bancos o consulta após obter a trava e verificar as permissões da pasta. Se o arquivo estiver inválido ou se o perfil do Windows tiver mudado, informe os itens manualmente. Programas executados com acesso ao seu perfil também podem usar DPAPI. Lembrar uma seleção mantém a exigência de autorização a cada sessão.

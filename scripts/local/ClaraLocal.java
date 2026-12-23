@@ -119,7 +119,6 @@ class ClaraLocal {
             System.out.println("Autorize apenas as suas conexoes no Passport. Revogue o acesso no Passport quando quiser.");
             System.out.println("Fechar esta sessao encerra a leitura local, mas nao revoga a autorizacao externa.");
             check("SIM".equals(System.console().readLine("Autoriza a leitura nesta sessao? Digite SIM: ")));
-            passportEnv.putAll(readPassport());
         }
         if (mobile) {
             enterStage("consentimento", "confirmacao do acesso privado");
@@ -227,6 +226,14 @@ class ClaraLocal {
                 && Files.size(required(data, "global/pg_control")) > 0);
         enterStage("permissoes", "conferencia das permissoes da pasta privada");
         check("OK".equals(windows(CHECK_FOLDER, "")));
+        if (passportMode) {
+            enterStage("selecao-bancos", "selecao das conexoes desta sessao");
+            var store = new PassportSelection(home,
+                    value -> windows(selectionScript(true), value),
+                    value -> windows(selectionScript(false), value));
+            var console = System.console();
+            passportEnv.putAll(choosePassport(store, console::readLine, console::readPassword, System.out));
+        }
         // Let PostgreSQL check its own lock and recover after an unclean shutdown.
         int port;
         try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
@@ -321,17 +328,64 @@ class ClaraLocal {
         check(end.isDone());
     }
 
-    private static Map<String, String> readPassport() {
-        var console = System.console();
-        check(console != null);
-        return readPassport(console::readPassword);
+    private static final List<String> BANKS = List.of("BTG", "RICO", "XP");
+    private static final String PASSPORT_PREFIX = "CLARA_PASSPORT_";
+
+    static String selectionScript(boolean protect) {
+        return (protect ? PROTECT : UNPROTECT).replace("$null",
+                "[Text.Encoding]::ASCII.GetBytes('Clara-Passport-Selection-v1')");
+    }
+
+    static Map<String, String> choosePassport(PassportSelection store,
+            java.util.function.Function<String, String> line, java.util.function.Function<String, char[]> read,
+            java.io.PrintStream output) throws Exception {
+        Map<String, String> remembered = Map.of();
+        if (store.exists()) {
+            try {
+                var loaded = store.load();
+                remembered = loaded;
+                output.println("Selecao lembrada: " + String.join(", ", BANKS.stream()
+                        .filter(bank -> loaded.containsKey(PASSPORT_PREFIX + bank)).toList()));
+            } catch (Exception ignored) {
+                output.println("Selecao lembrada indisponivel. Informe os itens manualmente.");
+            }
+            String choice = line.apply("USAR selecao (se disponivel), EDITAR ou ESQUECER [manual]: ");
+            if ("USAR".equals(choice) && !remembered.isEmpty()) return readPassport(read, remembered);
+            if ("ESQUECER".equals(choice)) {
+                try {
+                    store.forget();
+                    output.println("Selecao esquecida.");
+                } catch (Exception ignored) {
+                    output.println("Nao foi possivel esquecer a selecao.");
+                }
+            }
+        }
+        var environment = readPassport(read);
+        if ("SIM".equals(line.apply("Lembrar somente os bancos e item IDs no Windows? Digite SIM para salvar [nao]: "))) {
+            try {
+                store.save(environment);
+                output.println("Selecao lembrada no Windows.");
+            } catch (Exception ignored) {
+                output.println("Nao foi possivel salvar a selecao. A leitura desta sessao permanece disponivel.");
+            }
+        }
+        return environment;
     }
 
     static Map<String, String> readPassport(java.util.function.Function<String, char[]> read) {
+        return readPassport(read, null);
+    }
+
+    private static Map<String, String> readPassport(java.util.function.Function<String, char[]> read, Map<String, String> remembered) {
         char[][] fields = new char[5][];
         try {
             fields[0] = read.apply("Client ID do Passport: ");
             fields[1] = read.apply("Client Secret do Passport: ");
+            if (remembered != null) {
+                var environment = new HashMap<>(remembered);
+                addPassportCredentials(environment, fields[0], fields[1]);
+                return environment;
+            }
             fields[2] = read.apply("itemId BTG PF (Enter para omitir): ");
             fields[3] = read.apply("itemId Rico (Enter para omitir): ");
             fields[4] = read.apply("itemId XP Banking (Enter para omitir): ");
@@ -342,24 +396,81 @@ class ClaraLocal {
     }
 
     static Map<String, String> passportEnvironment(char[] id, char[] secret, char[] btg, char[] rico, char[] xp) {
-        var environment = new HashMap<String, String>();
+        var environment = passportItems(btg, rico, xp);
+        addPassportCredentials(environment, id, secret);
+        return environment;
+    }
+
+    private static void addPassportCredentials(Map<String, String> environment, char[] id, char[] secret) {
         environment.put("CLARA_PASSPORT_ENABLED", "true");
         environment.put("CLARA_PASSPORT_CLIENT_ID", passportCredential(id));
         environment.put("CLARA_PASSPORT_CLIENT_SECRET", passportCredential(secret));
+    }
+
+    private static Map<String, String> passportItems(char[]... selected) {
+        var environment = new HashMap<String, String>();
         var items = new HashSet<UUID>();
-        char[][] selected = {btg, rico, xp};
-        String[] names = {"BTG", "RICO", "XP"};
-        for (int index = 0; index < names.length; index++) {
+        for (int index = 0; index < BANKS.size(); index++) {
             check(selected[index] != null);
             if (selected[index].length == 0) continue;
             String raw = new String(selected[index]);
             check(raw.matches("[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"));
             UUID item = UUID.fromString(raw);
             check(items.add(item));
-            environment.put("CLARA_PASSPORT_" + names[index], item.toString());
+            environment.put(PASSPORT_PREFIX + BANKS.get(index), item.toString());
         }
         check(!items.isEmpty());
         return environment;
+    }
+
+    @FunctionalInterface
+    interface SelectionCodec {
+        String apply(String value) throws Exception;
+    }
+
+    static final class PassportSelection {
+        private final Path directory, file;
+        private final SelectionCodec protect, unprotect;
+
+        PassportSelection(Path directory, SelectionCodec protect, SelectionCodec unprotect) {
+            this.directory = directory;
+            this.file = directory.resolve("passport-selection.dpapi");
+            this.protect = protect;
+            this.unprotect = unprotect;
+        }
+
+        boolean exists() {
+            return !Files.notExists(file, LinkOption.NOFOLLOW_LINKS);
+        }
+
+        Map<String, String> load() throws Exception {
+            var blob = required(directory, file.getFileName().toString());
+            check(Files.size(blob) <= 4096);
+            String encrypted = Files.readString(blob, StandardCharsets.US_ASCII);
+            check(encrypted.matches("[A-Za-z0-9+/=]{80,4096}"));
+            String[] fields = unprotect.apply(encrypted).split(":", -1);
+            check(fields.length == 4 && fields[0].equals("selection-v1"));
+            return passportItems(fields[1].toCharArray(), fields[2].toCharArray(), fields[3].toCharArray());
+        }
+
+        void save(Map<String, String> environment) throws Exception {
+            if (exists()) required(directory, file.getFileName().toString());
+            String payload = "selection-v1:" + String.join(":", BANKS.stream()
+                    .map(bank -> environment.getOrDefault(PASSPORT_PREFIX + bank, "")).toList());
+            String encrypted = protect.apply(payload);
+            check(encrypted.matches("[A-Za-z0-9+/=]{80,4096}") && unprotect.apply(encrypted).equals(payload));
+            Path temp = Files.createTempFile(directory, "passport-selection-", ".tmp");
+            try {
+                Files.writeString(temp, encrypted, StandardCharsets.US_ASCII);
+                Files.move(temp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        }
+
+        void forget() throws Exception {
+            Files.delete(required(directory, file.getFileName().toString()));
+        }
     }
 
     private static String passportCredential(char[] field) {
