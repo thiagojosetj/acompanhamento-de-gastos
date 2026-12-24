@@ -1241,8 +1241,9 @@ async function checkPassport(browser, mobile = false) {
               {key:"account_" + "c".repeat(32), card:false, pending:0, movements:[]}]},
           mobile ? {bank:"rico", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z",
             accounts:[{key:"account_" + "a".repeat(32), card:false, pending:0, movements:statement}]} :
-            {bank:"rico", state:"UNAVAILABLE", accounts:[]},
-          {bank:"xp", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z", accounts:[]}
+            {bank:"rico", state:"UNAVAILABLE", nextStep:"CONSENT", accounts:[]},
+          mobile ? {bank:"xp", state:"UNAVAILABLE", nextStep:"CONNECTION", accounts:[]} :
+            {bank:"xp", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z", accounts:[]}
         ]
       }});
       if (action === "revoke") { active = false; return route.fulfill({status:204}); }
@@ -1256,7 +1257,11 @@ async function checkPassport(browser, mobile = false) {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await expectText(page, "#passport-results", "BTG Pactual");
+    await expectText(page, "#passport-message", "Leitura parcial");
     if (mobile) {
+      await expectText(page, "#passport-results .passport-source:last-child", "XP Banking");
+      await expectText(page, "#passport-results .passport-source:last-child", "item escolhido no computador");
+      await checkWidth(page);
       await page.getByRole("button", {name:"Revisar movimentos de Conta em Rico", exact:true}).click();
       await expectText(page, "#ofx-source", "Rico · Conta · 16/06/2026 a 15/07/2026");
       assert.deepEqual(calls, ["status","read","status"]);
@@ -1331,6 +1336,7 @@ async function checkPassport(browser, mobile = false) {
     await expectText(page, "#passport-results", "1 já constava no diário");
     await expectText(page, "#passport-results", "Revisar 1 restante");
     await expectText(page, "#passport-results", "Leitura indisponível");
+    await expectText(page, "#passport-results .passport-source:nth-child(2)", "renove a autorização no banco");
     await expectText(page, "#passport-results", "XP Banking");
     await expectText(page, "#passport-results", "16/06/2026 a 15/07/2026");
     await expectText(page, "#passport-results", "há pelo menos 24 horas");
