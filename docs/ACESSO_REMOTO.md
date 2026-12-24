@@ -12,6 +12,8 @@ O recurso de [certificados HTTPS da Tailscale](https://tailscale.com/docs/how-to
 
 ### Diário persistente do pacote Windows
 
+No pacote extraído, abra **Configurar-Celular.html** pelo guia **00-Comece-aqui.html**. O roteiro começa com **Testar-Bancos.html** e **Verificar-Celular.cmd**, depois acompanha a rede privada, o teste de HTTPS pelo telefone e a conferência separada das conexões de BTG, Rico e XP Banking. As marcações são manuais e se perdem ao recarregar ou fechar. A página funciona offline e não solicita credenciais.
+
 Abra **Verificar-Celular.cmd** com dois cliques no Windows para conferir as pré-condições sem abrir o diário. O diagnóstico procura o JDK 21 nos locais aceitos pelos iniciadores, confere a presença da pasta e dos marcadores do diário e valida a assinatura do Tailscale no local esperado. Se o cliente estiver conectado, consulta apenas o estado local do Tailscale e a configuração de Serve, Funnel e Services. A janela mostra orientações sem exibir nomes de máquina, domínios, endereços ou dados bancários.
 
 Siga as orientações caso apareça uma pendência. Preserve o diário se a pasta dele já existir. Um resultado positivo vale para as checagens locais naquele momento. A integridade do diário, as permissões da rede privada, o certificado HTTPS, o login, o telefone e o consentimento e acesso bancário ficam para as verificações da sessão e do titular. O diagnóstico não escuta portas, não inicia Serve nem altera a configuração de rede. Não exige elevação. Usa o PowerShell 7 com assinatura da Microsoft quando disponível e, nos demais casos, o Windows PowerShell. A política de execução do PowerShell selecionado pode bloquear scripts de um ZIP baixado ou exigir assinatura. Para uso em terminal, `0` indica checagens locais concluídas com êxito, `1` indica pendência e `2` indica verificação inconclusiva ou falha na execução.
@@ -67,5 +69,7 @@ Teste local das regras de pré-verificação, sem Tailscale instalado ou altera�
 pwsh -NoProfile -File scripts/remote/readiness.Tests.ps1
 pwsh -NoProfile -File scripts/local/ClaraMobileReadiness.Tests.ps1
 ```
+
+Com Node.js e o módulo `playwright` disponíveis, confira o roteiro em navegador com rede desativada usando `node scripts/local/verify-mobile-setup.cjs`. O ensaio abre os arquivos locais e testa marcações, pendências, recarga e layout de 320 pixels ao desktop. No Windows, usa o Edge instalado.
 
 Em 2026-12-01, o Tailscale não foi encontrado na máquina de desenvolvimento. Não houve login, configuração de tailnet, emissão de certificado, alteração de Serve/Funnel nem teste em telefone real. A existência deste roteiro não prova que a conexão privada funcione neste ambiente.

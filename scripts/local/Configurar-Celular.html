@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Clara · Bancos no celular</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1b3328;
+    --muted: #4c6255;
+    --green: #245640;
+    --line: #dce5dc;
+    --paper: #f6f7f1;
+    font: 16px/1.55 "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); }
+  main { width: min(100% - 32px, 1024px); margin: auto; padding-bottom: 40px; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; }
+  header { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); padding-top: 16px; color: var(--muted); }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2, h3 { line-height: 1.15; }
+  h1 { max-width: 14ch; font-size: clamp(2.2rem, 6.4vw, 4.65rem); letter-spacing: -.065em; }
+  h2 { font-size: clamp(1.52rem, 3vw, 2.1rem); letter-spacing: -.035em; }
+  h3 { font-size: 1.17rem; letter-spacing: -.015em; }
+  a { color: var(--green); font-weight: 700; text-underline-offset: .16em; }
+  a:focus-visible, button:focus-visible, input:focus-visible, [tabindex="-1"]:focus-visible { outline: 3px solid #96723a; outline-offset: 4px; }
+  code { font: 600 .87em/1.6 Consolas, monospace; overflow-wrap: anywhere; }
+  .brand { color: var(--ink); font-size: 1.8rem; font-weight: 760; letter-spacing: -.08em; text-decoration: none; }
+  .brand span { color: #3e7651; }
+  .return { display: inline-flex; align-items: center; min-height: 44px; font-size: .88rem; }
+  .hero { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 22px; align-items: center; padding: 34px 0 32px; }
+  .lead p { max-width: 54ch; margin-top: 16px; color: var(--muted); }
+  #summary { padding: clamp(16px, 3vw, 26px); border-radius: 22px; background: #214b39; color: #fff; }
+  #summary h2 { font-size: 1.34rem; }
+  progress { display: block; width: 100%; height: 11px; border: 0; border-radius: 20px; background: #3f6653; color: #c8e9a6; overflow: hidden; margin: 12px 0 8px; }
+  progress::-webkit-progress-bar { background: #3f6653; }
+  progress::-webkit-progress-value { background: #c8e9a6; }
+  progress::-moz-progress-bar { background: #c8e9a6; }
+  #progress-text { color: #d8e9dd; font-size: .9rem; font-variant-numeric: tabular-nums; }
+  #next-action { margin-top: 14px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .actions button { min-height: 44px; padding: 0 11px; border: 1px solid #83a28d; border-radius: 10px; background: transparent; color: white; font: inherit; cursor: pointer; }
+  #reset:not(:disabled):hover { background: #37614c; }
+  #next-step { background: #e5f5d9; border-color: #e5f5d9; color: var(--ink); font-weight: 700; }
+  #next-step:hover { background: #c8e9a6; }
+  #reset:disabled { opacity: .58; cursor: default; }
+  .section { margin: 0 0 32px; }
+  .section > p { margin: 8px 0 16px; color: var(--muted); }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: 16px 0; }
+  .steps li + li { border-top: 1px solid var(--line); }
+  .steps .number { min-width: 2.15em; padding: 3px 6px; border-radius: 10px; background: #e9eee3; color: var(--green); text-align: center; font-size: .86rem; font-weight: 750; }
+  .steps h3 { padding-top: 3px; }
+  .instruction { margin: 8px 0; color: var(--muted); }
+  .file-link { display: inline-flex; min-height: 44px; align-items: center; }
+  .check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 9px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcf9; cursor: pointer; }
+  .check:hover, .check:has(:checked) { border-color: #95b79b; background: #ecf4e9; }
+  .check + .check { margin-top: 7px; }
+  input[type="checkbox"] { appearance: auto; accent-color: var(--green); flex: 0 0 auto; width: 20px; height: 20px; margin: 2px 0 0; }
+  .banks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .bank, .session { background: #fff; border: 1px solid var(--line); padding: 16px; border-radius: 16px; }
+  .bank { display: flex; flex-direction: column; }
+  .bank .instruction { flex: 1; }
+  .session .instruction { margin: 10px 0 14px; }
+  .caution { color: #62471e; border-left: 3px solid #c5a26a; padding-left: 10px; }
+  .step-target { scroll-margin-top: 14px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 680px) {
+    .hero, .banks { grid-template-columns: minmax(0, 1fr); }
+    .hero { padding: 23px 0 28px; }
+    .steps li { gap: 8px; }
+    .steps .number { min-width: 1.75em; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="00-Comece-aqui.html" aria-label="Clara, guia do Windows"><span aria-hidden="true">✳</span> clara.</a>
+    <a class="return" href="00-Comece-aqui.html">Voltar ao guia do Windows</a>
+  </header>
+  <div class="hero">
+    <div class="lead">
+      <h1>Bancos no celular</h1>
+      <p>Comece com o ensaio fictício e confira o acesso pelo Windows. Depois, quando quiser usar suas contas, valide BTG, Rico e XP Banking separadamente.</p>
+      <p>Marque só o que você conferiu. As marcações somem ao recarregar ou fechar. Este roteiro funciona offline e não pede credenciais.</p>
+    </div>
+    <section id="summary" aria-labelledby="summary-title" hidden>
+      <h2 id="summary-title">Seu progresso</h2>
+      <progress id="progress" aria-label="Conferências marcadas" value="0"></progress>
+      <p id="progress-text" role="status" aria-atomic="true"></p>
+      <p id="next-action"></p>
+      <div class="actions">
+        <button type="button" id="next-step" aria-describedby="next-action">Ver próxima etapa</button>
+        <button type="button" id="reset" disabled>Limpar marcações</button>
+      </div>
+    </section>
+  </div>
+  <noscript><p class="caution">Use o roteiro abaixo. O resumo automático depende de JavaScript.</p></noscript>
+
+  <section class="section" aria-labelledby="access-title">
+    <h2 id="access-title">Prepare o acesso</h2>
+    <ol class="steps">
+      <li>
+        <span class="number" aria-hidden="true">1</span>
+        <div>
+          <h3 id="ensaio" class="step-target" tabindex="-1">Faça o ensaio fictício</h3>
+          <p class="instruction">Veja os três bancos simulados. Use <strong>Avançar uma hora</strong> para observar a segunda leitura e experimente um cenário de falha.</p>
+          <a class="file-link" href="Testar-Bancos.html" target="_blank" rel="noopener">Abrir prévia fictícia (nova guia)</a>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="ensaio" data-next="Comece pelo ensaio com dados fictícios."> Ensaiei a leitura e uma falha com dados fictícios.</label>
+        </div>
+      </li>
+      <li>
+        <span class="number" aria-hidden="true">2</span>
+        <div>
+          <h3 id="windows" class="step-target" tabindex="-1">Confira o Windows</h3>
+          <p class="instruction">No Explorador, dê dois cliques em <code>Verificar-Celular.cmd</code>. Confira o JDK 21 e o diário neste perfil. Use <code>Criar-Diario.cmd</code> só na primeira vez e preserve a pasta se ela já existir.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="windows" data-next="Abra o diagnóstico no Windows e confira o JDK 21 e o diário."> O diagnóstico encontrou o JDK 21 e o diário neste PC.</label>
+        </div>
+      </li>
+      <li>
+        <span class="number" aria-hidden="true">3</span>
+        <div>
+          <h3 id="rede" class="step-target" tabindex="-1">Conecte o PC e o celular</h3>
+          <p class="instruction">Instale o Tailscale oficial quando decidir testar a conexão. Entre nos dois aparelhos, confirme que estão na mesma rede privada e mantenha o PC ligado durante a sessão.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="rede" data-next="Confira a rede privada do PC e do celular."> Os dois aparelhos estão conectados à mesma rede privada.</label>
+        </div>
+      </li>
+      <li>
+        <span class="number" aria-hidden="true">4</span>
+        <div>
+          <h3 id="permissoes" class="step-target" tabindex="-1">Confira permissões, MagicDNS e HTTPS</h3>
+          <p class="instruction">No painel do Tailscale, confira quais aparelhos têm acesso. Habilite MagicDNS e HTTPS se concordar com a publicação dos nomes nos registros de certificados. Use Serve privado e mantenha o Funnel desativado.</p>
+          <p class="instruction">Rode <code>Verificar-Celular.cmd</code> novamente. Se ele apontar um conflito de Serve, Funnel ou Services, revise a configuração existente antes de abrir a Clara.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="permissoes" data-next="Confira as permissões, MagicDNS e HTTPS e repita o diagnóstico."> Revisei as permissões e as checagens locais passaram.</label>
+        </div>
+      </li>
+      <li>
+        <span class="number" aria-hidden="true">5</span>
+        <div>
+          <h3 id="acesso" class="step-target" tabindex="-1">Teste o acesso pelo celular</h3>
+          <p class="instruction">Com dados fictícios e a sessão do PC encerrada, abra <code>Abrir-Celular.cmd</code>. No telefone, use a URL HTTPS mostrada pela Clara. Confira o certificado e faça login. Pressione Enter na janela do PC e confirme que o acesso terminou.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="acesso" data-next="Teste o acesso pelo celular com dados fictícios antes de consultar os bancos."> Testei HTTPS, login e encerramento no celular.</label>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section" aria-labelledby="banks-title">
+    <h2 id="banks-title">Confira cada instituição</h2>
+    <p>Quando decidir usar suas contas, autorize no Pluggy Passport apenas as conexões desejadas. Abra <code>Abrir-Bancos.cmd</code> para testar no PC. Informe as credenciais do Passport só na janela do iniciador e revise a leitura antes de preparar ou importar movimentos. Você pode deixar para depois as instituições que não pretende usar agora.</p>
+    <div class="banks">
+      <article class="bank" aria-labelledby="btg">
+        <h3 id="btg" class="step-target" tabindex="-1">BTG</h3>
+        <p class="instruction">Confira se a conexão do BTG mostra a conta ou o cartão esperado e se o período e a atualização batem com o app do banco.</p>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Quando for usar o BTG, confira a autorização no Passport."> Confirmei a autorização do BTG.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Confira a leitura do BTG na Clara pelo PC."> Conferi a leitura do BTG no PC.</label>
+      </article>
+      <article class="bank" aria-labelledby="rico">
+        <h3 id="rico" class="step-target" tabindex="-1">Rico</h3>
+        <p class="instruction">Confira a conexão autorizada da Rico. Se só houver investimentos e nenhum movimento de conta ou cartão, deixe a leitura pendente.</p>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Quando for usar a Rico, confira a autorização no Passport."> Confirmei a autorização da Rico.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Confira a leitura da Rico na Clara pelo PC."> Conferi a leitura da Rico no PC.</label>
+      </article>
+      <article class="bank" aria-labelledby="xp">
+        <h3 id="xp" class="step-target" tabindex="-1">XP Banking</h3>
+        <p class="instruction">Confira a conexão da XP Banking separadamente da Rico e verifique quais contas e cartões o Passport disponibiliza.</p>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Quando for usar a XP Banking, confira a autorização no Passport."> Confirmei a autorização da XP Banking.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Confira a leitura da XP Banking na Clara pelo PC."> Conferi a leitura da XP Banking no PC.</label>
+      </article>
+    </div>
+    <p class="caution">Se a autorização expirou, renove no Passport. Se a lista estiver indisponível, aguarde e verifique de novo. Deixe pendente o que não conseguiu conferir. Você pode retirar a autorização diretamente no Passport.</p>
+  </section>
+
+  <section class="section session" aria-labelledby="combinado">
+    <h2 id="combinado" class="step-target" tabindex="-1">Teste bancos pelo celular</h2>
+    <p class="instruction">Depois de conferir o HTTPS no celular e a leitura das instituições que você quer usar, encerre as outras sessões e abra <code>Abrir-Bancos-Celular.cmd</code>. Confirme separadamente o acesso privado e a consulta bancária no PC. Depois do login pelo celular, confira o painel <strong>Bancos conectados</strong> e compare a leitura com a que você conferiu no PC. Ao terminar, saia e pressione Enter no iniciador.</p>
+    <label class="check"><input type="checkbox" autocomplete="off" data-step="combinado" data-next="Teste a leitura das conexões escolhidas pelo celular e encerre a sessão."> Conferi a leitura das conexões escolhidas pelo celular e encerrei a sessão.</label>
+  </section>
+  <footer><p>As marcações são sua conferência manual.</p><a class="return" href="00-Comece-aqui.html">Voltar ao guia</a></footer>
+</main>
+<script>
+  "use strict";
+  const checks = [...document.querySelectorAll("input[data-step]")];
+  const summary = document.getElementById("summary");
+  const progress = document.getElementById("progress");
+  const progressText = document.getElementById("progress-text");
+  const nextAction = document.getElementById("next-action");
+  const nextStep = document.getElementById("next-step");
+  const reset = document.getElementById("reset");
+  progress.max = checks.length;
+
+  function render() {
+    const completed = checks.filter(check => check.checked).length;
+    const next = checks.find(check => !check.checked);
+    progress.value = completed;
+    progressText.textContent = `${completed} de ${checks.length} conferências marcadas`;
+    nextAction.textContent = next ? next.dataset.next : "Você marcou todas as conferências. Teste de novo se a rede ou alguma autorização mudar.";
+    nextStep.hidden = !next;
+    reset.disabled = completed === 0;
+  }
+
+  function clearChecks() {
+    for (const check of checks) check.checked = false;
+    render();
+  }
+
+  for (const check of checks) check.addEventListener("change", render);
+  nextStep.addEventListener("click", () => {
+    const next = checks.find(check => !check.checked);
+    if (next) document.getElementById(next.dataset.step).focus();
+  });
+  reset.addEventListener("click", () => {
+    clearChecks();
+    nextStep.focus();
+  });
+  clearChecks();
+  window.addEventListener("pageshow", clearChecks);
+  summary.hidden = false;
+</script>
+</body>
+</html>
