@@ -20,6 +20,18 @@
       delayed: age >= day
     };
   }
+  function guidance(nextStep) {
+    switch (nextStep) {
+      case "CONSENT":
+        return "Confira no Passport se o compartilhamento está ativo para a conta ou o cartão e seus movimentos. Se necessário, renove a autorização no banco.";
+      case "CONNECTION":
+        return "Confira a conexão no Passport e se o item escolhido no computador corresponde a esta instituição. Para mudar a seleção, reabra o iniciador no PC.";
+      case "TRY_LATER":
+        return "Aguarde alguns minutos e use Atualizar leitura. As outras instituições podem ser revisadas enquanto isso.";
+      default:
+        return "Confira o compartilhamento no Passport e tente novamente.";
+    }
+  }
   function accountLabels(accounts) {
     const labels = accounts.map(a => {
       const label = a.card ? "Cartão" : "Conta";
@@ -130,6 +142,7 @@
           !Array.isArray(data.sources) || data.sources.length > 3) throw new Error();
       const fragment = document.createDocumentFragment();
       const banks = new Set();
+      let unavailable = 0;
       for (const source of data.sources) {
         if (!source || !["btg","rico","xp"].includes(source.bank) ||
             !["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
@@ -141,8 +154,9 @@
         section.append(element("h3", institution));
         const dates = sourceDates(source, data.checkedAt);
         if (!dates) {
+          unavailable++;
           const warning = element("p", source.state === "OK" ? "Não foi possível confirmar o período. Atualize a leitura." :
-            "Leitura indisponível. Confira o compartilhamento no Passport e tente novamente.");
+            "Leitura indisponível. " + guidance(source.nextStep));
           warning.className = "passport-warning";
           section.append(warning);
           fragment.append(section);
@@ -230,6 +244,7 @@
         fragment.append(section);
       }
       results.replaceChildren(fragment);
+      return unavailable;
     }
     async function update(checkOnly) {
       if (running || stopped || document.hidden) return;
@@ -281,9 +296,13 @@
         if (!current() || Date.now() >= deadline) return;
         if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
         if (Date.now() >= deadline) { expire(); return; }
-        paint(data, current);
+        const unavailable = paint(data, current);
         next = Date.now() + interval;
-        say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". Confira cada conta antes de preparar o lote.");
+        const summary = unavailable ? unavailable === data.sources.length
+          ? "Nenhuma instituição disponível. Confira as orientações abaixo."
+          : "Leitura parcial. Confira as orientações das instituições indisponíveis."
+          : "Confira cada conta antes de preparar o lote.";
+        say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary);
       } catch (error) {
         if (current()) {
           if (mobile) {
@@ -381,7 +400,7 @@
     }
     return {start, reset};
   }
-  const api = {create, validMovement, reviewRows, sourceDates, accountLabels, reviewOptions};
+  const api = {create, validMovement, reviewRows, sourceDates, accountLabels, reviewOptions, guidance};
   root.ClaraPassportUI = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(globalThis);
