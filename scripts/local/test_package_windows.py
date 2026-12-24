@@ -95,6 +95,22 @@ class PackageWindowsTest(unittest.TestCase):
     def test_private_mobile_launcher_and_checks_are_explicit_distribution_inputs(self):
         self.assertIn('Abrir-Celular.cmd', package.LOCAL_FILES)
         self.assertIn('ClaraTailnet.ps1', package.LOCAL_FILES)
+
+    def test_combined_launcher_is_explicit_and_excluded_from_preview_and_usb(self):
+        name = 'Abrir-Bancos-Celular.cmd'
+        self.assertIn(name, package.LOCAL_FILES)
+        self.assertNotIn(name, package.PREVIEW_FILES + package.ANDROID_FILES)
+        local = Path(__file__).resolve().parent
+        content = (local / name).read_text(encoding='ascii')
+        self.assertIn('ClaraLocal.java" banks-mobile', content)
+        self.assertIn('if not "%~1"=="" goto usage', content)
+        self.assertNotIn('%*', content)
+        self.assertNotIn('CLARA_PASSPORT_', content)
+        self.assertNotIn('--no-browser', content)
+        self.assertIn('ClaraLocal.java" mobile', (local / 'Abrir-Celular.cmd').read_text(encoding='ascii'))
+        self.assertIn('ClaraLocal.java" banks', (local / 'Abrir-Bancos.cmd').read_text(encoding='ascii'))
+        self.assertIn(name, (local / '00-Comece-aqui.html').read_text(encoding='utf-8'))
+
     def test_postgres_input_accepts_parent_path_without_following_a_link(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

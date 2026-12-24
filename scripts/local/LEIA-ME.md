@@ -13,7 +13,11 @@ Os registros ficam em `%LOCALAPPDATA%\ClaraDiario-v1`. Mover ou substituir a pas
 
 O iniciador restringe a pasta ao usuário, recusa uma segunda instância e abre banco e aplicação em 127.0.0.1. O aplicativo usa um papel PostgreSQL sem privilégios administrativos. Uma nova instalação do Windows ou a perda do perfil pode impedir a recuperação das credenciais. A persistência não substitui o backup.
 
-Para testar o mesmo diário pelo celular, encerre a sessão do PC e siga o [roteiro de acesso privado](../../docs/ACESSO_REMOTO.md#diário-persistente-do-pacote-windows) antes de usar **Abrir-Celular.cmd**. O Tailscale oficial deve estar instalado e conectado nos dois aparelhos. O iniciador exige confirmação e mantém o Serve temporário enquanto a sessão estiver aberta.
+Para abrir o mesmo diário pelo celular, encerre a sessão do PC e siga o [roteiro de acesso privado](../../docs/ACESSO_REMOTO.md#diário-persistente-do-pacote-windows) antes de usar **Abrir-Celular.cmd**. O Tailscale oficial deve estar instalado e conectado nos dois aparelhos. O titular precisa revisar as permissões da tailnet e habilitar HTTPS. O iniciador exige confirmação e mantém o Serve temporário enquanto a sessão estiver aberta.
+
+Para incluir a leitura pessoal dos bancos pelo celular, use **Abrir-Bancos-Celular.cmd**. Confirme separadamente o acesso privado e as consultas bancárias na janela do Windows. O iniciador verifica Tailscale antes de solicitar os itens e as credenciais do Passport. Entre apenas pela URL HTTPS verificada. A leitura se limita às conexões selecionadas, por até duas horas; a sessão expira após 30 minutos de inatividade. A expiração da autorização bancária mantém o diário aberto. Pressione Enter na janela para parar o acesso e encerrar o diário.
+
+**Abrir-Bancos.cmd** permite consultas bancárias somente no PC, enquanto **Abrir-Celular.cmd** abre o diário sem consultar o Passport. Todos esses iniciadores usam o mesmo diário persistente, inclusive os registros reais já gravados. A prévia descartável **Abrir-Clara.cmd** é independente. Valide a recuperação e o acesso privado com dados fictícios antes de usar o diário pessoal.
 
 ## Se a abertura falhar
 
@@ -36,7 +40,7 @@ Uma restauração sempre exige um destino novo. Se já existir uma recuperação
 
 ## Montagem e verificação
 
-Monte uma pasta de distribuição fora do Git. Copie os seis arquivos CMD de `scripts/local`, `ClaraLocal.java` e `ClaraTailnet.ps1`. Inclua o JAR gerado pelo build como `app.jar`, uma distribuição nativa confiável de PostgreSQL 17 em `pg` com `bin`, `lib` e `share`, incluindo `pg_dump.exe` e `pg_restore.exe`, e o driver JDBC do próprio JAR (`BOOT-INF/lib/postgresql-<versão>.jar`) como `postgresql.jar`. A [página do PostgreSQL para Windows](https://www.postgresql.org/download/windows/) indica o [arquivo de binários da EDB](https://www.enterprisedb.com/download-postgresql-binaries). Confira a soma publicada e preserve as licenças. Use o JDK 21 em `%ProgramFiles%\Java\jdk-21*` ou configure `JAVA_HOME` para sua instalação confiável.
+Monte uma pasta de distribuição fora do Git. Copie os oito arquivos CMD de `scripts/local`, `ClaraLocal.java` e `ClaraTailnet.ps1`. Inclua o JAR gerado pelo build como `app.jar`, uma distribuição nativa confiável de PostgreSQL 17 em `pg` com `bin`, `lib` e `share`, incluindo `pg_dump.exe` e `pg_restore.exe`, e o driver JDBC do próprio JAR (`BOOT-INF/lib/postgresql-<versão>.jar`) como `postgresql.jar`. A [página do PostgreSQL para Windows](https://www.postgresql.org/download/windows/) indica o [arquivo de binários da EDB](https://www.enterprisedb.com/download-postgresql-binaries). Confira a soma publicada e preserve as licenças. Use o JDK 21 em `%ProgramFiles%\Java\jdk-21*` ou configure `JAVA_HOME` para sua instalação confiável.
 
 Gere também `finance-tools.jar` com o JDK 21. Na raiz do repositório, aponte `$pacote` para a pasta externa de distribuição e execute no PowerShell.
 
