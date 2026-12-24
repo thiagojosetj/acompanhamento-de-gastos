@@ -42,6 +42,7 @@ test("falha ao encerrar suspende novas consultas mesmo ao voltar para a aba e pe
   await wait();
   assert.equal(reads, 1);
   await node("passport-revoke").click();
+  assertAgendaCleared(node);
   complete({status:410});
   await wait();
   ui.start();
@@ -54,6 +55,7 @@ test("falha ao encerrar suspende novas consultas mesmo ao voltar para a aba e pe
   await node("passport-revoke").click();
   assert.equal(revokes, 2);
   assert.match(node("passport-message").textContent, /encerrada/);
+  assertAgendaCleared(node);
 });
 test("resposta após reset não reaparece nem consulta dados", async () => {
   const nodes = new Map();
@@ -129,13 +131,156 @@ function fixture(t, handler = {}) {
     global.document = previousDocument; global.BroadcastChannel = previousChannel; global.confirm = previousConfirm;
   });
   return {
-    panel, messages, subscribers,
+    panel, messages, subscribers, expiresAt,
     async advance(ms) { t.mock.timers.tick(ms); await wait(); },
     async hide(hidden) { global.document.hidden = hidden; visibility.forEach(cb => cb()); await wait(); }
   };
 }
 
 const mobileStatus = state => ({ok:true, json:async () => ({...await state.json(), mobile:true})});
+const agendaTime = value => new Date(value).toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"});
+const agendaFields = ["passport-last-attempt", "passport-last-check", "passport-next-attempt", "passport-grant-deadline"];
+function assertAgendaCleared(node) {
+  assert.equal(node("passport-agenda").hidden, true);
+  for (const field of agendaFields) assert.equal(node(field).textContent, "");
+}
+
+test("agenda usa o horário da tentativa, o horário da consulta e o limite local", async t => {
+  let finish;
+  const env = fixture(t, {sendRead(n, report) {
+    if (n === 1) return new Promise(resolve => { finish = () => resolve(report); });
+    return report;
+  }});
+  const {ui, node, calls} = env.panel();
+  const start = Date.now();
+  ui.start(); await wait();
+  assert.equal(node("passport-agenda").hidden, false);
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(start));
+  assert.equal(node("passport-last-check").textContent, "Nenhuma ainda");
+  assert.match(node("passport-next-attempt").textContent, /em andamento/);
+  await env.advance(2 * minute);
+  finish(); await wait();
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(start));
+  assert.equal(node("passport-last-check").textContent, agendaTime(Date.now()));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + agendaTime(Date.now() + 60 * minute));
+  assert.equal(node("passport-grant-deadline").textContent, agendaTime(env.expiresAt));
+  await env.advance(minute);
+  await node("passport-status").click();
+  assert.equal(calls.read, 1);
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(start));
+  assert.equal(node("passport-last-check").textContent, agendaTime(start + 2 * minute));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + agendaTime(start + 62 * minute));
+  await node("passport-read").click();
+  assert.equal(calls.read, 2);
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(Date.now()));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + agendaTime(Date.now() + 60 * minute));
+});
+
+test("agenda no celular mantém o horário ao voltar cedo e tenta uma leitura após mais de uma hora oculta", async t => {
+  const env = fixture(t, {fetchStatus: (n, state) => mobileStatus(state)});
+  const {ui, node, calls} = env.panel();
+  const start = Date.now();
+  ui.start(); await wait();
+  await env.hide(true);
+  assertAgendaCleared(node);
+  await env.advance(5 * minute);
+  await env.hide(false);
+  assert.deepEqual(calls, {status:2, read:1, revoke:0});
+  assert.equal(node("passport-last-check").textContent, agendaTime(start));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + agendaTime(start + 60 * minute));
+  await env.hide(true);
+  await env.advance(70 * minute);
+  assertAgendaCleared(node);
+  assert.deepEqual(calls, {status:2, read:1, revoke:0});
+  await env.hide(false);
+  await env.advance(0);
+  assert.equal(calls.read, 2);
+  assert.equal(node("passport-last-check").textContent, agendaTime(Date.now()));
+  assert.equal(node("passport-next-attempt").textContent, "Sem tentativa prevista antes do fim da autorização");
+  await env.advance(45 * minute);
+  assertAgendaCleared(node);
+  assert.equal(calls.read, 2);
+});
+
+test("falha no status ao voltar ao celular protege horários e preserva a próxima tentativa", async t => {
+  const env = fixture(t, {fetchStatus(n, state) {
+    if (n === 2) throw Error("offline");
+    return mobileStatus(state);
+  }});
+  const {ui, node, calls} = env.panel();
+  const start = Date.now(), next = agendaTime(start + 60 * minute);
+  ui.start(); await wait();
+  await env.hide(true);
+  await env.advance(minute);
+  await env.hide(false);
+  assert.equal(node("passport-last-check").textContent, "Aguardando verificação");
+  assert.equal(node("passport-grant-deadline").textContent, "Aguardando verificação");
+  assert.equal(node("passport-next-attempt").textContent, "Nova tentativa de acesso prevista para " + next);
+  assert.equal(calls.read, 1);
+  assert.equal(await node("passport-status").click(), true);
+  assert.equal(node("passport-last-check").textContent, agendaTime(start));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + next);
+});
+
+test("agenda distingue a repetição curta por consulta ocupada e a indisponibilidade", async t => {
+  const env = fixture(t, {
+    fetchStatus(n, state) { if (n === 3) throw Error("offline"); return state; },
+    sendRead(n, report) { return n === 2 || n === 3 ? {status:409} : report; }
+  });
+  const {ui, node} = env.panel(), start = Date.now();
+  ui.start(); await wait();
+  await env.advance(minute);
+  await node("passport-read").click();
+  assert.equal(node("passport-last-check").textContent, agendaTime(start));
+  assert.equal(node("passport-next-attempt").textContent, "Repetição por consulta ocupada prevista para " + agendaTime(Date.now() + minute));
+  await node("passport-status").click();
+  assert.equal(node("passport-next-attempt").textContent, "Nova tentativa de acesso prevista para " + agendaTime(Date.now() + minute));
+  assert.match(node("passport-grant-deadline").textContent, /último prazo confirmado/);
+  await env.advance(minute);
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(Date.now()));
+  assert.equal(node("passport-last-check").textContent, agendaTime(start));
+  assert.equal(node("passport-next-attempt").textContent, "Leitura automática prevista para " + agendaTime(Date.now() + 60 * minute));
+});
+
+test("falha de leitura conserva a última consulta e sessão recusada limpa a agenda", async t => {
+  const env = fixture(t, {
+    fetchStatus(n, state) { return n === 3 ? {status:401} : state; },
+    sendRead(n, report) { return n === 2 ? {status:503} : report; }
+  });
+  const {ui, node, calls} = env.panel(), start = Date.now();
+  ui.start(); await wait();
+  await env.advance(minute);
+  await node("passport-read").click();
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(Date.now()));
+  assert.equal(node("passport-last-check").textContent, agendaTime(start));
+  assert.equal(node("passport-next-attempt").textContent, "Nova tentativa após indisponibilidade prevista para " + agendaTime(Date.now() + 60 * minute));
+  await env.advance(60 * minute);
+  assertAgendaCleared(node);
+  assert.deepEqual(calls, {status:3, read:2, revoke:0});
+});
+
+test("troca de sessão descarta respostas, horários e timers da sessão anterior", async t => {
+  let finish;
+  const env = fixture(t, {sendRead(n, report) {
+    if (n === 2) return new Promise(resolve => { finish = () => resolve(report); });
+    if (n === 3) return {status:409};
+    return report;
+  }});
+  const {ui, node, calls, identity} = env.panel();
+  ui.start(); await wait();
+  const reading = node("passport-read").click(); await wait();
+  await env.advance(minute);
+  identity.session++;
+  ui.start(); await wait();
+  assert.equal(node("passport-last-check").textContent, "Nenhuma ainda");
+  assert.equal(node("passport-last-attempt").textContent, agendaTime(Date.now()));
+  finish(); await reading;
+  assert.equal(node("passport-last-check").textContent, "Nenhuma ainda");
+  identity.authenticated = false;
+  await env.advance(minute);
+  assertAgendaCleared(node);
+  assert.equal(calls.read, 3);
+});
 
 test("retomar o celular verifica a permissão sem repetir a leitura e descarta revogação em outro aparelho", async t => {
   const env = fixture(t, {fetchStatus(n, state) {
@@ -276,8 +421,13 @@ test("logout invalida tentativas agendadas e o prazo local cancela consultas pos
   assert.equal(offline.calls.status, 1);
   const active = env.panel();
   active.ui.start(); await wait();
+  const signedOut = env.panel();
+  signedOut.ui.start(); await wait();
+  signedOut.ui.reset(); signedOut.identity.authenticated = false;
+  assertAgendaCleared(signedOut.node);
   await env.advance(119 * minute);
   assert.match(active.node("passport-message").textContent, /encerrada/);
+  assertAgendaCleared(active.node);
   active.ui.start(); await wait();
   assert.equal(active.calls.read, 1);
 });
@@ -291,8 +441,11 @@ test("revogação confirmada cancela a leitura de outra aba e não atravessa a n
   await first.node("passport-revoke").click();
   assert.deepEqual(env.messages, ["revoked"]);
   assert.match(second.node("passport-message").textContent, /encerrada/);
+  assertAgendaCleared(first.node);
+  assertAgendaCleared(second.node);
   complete(); await wait();
   assert.match(second.node("passport-message").textContent, /encerrada/);
+  assertAgendaCleared(second.node);
   await env.advance(minute);
   assert.equal(second.calls.read, 1);
   second.ui.reset(); second.identity.session++;

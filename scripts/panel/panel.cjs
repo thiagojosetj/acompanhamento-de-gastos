@@ -1258,6 +1258,10 @@ async function checkPassport(browser, mobile = false) {
     await page.press("#password", "Enter");
     await expectText(page, "#passport-results", "BTG Pactual");
     await expectText(page, "#passport-message", "Leitura parcial");
+    await expectText(page, "#passport-next-attempt", "Leitura automática prevista para");
+    for (const id of ["passport-last-check", "passport-last-attempt", "passport-grant-deadline"]) {
+      assert.match(await page.textContent("#" + id), /\d\d:\d\d/);
+    }
     if (mobile) {
       await expectText(page, "#passport-results .passport-source:last-child", "XP Banking");
       await expectText(page, "#passport-results .passport-source:last-child", "item escolhido no computador");
@@ -1289,6 +1293,7 @@ async function checkPassport(browser, mobile = false) {
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await page.waitForSelector("#ofx-kind-39");
+      await expectText(page, "#passport-next-attempt", "Leitura automática prevista para");
       assert.equal(await page.inputValue("#ofx-kind-0"), "EXPENSE");
       assert.equal(await page.isChecked("#ofx-pending-only"), false);
       await expectText(page, "#ofx-source", "Rico · Conta");
@@ -1325,6 +1330,8 @@ async function checkPassport(browser, mobile = false) {
       active = false;
       await page.click("#ofx-prepare");
       await expectText(page, "#passport-message", "encerrada");
+      assert.equal(await page.isVisible("#passport-agenda"), false);
+      assert.equal(await page.textContent("#passport-next-attempt"), "");
       assert.equal(await page.locator("#ofx-rows li").count(), 0);
       assert.equal(await page.inputValue("#csv-input"), "");
       assert.deepEqual(calls, ["status","read","status","status","status","status"]);
@@ -1434,6 +1441,7 @@ async function checkPassportTabs(browser) {
     const control = await context.newPage();
     await control.goto(host);
     await expectText(control, "#passport-message", "Aguarde um minuto");
+    await expectText(control, "#passport-next-attempt", "Repetição por consulta ocupada prevista para");
     control.once("dialog", dialog => dialog.accept());
     await control.click("#passport-revoke");
     for (const page of [control, review]) {

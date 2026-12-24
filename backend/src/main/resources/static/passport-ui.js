@@ -84,11 +84,39 @@
     let initialRetry = false, busyRetry = false, channel = null;
     let mobile = false, masked = false, visibilityVersion = 0, resumeQueued = false;
     let reviewVersion = null, started = false, stopped = false;
+    let sessionMatches = null, lastAttempt = null, lastCheck = null, nextKind = null, statusConfirmed = false;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
     const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
+    const agenda = byId("passport-agenda"), attempt = byId("passport-last-attempt"), check = byId("passport-last-check");
+    const upcoming = byId("passport-next-attempt"), limit = byId("passport-grant-deadline");
     const say = value => { message.textContent = value; };
     const clearTimers = () => { clearTimeout(timer); clearTimeout(expiry); timer = expiry = null; };
+    const timeLabel = value => new Date(value).toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"});
+    function defer(delay, kind = "hour") {
+      next = Date.now() + delay;
+      nextKind = kind;
+    }
+    function paintAgenda() {
+      agenda.hidden = stopped || panel.hidden || document.hidden || !sessionMatches?.() || Date.now() >= deadline;
+      if (agenda.hidden) {
+        attempt.textContent = check.textContent = upcoming.textContent = limit.textContent = "";
+        return;
+      }
+      // The phone conceals previously confirmed details until access is verified again.
+      attempt.textContent = masked ? "Aguardando verificação" : lastAttempt === null ? "Nenhuma ainda" : timeLabel(lastAttempt);
+      check.textContent = masked ? "Aguardando verificação" : lastCheck === null ? "Nenhuma ainda" : timeLabel(lastCheck);
+      limit.textContent = masked ? "Aguardando verificação" : timeLabel(deadline) + (statusConfirmed ? "" : " (último prazo confirmado)");
+      if (running) upcoming.textContent = running === "status" ? "Verificando conexão…" : "Tentativa de leitura em andamento…";
+      else if (next === null || next >= deadline) upcoming.textContent = "Sem tentativa prevista antes do fim da autorização";
+      else if (next <= Date.now()) upcoming.textContent = "Tentativa pendente nesta aba";
+      else if (!statusConfirmed || masked) upcoming.textContent = "Nova tentativa de acesso prevista para " + timeLabel(next);
+      else {
+        const label = nextKind === "busy" ? "Repetição por consulta ocupada prevista para " :
+          nextKind === "unavailable" ? "Nova tentativa após indisponibilidade prevista para " : "Leitura automática prevista para ";
+        upcoming.textContent = label + timeLabel(next);
+      }
+    }
     function cover(lock) {
       if (!mobile) return;
       masked = results.hidden = lock;
@@ -98,22 +126,20 @@
     }
     function reset() {
       generation++; running = false; started = stopped = false; deadline = 0; next = null; clearTimers();
+      sessionMatches = lastAttempt = lastCheck = nextKind = null;
+      statusConfirmed = false;
       initialRetry = busyRetry = false;
       mobile = masked = resumeQueued = results.hidden = false;
       if (channel) { channel.close(); channel = null; }
       panel.hidden = true; results.replaceChildren(); say("");
+      paintAgenda();
       status.disabled = read.disabled = revoke.disabled = false;
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
       reviewVersion = null;
     }
     function context() {
-      const {owner, session, authenticated} = identity();
       const g = generation;
-      return () => {
-        const now = identity();
-        return !!owner && authenticated && now.authenticated && now.owner === owner &&
-          now.session === session && generation === g;
-      };
+      return () => generation === g && sessionMatches?.();
     }
     function expire(show = true) {
       reset(); started = stopped = true;
@@ -124,6 +150,7 @@
     }
     function schedule() {
       clearTimeout(timer);
+      paintAgenda();
       if (stopped || next === null || document.hidden) return;
       timer = setTimeout(() => { if (!document.hidden) update(false); }, Math.max(0, next - Date.now()));
     }
@@ -249,11 +276,16 @@
     async function update(checkOnly) {
       if (running || stopped || document.hidden) return;
       const current = context();
-      if (!current()) return;
+      if (!current()) { reset(); return; }
       if (deadline && Date.now() >= deadline) return expire();
+      clearTimeout(timer);
       const stamp = visibilityVersion;
       let focusRetry = false;
-      running = true; status.disabled = read.disabled = true; revoke.disabled = false;
+      let verified = false;
+      if (!checkOnly) lastAttempt = Date.now();
+      running = checkOnly ? "status" : "read";
+      status.disabled = read.disabled = true; revoke.disabled = false;
+      paintAgenda();
       try {
         const response = await fetchLedger("/api/passport/status", {cache:"no-store"});
         if (!current()) return;
@@ -270,14 +302,16 @@
             (mobile && Date.parse(state.expiresAt) !== deadline))) return expire();
         mobile = state.mobile === true;
         initialRetry = false;
+        statusConfirmed = verified = true;
         panel.hidden = false; arm(state.expiresAt);
         cover(document.hidden || stamp !== visibilityVersion);
+        paintAgenda();
         if (checkOnly || document.hidden || masked) {
-          if (!checkOnly || next === null) next = Date.now();
+          if (!checkOnly || next === null) defer(0);
           say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
           return !document.hidden && !masked;
         }
-        next = Date.now() + interval;
+        defer(interval);
         say("Consultando fontes autorizadas…");
         const responseRead = await send("/api/passport/read", "POST");
         if (!current()) return;
@@ -285,19 +319,22 @@
         if (responseRead.status === 410) { expire(); return; }
         if (responseRead.status === 409) {
           results.replaceChildren();
-          next = Date.now() + (busyRetry ? interval : minute);
+          if (busyRetry) defer(interval);
+          else defer(minute, "busy");
           busyRetry = !busyRetry;
-          say("Leitura temporariamente indisponível. Aguarde um minuto antes de tentar novamente.");
+          say(busyRetry ? "Consulta ocupada. Aguarde um minuto antes de tentar novamente." :
+            "Consulta ainda ocupada. A repetição de um minuto já foi usada.");
           return;
         }
         busyRetry = false;
         if (!responseRead.ok) throw new Error();
         const data = await responseRead.json();
-        if (!current() || Date.now() >= deadline) return;
+        if (!current()) return;
         if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
         if (Date.now() >= deadline) { expire(); return; }
         const unavailable = paint(data, current);
-        next = Date.now() + interval;
+        lastCheck = data.checkedAt;
+        defer(interval);
         const summary = unavailable ? unavailable === data.sources.length
           ? "Nenhuma instituição disponível. Confira as orientações abaixo."
           : "Leitura parcial. Confira as orientações das instituições indisponíveis."
@@ -305,6 +342,7 @@
         say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary);
       } catch (error) {
         if (current()) {
+          if (!verified) statusConfirmed = false;
           if (mobile) {
             cover(true);
             say("Não foi possível confirmar o acesso. Use Verificar conexão para retomar a revisão.");
@@ -313,9 +351,10 @@
             results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente.");
           }
           if (!deadline) {
-            next = initialRetry ? null : Date.now() + minute;
+            if (initialRetry) next = null;
+            else defer(minute, "unavailable");
             initialRetry = true;
-          } else if (!checkOnly) { next = Date.now() + interval; busyRetry = false; }
+          } else if (!checkOnly) { defer(interval, "unavailable"); busyRetry = false; }
         }
       } finally {
         if (current()) {
@@ -331,9 +370,13 @@
       }
     }
     async function stop() {
+      if (!sessionMatches?.()) { reset(); return; }
       if (!root.confirm("Encerrar a conexão local e limpar a leitura?")) return;
       generation++; stopped = true; clearTimers(); running = false;
+      lastAttempt = lastCheck = next = nextKind = null;
+      paintAgenda();
       results.replaceChildren();
+      say("Encerrando conexão local…");
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
       reviewVersion = null;
       const current = context();
@@ -361,30 +404,38 @@
     revoke.addEventListener("click", stop);
     document.addEventListener("visibilitychange", () => {
       clearTimeout(timer);
+      if (sessionMatches && !sessionMatches()) { reset(); return; }
       if (document.hidden) {
         visibilityVersion++;
         cover(true);
+        paintAgenda();
         return;
       }
       if (started && !stopped) {
         if (deadline && Date.now() >= deadline) expire();
-        else if (masked) {
-          if (running) resumeQueued = true;
-          else update(true);
-        } else if (next === null) return;
+        else if (running) {
+          resumeQueued = masked;
+          paintAgenda();
+        } else if (masked) update(true);
+        else if (next === null) return;
         else if (Date.now() >= next) update(false);
         else schedule();
       }
     });
     function start() {
       const {owner, session, authenticated} = identity();
+      if (sessionMatches && !sessionMatches()) reset();
       if (stopped || !owner || !authenticated) return;
       if (started) {
         if (next === null && initialRetry) {
-          next = Date.now(); update(false);
+          defer(0); update(false);
         }
         return;
       }
+      sessionMatches = () => {
+        const now = identity();
+        return now.authenticated && now.owner === owner && now.session === session;
+      };
       if (typeof root.BroadcastChannel === "function") {
         try {
           const connection = new root.BroadcastChannel("clara-passport-invalidation");
@@ -396,7 +447,7 @@
           };
         } catch (error) { /* Other tabs check the server independently. */ }
       }
-      started = true; next = Date.now(); update(false);
+      started = true; defer(0); update(false);
     }
     return {start, reset};
   }
