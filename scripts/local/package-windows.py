@@ -18,7 +18,7 @@ LICENSES = {'server_license.txt', 'commandlinetools_3rd_party_licenses.txt'}
 PG_REQUIRED = {'pgsql/bin/' + name for name in (
     'postgres.exe', 'pg_ctl.exe', 'initdb.exe', 'pg_dump.exe', 'pg_restore.exe', 'psql.exe')}
 PG_REQUIRED |= {'pgsql/' + name for name in LICENSES}
-LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd',
+LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd', 'Verificar-Bancos.cmd',
                'Abrir-Recuperado.cmd', 'Abrir-Celular.cmd', 'Abrir-Bancos.cmd', 'Abrir-Bancos-Celular.cmd',
                'Verificar-Celular.cmd', 'ClaraMobileReadiness.ps1', 'ClaraLocal.java', 'ClaraTailnet.ps1',
                '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv',

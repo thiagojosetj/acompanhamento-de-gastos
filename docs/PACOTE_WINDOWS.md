@@ -4,6 +4,8 @@ O ZIP entrega a aplicação, as ferramentas do PostgreSQL 17, os iniciadores e u
 
 ## Usar um pacote montado
 
+Para ensaiar sem chaves, abra `Testar-Bancos.html`. Se já autorizou conexões pessoais no Passport, a [verificação opcional](VERIFICAR_PASSPORT.md) fica em `Verificar-Bancos.cmd`. Ela usa o JDK 21 e o JAR do pacote em um terminal privado. Exige confirmação, não inicia o PostgreSQL e não compartilha a seleção com os iniciadores do diário. O teste local do pacote confere que uma entrada redirecionada encerra a verificação antes de abrir o servidor.
+
 Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui.html**. Execute os comandos com duplo clique no Explorador. Não altere a pasta de dados e não envie cópias pelo GitHub. Nenhuma etapa exige informar senhas pelo chat.
 
 | Objetivo | Arquivo |

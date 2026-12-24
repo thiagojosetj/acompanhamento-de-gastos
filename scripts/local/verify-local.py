@@ -158,7 +158,7 @@ def exercise(config, create=False):
 def run(folder):
     require(os.name == 'nt', 'Windows')
     folder = folder.resolve(strict=True)
-    required = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Abrir-Bancos.cmd', 'Abrir-Celular.cmd',
+    required = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Abrir-Bancos.cmd', 'Abrir-Celular.cmd', 'Verificar-Bancos.cmd',
                 'Abrir-Bancos-Celular.cmd', 'Testar-Bancos.html', 'Exemplo-BTG-Agosto-2026.csv',
                 'Exemplo-Rico-Agosto-2026.csv', 'Exemplo-XP-Agosto-2026.csv', 'docs/EXEMPLOS_BANCARIOS.md')
     require(all((folder / name).is_file() for name in required), 'Pacote')
@@ -179,6 +179,13 @@ def run(folder):
     active = []
     clean = False
     try:
+        # Redirected input must never enable a check or start the web application.
+        cmd = Path(env['SYSTEMROOT']) / 'System32' / 'cmd.exe'
+        result = subprocess.run([str(cmd), '/d', '/c', 'Verificar-Bancos.cmd'], cwd=folder, env=env,
+                                input=b'\r\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+        require(result.returncode == 2 and b'sem console interativo' in result.stdout, 'Verificacao de bancos')
+        port_closed()
         process, events = start(folder, env, 'Criar-Diario.cmd')
         active.append(process)
         first = credentials(events)
