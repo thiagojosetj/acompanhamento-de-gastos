@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 
 /** Reads one explicitly selected Open Finance item, without changing it or persisting data. */
 public final class PassportClient {
@@ -38,35 +39,42 @@ public final class PassportClient {
     private static final int MAX_MOVEMENTS = 1000;
     private static final int MAX_PAGES = 20;
     private static final int MAX_REQUESTS = 120;
+    private static final long MAX_SOURCE_NANOS = Duration.ofSeconds(25).toNanos();
     private final URI base;
     private final Duration timeout;
     private final Clock clock;
+    private final LongSupplier nanoTime;
     private final HttpClient http;
     private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    private PassportClient(URI base, Duration timeout, Clock clock) {
+    private PassportClient(URI base, Duration timeout, Clock clock, LongSupplier nanoTime) {
         this.base = base;
         this.timeout = timeout;
         this.clock = clock;
+        this.nanoTime = nanoTime;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .proxy(ProxySelector.of(null)).followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
     public static PassportClient create() {
-        return new PassportClient(URI.create("https://api.pluggy.ai"), Duration.ofSeconds(10), Clock.systemUTC());
+        return new PassportClient(URI.create("https://api.pluggy.ai"), Duration.ofSeconds(10), Clock.systemUTC(), System::nanoTime);
+    }
+
+    static PassportClient forLoopbackTest(URI base, Duration timeout, Clock clock) {
+        return forLoopbackTest(base, timeout, clock, System::nanoTime);
     }
 
     @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Only the literal loopback can exercise the test transport.
-    static PassportClient forLoopbackTest(URI base, Duration timeout, Clock clock) {
+    static PassportClient forLoopbackTest(URI base, Duration timeout, Clock clock, LongSupplier nanoTime) {
         if (base == null || !"http".equals(base.getScheme()) || !"127.0.0.1".equals(base.getHost())
                 || base.getPort() < 1 || base.getUserInfo() != null || !base.getPath().isEmpty()
                 || base.getQuery() != null || base.getFragment() != null || timeout == null || timeout.isNegative()
-                || timeout.isZero() || timeout.compareTo(Duration.ofSeconds(10)) > 0 || clock == null) {
+                || timeout.isZero() || timeout.compareTo(Duration.ofSeconds(10)) > 0 || clock == null || nanoTime == null) {
             throw new IllegalArgumentException("Test origin must be literal loopback");
         }
-        return new PassportClient(base, timeout, clock);
+        return new PassportClient(base, timeout, clock, nanoTime);
     }
 
     public Snapshot fetch(String bank, UUID itemId, String clientId, String clientSecret, Runnable check) {
@@ -76,7 +84,7 @@ public final class PassportClient {
             throw failure("Test configuration must be synthetic");
         }
         try {
-            Budget budget = new Budget(check);
+            Budget budget = new Budget(check, nanoTime);
             String credentials = mapper.writeValueAsString(Map.of("clientId", clientId, "clientSecret", clientSecret));
             String apiKey = text(request("/auth", null, credentials, budget), "apiKey");
             Authorization before = authorization(bank, itemId, apiKey, budget);
@@ -87,7 +95,9 @@ public final class PassportClient {
             if (!before.equals(authorization(bank, itemId, apiKey, budget))) throw failure("Authorization or item changed");
             check.run();
             requireValid(budget.expiresAt);
-            return new Snapshot(before.updatedAt(), start, end, accounts);
+            Snapshot snapshot = new Snapshot(before.updatedAt(), start, end, accounts);
+            budget.remainingNanos();
+            return snapshot;
         } catch (ReadFailure error) {
             throw error;
         } catch (Exception error) {
@@ -326,27 +336,34 @@ public final class PassportClient {
 
     private JsonNode request(String path, String apiKey, String credentials, Budget budget) throws IOException, InterruptedException {
         if (++budget.requests > MAX_REQUESTS) throw failure("Request limit exceeded");
-        var builder = HttpRequest.newBuilder(URI.create(base.toString() + path)).timeout(timeout).header("Accept", "application/json");
+        var builder = HttpRequest.newBuilder(URI.create(base.toString() + path)).header("Accept", "application/json");
         if (credentials != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(credentials));
         else builder.header("X-API-KEY", apiKey).GET();
-        var request = builder.build();
         budget.check.run();
         requireValid(budget.expiresAt);
+        var request = builder.timeout(Duration.ofNanos(requestNanos(budget))).build();
+        budget.remainingNanos();
         var future = http.sendAsync(request, ignored -> new BoundedResponseBody());
         HttpResponse<byte[]> response;
         try {
-            response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            response = future.get(requestNanos(budget), TimeUnit.NANOSECONDS);
         } catch (TimeoutException | ExecutionException error) {
             future.cancel(true);
             throw failure("Provider request failed");
-        } catch (InterruptedException error) {
+        } catch (InterruptedException | ReadFailure error) {
             future.cancel(true);
             throw error;
         }
+        budget.remainingNanos();
         if (response.statusCode() != 200) throw failure("Provider request rejected");
         JsonNode body = mapper.readTree(response.body());
         if (body == null || !body.isObject() || body.hasNonNull("error")) throw failure("Invalid provider response");
+        budget.remainingNanos();
         return body;
+    }
+
+    private long requestNanos(Budget budget) {
+        return Math.min(timeout.toNanos(), budget.remainingNanos());
     }
 
     private void requireValid(Instant expiresAt) {
@@ -403,10 +420,22 @@ public final class PassportClient {
     }
     private static final class Budget {
         private final Runnable check;
+        private final LongSupplier nanoTime;
+        private final long startedAt;
         private int requests;
         private int movements;
         private Instant expiresAt;
-        Budget(Runnable check) { this.check = Objects.requireNonNull(check); }
+        Budget(Runnable check, LongSupplier nanoTime) {
+            this.check = Objects.requireNonNull(check);
+            this.nanoTime = nanoTime;
+            this.startedAt = nanoTime.getAsLong();
+        }
+
+        long remainingNanos() {
+            long elapsed = nanoTime.getAsLong() - startedAt;
+            if (elapsed >= MAX_SOURCE_NANOS) throw failure("Source duration exceeded");
+            return MAX_SOURCE_NANOS - elapsed;
+        }
     }
 
     public record Snapshot(Instant updatedAt, LocalDate from, LocalDate to, List<Account> accounts) {
