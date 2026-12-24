@@ -22,13 +22,13 @@ O sinal bruto documentado para `BANK` é negativo para débito e positivo para c
 
 Os identificadores de conta são `account_` e os de movimento são `ofx_` ou `ofx_card_`, seguidos de 32 caracteres hexadecimais derivados de SHA-256. Os domínios são separados por origem e incluem o banco e as identidades do provedor. A referência original não é devolvida separadamente; o hash não garante anonimato e alterações de IDs na reconexão podem exigir conciliação. A revisão existente da Clara recebe a lista de movimentos com data, descrição, valor em centavos como string e tipo.
 
-Limites de uma leitura: dez contas, 200 movimentos por conta (incluindo pendentes), mil no conjunto, vinte páginas por lista, 120 requisições totais, 1 MiB por resposta e dez segundos por pedido. Exceder um limite ou detectar lista incompleta, cursores repetidos ou identidades duplicadas resulta em falha integral. Uma lista vazia ainda não comprova ausência de movimentação. Não há saldo nem totais no resultado, somente lotes para revisão.
+Limites de uma leitura: dez contas, 200 movimentos por conta (incluindo pendentes), mil no conjunto, vinte páginas por lista, 120 requisições totais, 1 MiB por resposta e dez segundos por pedido. Cada fonte (BTG, Rico ou XP) tem, adicionalmente, um prazo acumulado de 25 segundos medido por relógio monotônico, que inclui autenticação, paginação, validação dos dados e conferência final do consentimento. O pedido e a espera da resposta usam o menor prazo entre seu próprio limite e o tempo restante da fonte. Se o prazo se esgotar, a fonte falha integralmente, inclusive quando a resposta já tiver chegado. Exceder outro limite ou detectar lista incompleta, cursores repetidos ou identidades duplicadas também resulta em falha integral. Uma lista vazia ainda não comprova ausência de movimentação. Não há saldo nem totais no resultado, somente lotes para revisão.
 
 O cliente consulta dados previamente sincronizados pela Pluggy. Autorizações do banco podem mudar entre chamadas ou sem que a API reflita a revogação imediatamente. Conferir as respostas inicial e final reduz o risco de usar uma sessão alterada durante a leitura, sem transformar a consulta em um retrato atômico da instituição. Nunca usar credenciais pessoais em testes ou em código-fonte.
 
 ## Verificação
 
-Os testes de `PassportClientTest` usam HTTP loopback, dados e credenciais sintéticas. Nenhum item real foi consultado. Com Java 21, a partir da raiz:
+Os testes de `PassportClientTest` usam HTTP loopback, dados e credenciais sintéticas. O teste do prazo acumulado avança um relógio monotônico injetado, sem esperar 25 segundos. Nenhum item real foi consultado. Com Java 21, a partir da raiz:
 
 ```powershell
 mvn -B -C --settings .github/maven-settings.xml -f backend/pom.xml test "-Dtest=PassportClientTest"
