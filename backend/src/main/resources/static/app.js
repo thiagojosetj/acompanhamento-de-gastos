@@ -1242,6 +1242,8 @@ function clearMonth(message, dueCount = "A confirmar") {
   if (loadingAccountVersion === accountVersion) renderBalanceCoverage();
   accountVersion++;
   categoryVersion++;
+  pauseRenaming("account-list");
+  pauseRenaming("category-list");
   suspendAssignmentFilters();
   globalMessage.hidden = true;
   byId("loading").hidden = !!message;
