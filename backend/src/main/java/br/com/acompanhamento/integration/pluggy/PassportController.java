@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
@@ -34,12 +35,16 @@ public final class PassportController {
     @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // Only the Windows launcher's literal loopback is allowed.
     private static final String LOOPBACK = "127.0.0.1";
     private static final String PREFIX = "CLARA_PASSPORT_";
+    private static final String MOBILE_PROFILE = "passport-mobile";
+    private static final String LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+    private static final String LOCAL_ORIGIN = "http://" + LOOPBACK + ":18181";
     private static final Duration LIFETIME = Duration.ofHours(2);
     private final Clock clock;
     private final Instant start;
     private final Instant end;
     private final Reader reader;
     private final PassportImportHistory history;
+    private final String mobileHost;
     private Grant grant;
     private Instant retryAfter;
     private boolean reading;
@@ -51,6 +56,7 @@ public final class PassportController {
 
     PassportController(Grant grant, Clock clock, Reader reader, PassportImportHistory history) {
         this.grant = grant;
+        this.mobileHost = grant == null ? null : grant.mobileHost();
         this.clock = clock;
         this.start = clock.instant();
         this.end = start.plus(LIFETIME);
@@ -60,10 +66,32 @@ public final class PassportController {
     }
 
     static Grant configuration(Environment environment) {
+        var profiles = List.of(environment.getActiveProfiles());
+        String mobile = environment.getProperty(PREFIX + "MOBILE_ENABLED", "false");
+        String host = environment.getProperty(PREFIX + "MOBILE_HOST", "");
+        boolean combined = profiles.contains(MOBILE_PROFILE) || !"false".equals(mobile) || !host.isEmpty();
+        if (combined && (!"true".equals(mobile)
+                || profiles.size() != 2 || !profiles.containsAll(Set.of("remote", MOBILE_PROFILE))
+                || !host.matches(LABEL + "\\." + LABEL + "\\.ts\\.net")
+                || !"none".equals(environment.getProperty("server.forward-headers-strategy"))
+                || !"true".equals(environment.getProperty("server.servlet.session.cookie.secure")))) {
+            throw invalidMobileConfiguration();
+        }
+        Grant configured = configuredGrant(environment, combined ? host : null);
+        if (combined && configured == null) throw invalidMobileConfiguration();
+        return configured;
+    }
+
+    private static IllegalStateException invalidMobileConfiguration() {
+        return new IllegalStateException("Invalid Passport mobile configuration");
+    }
+
+    private static Grant configuredGrant(Environment environment, String host) {
         if (!"true".equals(environment.getProperty(PREFIX + "ENABLED"))
                 || !LOCAL_OWNER.equals(environment.getProperty("APP_USERNAME"))
                 || !LOOPBACK.equals(environment.getProperty("server.address"))
-                || environment.getActiveProfiles().length != 0
+                || host == null && environment.getActiveProfiles().length != 0
+                || !"none".equals(environment.getProperty("server.forward-headers-strategy", "none"))
                 || !"false".equals(environment.getProperty("CLARA_SANDBOX_ENABLED", "false"))) return null;
         String client = environment.getProperty(PREFIX + "CLIENT_ID", "");
         String secret = environment.getProperty(PREFIX + "CLIENT_SECRET", "");
@@ -76,7 +104,7 @@ public final class PassportController {
             sources.put(bank, UUID.fromString(value));
         }
         if (sources.isEmpty() || new HashSet<>(sources.values()).size() != sources.size()) return null;
-        return new Grant(client, secret, sources);
+        return new Grant(client, secret, sources, host);
     }
 
     private static boolean valid(String credential) {
@@ -86,9 +114,12 @@ public final class PassportController {
     @GetMapping("/status")
     public synchronized ResponseEntity<Status> status(Authentication auth, HttpServletRequest request) {
         authenticated(auth);
-        if (!active()) return response(new Status(false, null, List.of()));
+        if (!active()) {
+            if (mobileHost != null) authorize(auth, request);
+            return response(new Status(false, null, List.of(), false));
+        }
         authorize(auth, request);
-        return response(new Status(true, end.toString(), List.copyOf(grant.sources().keySet())));
+        return response(new Status(true, end.toString(), List.copyOf(grant.sources().keySet()), mobileHost != null));
     }
 
     @PostMapping("/revoke")
@@ -177,13 +208,14 @@ public final class PassportController {
         }
     }
 
-    private static HttpSession authorize(Authentication auth, HttpServletRequest request) {
+    private HttpSession authorize(Authentication auth, HttpServletRequest request) {
         authenticated(auth);
         HttpSession session = request.getSession(false);
         if (!LOCAL_OWNER.equals(auth.getName()) || !LOOPBACK.equals(request.getRemoteAddr())
                 || !LOOPBACK.equals(request.getLocalAddr()) || session == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
+        validateTransport(request);
         if (request.getQueryString() != null || request.getContentLengthLong() > 0
                 || request.getHeader("Transfer-Encoding") != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -196,6 +228,36 @@ public final class PassportController {
         return session;
     }
 
+    private void validateTransport(HttpServletRequest request) {
+        var origin = request.getHeaders("Origin");
+        String expectedOrigin = mobileHost == null ? LOCAL_ORIGIN : "https://" + mobileHost;
+        if (origin.hasMoreElements()) {
+            if (!expectedOrigin.equals(origin.nextElement()) || origin.hasMoreElements())
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        } else if (mobileHost != null && "POST".equals(request.getMethod())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        if (mobileHost != null) {
+            if (!singleHeader(request, "X-Forwarded-Proto", "https")
+                    || !singleHeader(request, "X-Forwarded-Host", mobileHost)
+                    || request.getHeader("Forwarded") != null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+        } else {
+            var names = request.getHeaderNames();
+            while (names.hasMoreElements()) {
+                String name = names.nextElement().toLowerCase(Locale.ROOT);
+                if (name.equals("forwarded") || name.startsWith("x-forwarded-"))
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+        }
+    }
+
+    private static boolean singleHeader(HttpServletRequest request, String name, String expected) {
+        var values = request.getHeaders(name);
+        return values.hasMoreElements() && expected.equals(values.nextElement()) && !values.hasMoreElements();
+    }
+
     private static <T> ResponseEntity<T> response(T body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
@@ -205,10 +267,10 @@ public final class PassportController {
         PassportClient.Snapshot fetch(String bank, UUID item, String client, String secret, Runnable check);
     }
 
-    record Grant(String client, String secret, Map<String, UUID> sources) {
+    record Grant(String client, String secret, Map<String, UUID> sources, String mobileHost) {
         @Override public String toString() { return "Grant[redacted]"; }
     }
-    public record Status(boolean active, String expiresAt, List<String> sources) { }
+    public record Status(boolean active, String expiresAt, List<String> sources, boolean mobile) { }
     public record Report(String checkedAt, String expiresAt, List<Source> sources) {
         @Override public String toString() { return "Report[redacted]"; }
     }
