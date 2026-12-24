@@ -9,6 +9,7 @@ Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui
 | Objetivo | Arquivo |
 | --- | --- |
 | Começar vazio e apagar os testes ao encerrar | `Abrir-Clara.cmd` |
+| Ensaiar contas fictícias e a agenda sem iniciar o diário | [Testar-Bancos.html](ENSAIO_OFFLINE.md) |
 | Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
 | Voltar ao diário persistente | `Abrir-Diario.cmd` |
 | Consultar os bancos no PC | `Abrir-Bancos.cmd` |
@@ -21,6 +22,8 @@ Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui
 Use apenas dados fictícios ao testar. Os iniciadores do diário persistente compartilham os registros do mesmo perfil, inclusive os dados pessoais já gravados. Em cada sessão, o comando exibe uma nova senha de acesso. Ao terminar, aguarde as confirmações no painel, saia e pressione Enter na janela do iniciador. Antes de ativar consultas bancárias pelo celular, confira os requisitos de HTTPS privado e as duas autorizações na janela do PC. A expiração bancária não encerra o diário. Consulte os passos da [prévia descartável](../scripts/preview/LEIA-ME.md), do [diário persistente](../scripts/local/LEIA-ME.md) e do [acesso privado](ACESSO_REMOTO.md). A cópia não é automática e os arquivos do banco local não recebem criptografia própria.
 
 ## Montar a partir dos fontes
+
+O montador usa também o Node.js do portão web para gerar o ensaio bancário. O HTML pronto pode ser aberto diretamente no navegador. Quem usa o ZIP não precisa instalar o Node.js.
 
 Comece pela `main` que inclui os PRs #34, #40 e #41. Use Git, Python 3.11 ou mais recente, JDK 21 e um JAR de produção recém-gerado pelo [portão do projeto](HANDOVER.md#portão-reproduzível-no-windows). O montador compara os recursos do JAR com os arquivos versionados e exige fontes de produção limpas. Confira a procedência dos artefatos, pois a validação não inspeciona o conteúdo de todas as classes compiladas nem das bibliotecas de terceiros.
 

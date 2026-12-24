@@ -186,6 +186,21 @@ def run_tool(command, cwd):
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+def bank_rehearsal(root, temporary):
+    node = shutil.which('node')
+    require(node is not None, 'A montagem do ensaio bancário requer Node.js.')
+    folder = root / 'scripts' / 'review' / 'banks'
+    builder = checked_file(folder / 'build.cjs')
+    for name in ('session.js', 'page.html'):
+        checked_file(folder / name)
+    target = temporary / 'Testar-Bancos.html'
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in {'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'}}
+    subprocess.run([node, builder, target], cwd=temporary, env=env, check=True, timeout=30,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return checked_file(target)
+
+
 def compile_tools(root, temporary, driver, sources):
     javac, jar = jdk_tools()
     classes = temporary / 'finance-classes'
@@ -234,6 +249,7 @@ def build(root, postgres, destination):
             with application.open(driver_name) as incoming, driver.open('xb') as outgoing:
                 shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
             finance = compile_tools(root, temporary, driver, [source for source in sources if source.suffix == '.java'])
+            rehearsal = bank_rehearsal(root, temporary)
             # Stage on the destination filesystem so publication does not overwrite or expose an incomplete archive.
             with tempfile.NamedTemporaryFile(prefix='.clara-', suffix='.zip', dir=destination.parent, delete=False) as staged:
                 stage = Path(staged.name)
@@ -241,7 +257,7 @@ def build(root, postgres, destination):
                 with ZipFile(stage, 'w', compression=ZIP_DEFLATED) as output:
                     for member, name in pg_files:
                         copy_member(pg, member, output, name)
-                    for path in (driver, finance, android, *sources):
+                    for path in (driver, finance, android, rehearsal, *sources):
                         output.write(path, 'Clara/' + path.name)
                     output.write(example, 'Clara/Exemplo-Julho-2026.ofx')
                     output.write(checked_file(root / 'docs' / 'ANDROID_USB.md'), 'Clara/docs/ANDROID_USB.md')

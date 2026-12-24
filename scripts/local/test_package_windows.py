@@ -40,6 +40,16 @@ def jar_entries():
 
 
 class PackageWindowsTest(unittest.TestCase):
+    def test_offline_rehearsal_is_built_from_the_checked_in_panel(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            page = package.bank_rehearsal(root, Path(folder).resolve())
+            self.assertEqual(page.name, 'Testar-Bancos.html')
+            html = page.read_text(encoding='utf-8')
+            for text in ('Simulação offline', "connect-src 'none'", 'id="passport-agenda"', 'id="ofx-actions"'):
+                self.assertIn(text, html)
+            self.assertNotIn('@@script@@', html)
+
     def test_assisted_usb_only_ships_the_windows_launcher_and_java_source(self):
         self.assertEqual(set(package.ANDROID_FILES), {'Abrir-Android-USB.cmd', 'ClaraAndroid.java'})
         for name in package.ANDROID_FILES:
