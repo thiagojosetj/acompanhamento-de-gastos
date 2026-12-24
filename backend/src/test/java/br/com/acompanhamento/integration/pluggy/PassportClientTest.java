@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +56,7 @@ class PassportClientTest {
     private boolean headersCorrect = true;
     private int consentReads;
     private int itemReads;
+    private volatile Runnable beforeResponse = () -> { };
 
     @BeforeEach
     void setup() throws IOException {
@@ -297,6 +300,47 @@ class PassportClientTest {
     }
 
     @Test
+    void limitsAccumulatedDurationBeforeSendingAndStartsANewBudgetForEveryFetch() {
+        var elapsed = new AtomicLong();
+        PassportClient client = client(elapsed::get);
+        var error = assertThrows(RuntimeException.class, () -> client.fetch("btg", ITEM, "synthetic-id", "synthetic-secret",
+                () -> elapsed.addAndGet(Duration.ofSeconds(5).toNanos())));
+        assertEquals("Source duration exceeded", error.getMessage());
+        assertEquals(List.of("/auth", "/items/" + ITEM, "/consents?itemId=" + ITEM, "/accounts?itemId=" + ITEM), requests);
+
+        reset();
+        assertEquals(2, client.fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> { }).accounts().size());
+    }
+
+    @Test
+    void rejectsResponseReceivedAtTheSourceDeadlineBeforeContinuing() {
+        var elapsed = new AtomicLong();
+        var checks = new AtomicInteger();
+        beforeResponse = () -> elapsed.set(Duration.ofSeconds(25).toNanos());
+        var error = assertThrows(RuntimeException.class, () -> client(elapsed::get).fetch("btg", ITEM, "synthetic-id",
+                "synthetic-secret", checks::incrementAndGet));
+        assertEquals("Source duration exceeded", error.getMessage());
+        assertEquals(List.of("/auth"), requests);
+        assertEquals(1, checks.get());
+    }
+
+    @Test
+    void rejectsFinalResultAtDeadlineEvenAfterRecheckingConsentAndHandlesNanoTimeWrap() {
+        long start = Long.MAX_VALUE - Duration.ofSeconds(2).toNanos();
+        var elapsed = new AtomicLong(start);
+        var checks = new AtomicInteger();
+        PassportClient client = client(elapsed::get);
+        var error = assertThrows(RuntimeException.class, () -> client.fetch("btg", ITEM, "synthetic-id", "synthetic-secret", () -> {
+            if (checks.incrementAndGet() == 9) elapsed.set(start + Duration.ofSeconds(25).toNanos());
+            else elapsed.addAndGet(Duration.ofSeconds(1).toNanos());
+        }));
+        assertEquals("Source duration exceeded", error.getMessage());
+        assertEquals(8, requests.size());
+        assertEquals(2, consentReads);
+        assertEquals(9, checks.get());
+    }
+
+    @Test
     void verifiesCursorFiltersAndRejectsDuplicatesOrInvalidMovements() {
         String filter = "?accountId=" + BANK + WINDOW;
         bankMovements.put("next", filter + "&after=abc%2Fdef");
@@ -373,8 +417,12 @@ class PassportClientTest {
     }
 
     private PassportClient client() {
+        return client(System::nanoTime);
+    }
+
+    private PassportClient client(LongSupplier nanoTime) {
         return PassportClient.forLoopbackTest(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                Duration.ofSeconds(5), Clock.fixed(NOW, ZoneOffset.UTC));
+                Duration.ofSeconds(5), Clock.fixed(NOW, ZoneOffset.UTC), nanoTime);
     }
 
     private List<PassportClient.Account> fetch(String bank) {
@@ -445,6 +493,7 @@ class PassportClientTest {
             else { code = 404; body = mapper.createObjectNode(); }
         }
         byte[] bytes = mapper.writeValueAsBytes(body);
+        beforeResponse.run();
         exchange.sendResponseHeaders(code, bytes.length);
         try (var output = exchange.getResponseBody()) { output.write(bytes); }
         exchange.close();
