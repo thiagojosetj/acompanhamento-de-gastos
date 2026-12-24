@@ -39,6 +39,12 @@ try {
     & (Join-Path $repo 'scripts/quality/check-web.ps1')
     & pwsh -NoProfile -File (Join-Path $repo 'scripts/remote/readiness.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Remote readiness tests failed.' }
+    & pwsh -NoProfile -File (Join-Path $repo 'scripts/local/ClaraTailnet.Tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Private access tests failed.' }
+    & pwsh -NoProfile -File (Join-Path $repo 'scripts/local/ClaraMobileReadiness.Tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Phone readiness tests failed.' }
+    & python -B (Join-Path $repo 'scripts/local/test_package_windows.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Windows distribution tests failed.' }
     & python (Join-Path $repo 'scripts/backup/test_backup.py')
     if ($LASTEXITCODE -ne 0) { throw 'Backup tests failed.' }
     & python -B (Join-Path $repo 'scripts/quality/test_check_reports.py')

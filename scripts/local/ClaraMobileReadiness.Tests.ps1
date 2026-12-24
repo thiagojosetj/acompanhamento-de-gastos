@@ -6,53 +6,57 @@ function Check([bool] $Condition, [string] $Case) {
     $script:count++
 }
 
-$temporary = Join-Path ([IO.Path]::GetTempPath()) ('clara-mobile-test-' + [guid]::NewGuid())
-$programs = Join-Path $temporary 'Program Files'
-$profileFolder = Join-Path $temporary 'Local AppData'
-$diary = Join-Path $profileFolder 'ClaraDiario-v1'
-$jdk = Join-Path $programs 'Java/jdk-21.0.8'
-$tailscale = Join-Path $programs 'Tailscale'
-try {
-    $null = New-Item -ItemType Directory -Path $temporary, $programs, $profileFolder
-    Check ((Get-JdkReadiness '' $programs) -eq 'missing') 'jdk ausente'
-    Check ((Get-JdkReadiness 'Z:relativo' '') -eq 'unknown') 'pasta incorreta'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $jdk 'bin')
-    $null = New-Item -ItemType File -Path (Join-Path $jdk 'bin/java.exe'), (Join-Path $jdk 'bin/javac.exe')
-    $release = Join-Path $jdk 'release'
-    Set-Content -LiteralPath $release -Encoding Ascii -Value 'JAVA_VERSION="210"'
-    Check ((Get-JdkReadiness $jdk $programs) -eq 'missing') 'versao do jdk invalida'
-    Set-Content -LiteralPath $release -Encoding Ascii -Value 'JAVA_VERSION="21.0.8"'
-    Check ((Get-JdkReadiness $jdk '') -eq 'ok') 'JAVA_HOME utilizavel'
-    Check ((Get-JdkReadiness '' $programs) -eq 'ok') 'jdk no local padrao'
-    Remove-Item -LiteralPath (Join-Path $jdk 'bin/javac.exe')
-    Check ((Get-JdkReadiness $jdk $programs) -eq 'missing') 'somente ambiente de execucao Java'
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ('clara-mobile-test-' + [guid]::NewGuid())
+    $programs = Join-Path $temporary 'Program Files'
+    $profileFolder = Join-Path $temporary 'Local AppData'
+    $diary = Join-Path $profileFolder 'ClaraDiario-v1'
+    $jdk = Join-Path $programs 'Java/jdk-21.0.8'
+    $tailscale = Join-Path $programs 'Tailscale'
+    try {
+        $null = New-Item -ItemType Directory -Path $temporary, $programs, $profileFolder
+        Check ((Get-JdkReadiness '' $programs) -eq 'missing') 'jdk ausente'
+        Check ((Get-JdkReadiness 'Z:relativo' '') -eq 'unknown') 'pasta incorreta'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $jdk 'bin')
+        $null = New-Item -ItemType File -Path (Join-Path $jdk 'bin/java.exe'), (Join-Path $jdk 'bin/javac.exe')
+        $release = Join-Path $jdk 'release'
+        Set-Content -LiteralPath $release -Encoding Ascii -Value 'JAVA_VERSION="210"'
+        Check ((Get-JdkReadiness $jdk $programs) -eq 'missing') 'versao do jdk invalida'
+        Set-Content -LiteralPath $release -Encoding Ascii -Value 'JAVA_VERSION="21.0.8"'
+        Check ((Get-JdkReadiness $jdk '') -eq 'ok') 'JAVA_HOME utilizavel'
+        Check ((Get-JdkReadiness '' $programs) -eq 'ok') 'jdk no local padrao'
+        Remove-Item -LiteralPath (Join-Path $jdk 'bin/javac.exe')
+        Check ((Get-JdkReadiness $jdk $programs) -eq 'missing') 'somente ambiente de execucao Java'
 
-    Check ((Get-DiaryReadiness '') -eq 'unknown') 'perfil ausente'
-    Check ((Get-DiaryReadiness $profileFolder) -eq 'missing') 'diario ausente'
-    $null = New-Item -ItemType Directory -Path $diary
-    Check ((Get-DiaryReadiness $profileFolder) -eq 'incomplete') 'diario incompleto'
-    $null = New-Item -ItemType Directory -Path (Join-Path $diary 'pgdata')
-    $null = New-Item -ItemType File -Path (Join-Path $diary 'ready'), (Join-Path $diary 'session.lock')
-    $readyMarker = Join-Path $diary 'ready'
-    foreach ($wrongMarker in @('', 'Clara-local-x1', ('x' * 65536), "Clara-local-v1`n")) {
-        [IO.File]::WriteAllText($readyMarker, $wrongMarker)
-        Check ((Get-DiaryReadiness $profileFolder) -eq 'incomplete') 'marcador de inicializacao invalido'
+        Check ((Get-DiaryReadiness '') -eq 'unknown') 'perfil ausente'
+        Check ((Get-DiaryReadiness $profileFolder) -eq 'missing') 'diario ausente'
+        $null = New-Item -ItemType Directory -Path $diary
+        Check ((Get-DiaryReadiness $profileFolder) -eq 'incomplete') 'diario incompleto'
+        $null = New-Item -ItemType Directory -Path (Join-Path $diary 'pgdata')
+        $null = New-Item -ItemType File -Path (Join-Path $diary 'ready'), (Join-Path $diary 'session.lock')
+        $readyMarker = Join-Path $diary 'ready'
+        foreach ($wrongMarker in @('', 'Clara-local-x1', ('x' * 65536), "Clara-local-v1`n")) {
+            [IO.File]::WriteAllText($readyMarker, $wrongMarker)
+            Check ((Get-DiaryReadiness $profileFolder) -eq 'incomplete') 'marcador de inicializacao invalido'
+        }
+        [IO.File]::WriteAllText($readyMarker, 'Clara-local-v1')
+        Check ((Get-DiaryReadiness $profileFolder) -eq 'ok') 'marcador exato e metadados do diario'
+
+        $script:signature = @{ Status = 'NotSigned' }
+        function Get-AuthenticodeSignature([string] $LiteralPath) { $script:signature }
+        Check ((Get-OfficialTailscale $programs).Status -eq 'missing') 'cliente ausente'
+        $null = New-Item -ItemType Directory -Path $tailscale
+        $null = New-Item -ItemType File -Path (Join-Path $tailscale 'tailscale.exe')
+        Check ((Get-OfficialTailscale $programs).Status -eq 'unverified') 'cliente sem assinatura'
+        $script:signature = @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Outra Empresa' } }
+        Check ((Get-OfficialTailscale $programs).Status -eq 'unverified') 'cliente de outro fornecedor'
+        $script:signature.SignerCertificate.Subject = 'CN=Tailscale Inc., O=Tailscale Inc.'
+        Check ((Get-OfficialTailscale $programs).Status -eq 'ok') 'assinatura do fornecedor esperada'
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
-    [IO.File]::WriteAllText($readyMarker, 'Clara-local-v1')
-    Check ((Get-DiaryReadiness $profileFolder) -eq 'ok') 'marcador exato e metadados do diario'
-
-    $script:signature = @{ Status = 'NotSigned' }
-    function Get-AuthenticodeSignature([string] $LiteralPath) { $script:signature }
-    Check ((Get-OfficialTailscale $programs).Status -eq 'missing') 'cliente ausente'
-    $null = New-Item -ItemType Directory -Path $tailscale
-    $null = New-Item -ItemType File -Path (Join-Path $tailscale 'tailscale.exe')
-    Check ((Get-OfficialTailscale $programs).Status -eq 'unverified') 'cliente sem assinatura'
-    $script:signature = @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Outra Empresa' } }
-    Check ((Get-OfficialTailscale $programs).Status -eq 'unverified') 'cliente de outro fornecedor'
-    $script:signature.SignerCertificate.Subject = 'CN=Tailscale Inc., O=Tailscale Inc.'
-    Check ((Get-OfficialTailscale $programs).Status -eq 'ok') 'assinatura do fornecedor esperada'
-} finally {
-    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
+} else {
+    Write-Output 'Caminhos e assinaturas locais sao testados apenas no Windows. Executando consultas simuladas.'
 }
 
 # Verify the orchestration against fixed replies. No external CLI can run in these cases.

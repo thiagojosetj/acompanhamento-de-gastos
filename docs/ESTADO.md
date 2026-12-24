@@ -1,5 +1,21 @@
 # Estado vivo
 
+## Validação da leitura automática e do celular em 24/12/2026
+
+O proprietário pediu continuidade a partir do PR #97 com prioridade para BTG e Rico (XP). As conexões pessoais ainda não estão configuradas. A orientação expressa foi deixar o diagnóstico e os testes prontos, usando agentes para revisão e integrando na `main` após CI aprovada. Nenhum ensaio com dados fictícios comprova a disponibilidade das contas ou o acesso por telefone físico.
+
+O PR #101 acrescenta o diagnóstico do Windows. Extraia o ZIP em uma pasta separada, abra `00-Comece-aqui.html` e rode `Verificar-Celular.cmd`. O diagnóstico não cria o diário, não habilita o acesso privado e não solicita credenciais. O diário e o Tailscale precisam ser configurados pelo titular antes de um teste real. Rico e XP Banking têm conexões distintas. Se a instituição não disponibilizar contas ou cartões com os movimentos correspondentes, não há extrato de gastos a validar por essa via.
+
+O portão em `scripts/verify.ps1` executa também os testes do pacote, as regras do Serve privado e as consultas simuladas do diagnóstico. A parte específica de caminhos do Windows e assinatura simulada roda no Windows. O executor Linux registra essa limitação. Falhas das verificações executadas interrompem o portão.
+
+Para repetir no Windows, na raiz do projeto, sem ligar a Clara ou o Tailscale, execute os comandos abaixo.
+
+```powershell
+pwsh -NoProfile -File scripts/local/ClaraTailnet.Tests.ps1
+pwsh -NoProfile -File scripts/local/ClaraMobileReadiness.Tests.ps1
+python -B scripts/local/test_package_windows.py
+```
+
 ## Retomar a revisão pelo celular
 
 O proprietário pediu continuidade a partir do PR #90, com prioridade para BTG, Rico, XP e acesso pelo celular. O modo combinado é opcional e usa a rede privada do computador ligado. As credenciais do Passport ficam no PC. Os testes são sintéticos. A compatibilidade de cada conexão depende do que o titular efetivamente habilitou e do que a instituição disponibiliza.
