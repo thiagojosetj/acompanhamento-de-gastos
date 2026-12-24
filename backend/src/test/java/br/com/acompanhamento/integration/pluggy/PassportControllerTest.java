@@ -24,7 +24,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
@@ -33,6 +35,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -46,6 +49,10 @@ class PassportControllerTest {
     private static final String STATUS = "/api/passport/status";
     private static final String READ = "/api/passport/read";
     private static final String REVOKE = "/api/passport/revoke";
+    private static final String HOST = "synthetic.tailnet.ts.net";
+    private static final String ORIGIN = "https://" + HOST;
+    private static final String PROTO = "X-Forwarded-Proto";
+    private static final String FORWARDED_HOST = "X-Forwarded-Host";
     private static final Instant START = Instant.parse("2026-03-01T12:00:00Z");
     private static final UsernamePasswordAuthenticationToken USER =
             UsernamePasswordAuthenticationToken.authenticated(OWNER, null, List.of());
@@ -58,6 +65,24 @@ class PassportControllerTest {
                 .withProperty("CLARA_PASSPORT_ENABLED", "true").withProperty("CLARA_PASSPORT_CLIENT_ID", "test-client")
                 .withProperty("CLARA_PASSPORT_CLIENT_SECRET", "test-only").withProperty("CLARA_PASSPORT_BTG", BTG)
                 .withProperty("CLARA_PASSPORT_RICO", RICO);
+    }
+
+    private static MockEnvironment mobileEnvironment() {
+        var environment = environment().withProperty("CLARA_PASSPORT_MOBILE_ENABLED", "true")
+                .withProperty("CLARA_PASSPORT_MOBILE_HOST", HOST)
+                .withProperty("server.forward-headers-strategy", "none")
+                .withProperty("server.servlet.session.cookie.secure", "true");
+        environment.setActiveProfiles("remote", "passport-mobile");
+        return environment;
+    }
+
+    private static MockHttpServletRequest mobileRequest() {
+        var request = request();
+        request.setMethod("POST");
+        request.addHeader(PROTO, "https");
+        request.addHeader(FORWARDED_HOST, HOST);
+        request.addHeader("Origin", ORIGIN);
+        return request;
     }
 
     private static MockHttpServletRequest request() {
@@ -85,7 +110,8 @@ class PassportControllerTest {
         assertNull(PassportController.configuration(new MockEnvironment()));
         Map.of("APP_USERNAME", "other", "server.address", "0.0.0.0", "CLARA_PASSPORT_ENABLED", "false",
                 "CLARA_PASSPORT_CLIENT_ID", "", "CLARA_PASSPORT_CLIENT_SECRET", "x\ny",
-                "CLARA_PASSPORT_XP", RICO, "CLARA_PASSPORT_BTG", "1-1-1-1-1", "CLARA_SANDBOX_ENABLED", "true")
+                "CLARA_PASSPORT_XP", RICO, "CLARA_PASSPORT_BTG", "1-1-1-1-1", "CLARA_SANDBOX_ENABLED", "true",
+                "server.forward-headers-strategy", "native")
                 .forEach((key, value) -> assertNull(PassportController.configuration(environment().withProperty(key, value))));
         assertNull(PassportController.configuration(environment().withProperty("CLARA_PASSPORT_BTG", "")
                 .withProperty("CLARA_PASSPORT_RICO", "")));
@@ -95,6 +121,72 @@ class PassportControllerTest {
         var grant = PassportController.configuration(environment().withProperty("CLARA_PASSPORT_XP", TOKEN));
         assertEquals(UUID.fromString(TOKEN), grant.sources().get("xp"));
         assertEquals("Grant[redacted]", grant.toString());
+    }
+
+    @Test
+    void requiresExplicitMobileModeAndFailsClosedOnPartialConfiguration() {
+        assertEquals(HOST, PassportController.configuration(mobileEnvironment()).mobileHost());
+        assertNull(PassportController.configuration(environment()).mobileHost());
+        var values = Map.ofEntries(
+                Map.entry("APP_USERNAME", "other"), Map.entry("server.address", "0.0.0.0"),
+                Map.entry("CLARA_PASSPORT_ENABLED", "false"), Map.entry("CLARA_PASSPORT_MOBILE_ENABLED", "false"),
+                Map.entry("CLARA_PASSPORT_MOBILE_HOST", ""), Map.entry("server.forward-headers-strategy", "framework"),
+                Map.entry("server.servlet.session.cookie.secure", "false"),
+                Map.entry("CLARA_PASSPORT_CLIENT_ID", ""), Map.entry("CLARA_PASSPORT_CLIENT_SECRET", ""),
+                Map.entry("CLARA_PASSPORT_RICO", BTG), Map.entry("CLARA_SANDBOX_ENABLED", "true"));
+        values.forEach((key, value) -> assertThrows(IllegalStateException.class,
+                () -> PassportController.configuration(mobileEnvironment().withProperty(key, value))));
+        for (String invalid : List.of("http://" + HOST, HOST.toUpperCase(java.util.Locale.ROOT),
+                HOST + ":443", HOST + ".", "too.many.labels.ts.net", "-node.tail.ts.net", "localhost")) {
+            assertThrows(IllegalStateException.class, () -> PassportController.configuration(
+                    mobileEnvironment().withProperty("CLARA_PASSPORT_MOBILE_HOST", invalid)));
+        }
+        for (String[] invalid : new String[][]{{}, {"remote"}, {"passport-mobile"}, {"remote", "passport-mobile", "other"}}) {
+            var environment = mobileEnvironment();
+            environment.setActiveProfiles(invalid);
+            assertThrows(IllegalStateException.class, () -> PassportController.configuration(environment));
+        }
+        var profileOnly = environment();
+        profileOnly.setActiveProfiles("passport-mobile");
+        assertThrows(IllegalStateException.class, () -> PassportController.configuration(profileOnly));
+    }
+
+    @Test
+    void localModeRejectsProxyHeadersAndExternalOrigins() {
+        var controller = controller((a, b, c, d, e) -> fail());
+        for (String header : List.of("Forwarded", "x-forwarded-proto", "X-Forwarded-Host", "X-Forwarded-For", "X-Forwarded-Port")) {
+            var proxy = request();
+            proxy.addHeader(header, "synthetic");
+            rejects(403, () -> controller.status(USER, proxy));
+        }
+        request.addHeader("Origin", ORIGIN);
+        rejects(403, () -> controller.read(USER, request));
+        request.removeHeader("Origin");
+        request.addHeader("Origin", "http://127.0.0.1:18181");
+        assertFalse(controller.status(USER, request).getBody().mobile());
+    }
+
+    @Test
+    void mobileTransportDoesNotReplacePrincipalSessionOrSocketChecks() {
+        var controller = new PassportController(PassportController.configuration(mobileEnvironment()), clock,
+                (bank, item, client, secret, check) -> snapshot(List.of()), history);
+        var valid = mobileRequest();
+        assertTrue(controller.status(USER, valid).getBody().mobile());
+        rejects(403, () -> controller.status(UsernamePasswordAuthenticationToken.authenticated("other", null, List.of()), valid));
+        valid.setRemoteAddr("192.0.2.1");
+        rejects(403, () -> controller.read(USER, valid));
+        valid.setRemoteAddr("127.0.0.1");
+        valid.setLocalAddr("192.0.2.1");
+        rejects(403, () -> controller.read(USER, valid));
+        valid.setLocalAddr("127.0.0.1");
+        valid.setSession(null);
+        rejects(403, () -> controller.read(USER, valid));
+        valid.setSession(new MockHttpSession());
+        clock.now = START.minusSeconds(1);
+        rejects(410, () -> controller.read(USER, valid));
+        clock.now = START;
+        assertFalse(controller.status(USER, valid).getBody().active());
+        assertFalse(controller.status(USER, valid).getBody().mobile());
     }
 
     @Test
@@ -289,6 +381,63 @@ class PassportControllerTest {
         }
     }
 
+    private static MockHttpServletRequestBuilder proxy(MockHttpServletRequestBuilder request) {
+        return request.header(PROTO, "https").header(FORWARDED_HOST, HOST);
+    }
+
+    @Test
+    void mobileReadsRequireLoginCsrfUniqueProxyHeadersAndExactPostOrigin() throws Exception {
+        try (var context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            var environment = mobileEnvironment().withProperty("APP_PASSWORD", "synthetic-password");
+            context.getEnvironment().setActiveProfiles(environment.getActiveProfiles());
+            environment.getPropertySources().forEach(context.getEnvironment().getPropertySources()::addFirst);
+            context.register(MobileWebConfig.class, SecurityConfig.class,
+                    Class.forName("br.com.acompanhamento.ledger.LedgerContextGuard"));
+            context.refresh();
+            var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+            mvc.perform(proxy(get(STATUS)).header(HEADER, TOKEN)).andExpect(status().isUnauthorized());
+            var login = mvc.perform(post("/login").with(csrf()).param("username", OWNER).param("password", "synthetic-password"))
+                    .andExpect(status().isNoContent()).andReturn();
+            var session = (MockHttpSession) login.getRequest().getSession(false);
+
+            mvc.perform(get(STATUS).session(session).header(HEADER, TOKEN)).andExpect(status().isForbidden());
+            mvc.perform(proxy(get(STATUS)).session(session).header(HEADER, TOKEN))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(true))
+                    .andExpect(jsonPath("$.mobile").value(true)).andExpect(jsonPath("$.mobileHost").doesNotExist());
+            mvc.perform(proxy(get(STATUS)).session(session).header(HEADER, TOKEN, TOKEN))
+                    .andExpect(status().isPreconditionFailed());
+            mvc.perform(proxy(get(STATUS)).session(session).header(HEADER, BTG))
+                    .andExpect(status().isPreconditionFailed());
+            mvc.perform(proxy(post(READ)).session(session).header("Origin", ORIGIN).header(HEADER, TOKEN))
+                    .andExpect(status().isForbidden());
+            for (var denied : List.of(
+                    post(READ).header(PROTO, "http").header(FORWARDED_HOST, HOST).header("Origin", ORIGIN),
+                    post(READ).header(PROTO, "https").header(FORWARDED_HOST, "other.tailnet.ts.net").header("Origin", ORIGIN),
+                    proxy(post(READ)).header(PROTO, "https").header("Origin", ORIGIN),
+                    proxy(post(READ)).header(FORWARDED_HOST, HOST).header("Origin", ORIGIN),
+                    proxy(post(READ)).header("Forwarded", "proto=https").header("Origin", ORIGIN),
+                    proxy(post(READ)).header("Origin", ORIGIN, ORIGIN),
+                    proxy(post(READ)).header("Origin", ORIGIN + ":443"),
+                    proxy(post(READ)).header("Origin", "null"),
+                    proxy(post(READ)))) {
+                mvc.perform(denied.session(session).header(HEADER, TOKEN).with(csrf())).andExpect(status().isForbidden());
+            }
+            mvc.perform(proxy(post(READ)).session(session).header(HEADER, TOKEN).header("Origin", ORIGIN).with(csrf()))
+                    .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.sources[0].state").value("OK"));
+            mvc.perform(proxy(post(REVOKE)).session(session).header(HEADER, TOKEN).with(csrf()))
+                    .andExpect(status().isForbidden());
+            mvc.perform(proxy(post(REVOKE)).session(session).header(HEADER, TOKEN).header("Origin", ORIGIN).with(csrf()))
+                    .andExpect(status().isNoContent());
+            mvc.perform(proxy(get(STATUS)).session(session).header(HEADER, TOKEN))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false))
+                    .andExpect(jsonPath("$.mobile").value(false));
+            mvc.perform(proxy(post(READ)).session(session).header(HEADER, TOKEN).header("Origin", ORIGIN).with(csrf()))
+                    .andExpect(status().isGone());
+        }
+    }
+
     private static final class TestClock extends Clock {
         private volatile Instant now = START;
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
@@ -301,5 +450,21 @@ class PassportControllerTest {
     @EnableWebSecurity
     static class WebConfig {
         @Bean PassportImportHistory history() { return mock(PassportImportHistory.class); }
+    }
+
+    @Configuration
+    @EnableWebMvc
+    @EnableWebSecurity
+    static class MobileWebConfig {
+        @Bean JdbcTemplate ledgerJdbc() {
+            var jdbc = mock(JdbcTemplate.class);
+            when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(OWNER), eq(TOKEN))).thenReturn(true);
+            return jdbc;
+        }
+
+        @Bean PassportController passport(Environment environment) {
+            return new PassportController(PassportController.configuration(environment), new TestClock(),
+                    (bank, item, client, secret, check) -> snapshot(List.of()), mock(PassportImportHistory.class));
+        }
     }
 }
