@@ -96,6 +96,20 @@ class PackageWindowsTest(unittest.TestCase):
         self.assertIn('Abrir-Celular.cmd', package.LOCAL_FILES)
         self.assertIn('ClaraTailnet.ps1', package.LOCAL_FILES)
 
+    def test_mobile_readiness_is_packaged_as_a_separate_shortcut(self):
+        launcher, script = 'Verificar-Celular.cmd', 'ClaraMobileReadiness.ps1'
+        local = Path(__file__).resolve().parent
+        for name in (launcher, script):
+            self.assertIn(name, package.LOCAL_FILES)
+            self.assertNotIn(name, package.PREVIEW_FILES + package.ANDROID_FILES)
+            self.assertTrue((local / name).is_file())
+        content = (local / launcher).read_text(encoding='ascii')
+        self.assertIn(f'%~dp0{script}', content)
+        self.assertIn('-NonInteractive', content)
+        self.assertNotIn('%*', content)
+        self.assertNotIn('-ExecutionPolicy', content)
+        self.assertIn(launcher, (local / '00-Comece-aqui.html').read_text(encoding='utf-8'))
+
     def test_combined_launcher_is_explicit_and_excluded_from_preview_and_usb(self):
         name = 'Abrir-Bancos-Celular.cmd'
         self.assertIn(name, package.LOCAL_FILES)
