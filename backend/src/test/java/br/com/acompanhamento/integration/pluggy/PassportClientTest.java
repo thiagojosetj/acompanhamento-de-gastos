@@ -27,6 +27,8 @@ import java.util.function.LongSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PassportClientTest {
     private static final UUID ITEM = UUID.fromString("11111111-1111-4111-8111-111111111111");
@@ -35,6 +37,7 @@ class PassportClientTest {
     private static final UUID CONSENT = UUID.fromString("44444444-4444-4444-8444-444444444444");
     private static final Instant NOW = Instant.parse("2026-12-22T15:00:00Z");
     private static final String WINDOW = "&dateFrom=2026-11-23&dateTo=2026-12-22";
+    private static final List<String> METADATA_REQUESTS = List.of("/auth", "/items/" + ITEM, "/consents?itemId=" + ITEM);
     private final ObjectMapper mapper = new ObjectMapper();
     private final List<String> requests = new ArrayList<>();
     private HttpServer server;
@@ -82,6 +85,100 @@ class PassportClientTest {
 
     @AfterEach
     void close() { server.stop(0); }
+
+    @ParameterizedTest
+    @CsvSource({"btg,675,BOTH", "rico,605,CARD", "xp,602,ACCOUNT"})
+    void checksOnlyProviderMetadataAndReturnsTheAuthorizedProductScope(String bank, int connector, PassportClient.Access expected)
+            throws IOException {
+        ((ObjectNode) item.get("connector")).put("id", connector);
+        if (expected == PassportClient.Access.CARD) item.putArray("products").add("TRANSACTIONS").add("CREDIT_CARDS");
+        if (expected == PassportClient.Access.ACCOUNT) consent.putArray("products").add("TRANSACTIONS").add("ACCOUNTS");
+
+        assertEquals(expected, client().checkAccess(bank, ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(METADATA_REQUESTS, requests);
+        assertTrue(headersCorrect);
+        assertEquals(mapper.createObjectNode().put("clientId", "synthetic-id").put("clientSecret", "synthetic-secret"),
+                mapper.readTree(authBody));
+    }
+
+    @Test
+    void metadataCheckRejectsUnsupportedSourcesAndNonSyntheticLoopbackCredentialsWithoutTraffic() {
+        var client = client();
+        assertEquals(PassportClient.Access.UNAVAILABLE, client.checkAccess("other", ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(PassportClient.Access.UNAVAILABLE, client.checkAccess("btg", null, "synthetic-id", "synthetic-secret"));
+        assertEquals(PassportClient.Access.UNAVAILABLE, client.checkAccess("btg", ITEM, "synthetic-id", " "));
+        assertEquals(PassportClient.Access.UNAVAILABLE, client.checkAccess("btg", ITEM, "synthetic-id", "not-the-fixture"));
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void metadataCheckRequiresTheExpectedOpenFinanceItemAndActiveConsent() {
+        var client = client();
+        assertMetadataResult(client, "rico", PassportClient.Access.CONNECTION, 2);
+        var connector = (ObjectNode) item.get("connector");
+        connector.put("isSandbox", true);
+        assertMetadataResult(client, "btg", PassportClient.Access.CONNECTION, 2);
+        connector.put("isSandbox", false).put("isOpenFinance", false);
+        assertMetadataResult(client, "btg", PassportClient.Access.CONNECTION, 2);
+        connector.put("isOpenFinance", true);
+        item.put("consentExpiresAt", NOW.toString());
+        assertMetadataResult(client, "btg", PassportClient.Access.CONSENT, 2);
+        item.putNull("consentExpiresAt");
+        consent.put("expiresAt", NOW.toString());
+        assertMetadataResult(client, "btg", PassportClient.Access.CONSENT, 3);
+        consent.putNull("expiresAt").put("revokedAt", NOW.toString());
+        assertMetadataResult(client, "btg", PassportClient.Access.CONSENT, 3);
+        consent.putNull("revokedAt").putArray("openFinancePermissionsGranted").add("ACCOUNTS_ALL").add("CREDIT_CARDS_LIST");
+        assertMetadataResult(client, "btg", PassportClient.Access.CONSENT, 3);
+    }
+
+    @Test
+    void metadataCheckReturnsGenericStateForMalformedProviderDataAndExplicitAdviceForRecognizedHttpFailures() {
+        var client = client();
+        consent.put("itemId", BANK.toString());
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 3);
+        consent.put("itemId", ITEM.toString());
+        consent.put("expiresAt", "invalid-date");
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 3);
+        consent.putNull("expiresAt");
+        providerErrorPath = "/items/" + ITEM;
+        providerStatus = 404;
+        assertMetadataResult(client, "btg", PassportClient.Access.CONNECTION, 2);
+        providerStatus = 429;
+        assertMetadataResult(client, "btg", PassportClient.Access.TRY_LATER, 2);
+        providerErrorPath = "/consents?itemId=" + ITEM;
+        providerStatus = 503;
+        assertMetadataResult(client, "btg", PassportClient.Access.TRY_LATER, 3);
+        providerErrorPath = "/auth";
+        providerStatus = 401;
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 1);
+    }
+
+    @Test
+    void metadataCheckDoesNotFollowRedirectsOrReturnDataFromOversizedResponses() {
+        var client = client();
+        badRedirect = true;
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 1);
+        badRedirect = false;
+        oversized = true;
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 1);
+    }
+
+    @Test
+    void metadataCheckSharesTheSourceTimeBudgetAndStartsANewBudgetOnRetry() {
+        var elapsed = new AtomicLong();
+        var client = client(elapsed::get);
+        beforeResponse = () -> elapsed.addAndGet(Duration.ofSeconds(9).toNanos());
+        assertMetadataResult(client, "btg", PassportClient.Access.UNAVAILABLE, 3);
+        beforeResponse = () -> { };
+        assertMetadataResult(client, "btg", PassportClient.Access.BOTH, 3);
+    }
+
+    private void assertMetadataResult(PassportClient client, String bank, PassportClient.Access expected, int requestCount) {
+        assertEquals(expected, client.checkAccess(bank, ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(METADATA_REQUESTS.subList(0, requestCount), requests);
+        reset();
+    }
 
     @Test
     void readsConsentedAccountsAndNormalizesDirectionsForBothAccountTypes() {
