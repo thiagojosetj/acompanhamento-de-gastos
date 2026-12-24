@@ -51,14 +51,14 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 <section class="lead">
 <div class="label">Primeiros passos</div>
 <h1>Seu primeiro mês na Clara</h1>
-<p>Extraia o ZIP inteiro e abra a pasta <strong>Clara</strong>. Você precisa do JDK 21 e de um navegador. O banco de testes já vem no pacote. Use apenas dados fictícios.</p>
+<p>Extraia o ZIP inteiro e abra a pasta <strong>Clara</strong>. Você precisa do JDK 21 e de um navegador. Para experimentar, use apenas dados fictícios na prévia.</p>
 </section>
 <div class="grid">
 <section class="card primary">
 <h2>Quero guardar meus lançamentos</h2>
 <p>Na primeira vez, dê dois cliques em <code>Criar-Diario.cmd</code>. Para voltar depois, use <code>Abrir-Diario.cmd</code>.</p>
 <p>Os dados ficam neste perfil do Windows. O endereço do diário é <strong>127.0.0.1:18181</strong>. O comando precisa continuar aberto enquanto você usa o aplicativo.</p>
-<p>Para testar no celular, encerre a sessão do PC e use <code>Abrir-Celular.cmd</code> somente depois de instalar e conectar o Tailscale oficial nos dois aparelhos, revisar as permissões da rede privada e habilitar MagicDNS e HTTPS. Confirme o aviso de privacidade na janela e use apenas a URL HTTPS verificada que ela apresentar. Pressione Enter para encerrar.</p>
+<p>Para abrir o mesmo diário no celular, encerre a sessão do PC e use <code>Abrir-Celular.cmd</code> somente depois de instalar e conectar o Tailscale oficial nos dois aparelhos, revisar as permissões da rede privada e habilitar MagicDNS e HTTPS. Confirme o aviso de privacidade na janela e use apenas a URL HTTPS verificada que ela apresentar. Pressione Enter para encerrar. Para também consultar os bancos no celular, siga o roteiro de <strong>Consulta pessoal pelo celular</strong> neste guia.</p>
 </section>
 <section class="card">
 <h2>Quero experimentar</h2>
@@ -146,13 +146,23 @@ footer{padding-top:18px;border-top:1px solid #d4dfd5;flex-wrap:wrap}
 <li>Escolha os tipos, prepare o lote e confira a prévia antes de confirmar a importação. Verifique compras registradas por arquivo ou manualmente e movimentos repetidos após uma reconexão. Nenhum lançamento é gravado automaticamente.</li>
 <li>Quando terminar as revisões, saia e pressione Enter na janela do iniciador para fechar a aplicação. A expiração da autorização de consulta não fecha o diário. Para retirar o acesso externo ou renovar uma autorização, use o próprio Pluggy Passport e, quando solicitado, a instituição financeira. Fechar a Clara não revoga o consentimento externo.</li>
 </ol>
-<p>As contas e cartões acessíveis dependem das conexões autorizadas, da cobertura do provedor e da validade do consentimento. O modo é exclusivo do diário persistente neste PC; não o use com o acesso remoto, o celular ou a prévia sandbox.</p>
+<p>As contas e cartões acessíveis dependem das conexões autorizadas, da cobertura do provedor e da validade do consentimento. <code>Abrir-Bancos.cmd</code> é o modo de consulta neste PC. As consultas no celular usam o iniciador específico abaixo.</p>
+<h2>Consulta pessoal pelo celular</h2>
+<p><strong>Este modo usa o mesmo diário persistente do PC e permite consultar os bancos pelo celular.</strong> Antes de usar dados reais, teste a recuperação e o acesso privado com dados fictícios. O computador precisa permanecer ligado.</p>
+<ol>
+<li>Instale e conecte o Tailscale oficial no PC e no celular. Revise pessoalmente as permissões da tailnet e mantenha acesso somente para aparelhos autorizados. Habilite MagicDNS e HTTPS. Os nomes certificados da máquina e da tailnet podem aparecer em registros públicos de certificados. Use apenas Tailscale Serve privado.</li>
+<li>Encerre qualquer outra sessão e abra <code>Abrir-Bancos-Celular.cmd</code> no Windows. Confirme separadamente o acesso privado ao diário e a leitura bancária, digitando <strong>SIM</strong> nos dois avisos. Após as verificações do Tailscale, informe a seleção e as credenciais do Passport na própria janela do PC, conforme os passos anteriores.</li>
+<li>Use somente a URL HTTPS apresentada após a verificação. Entre no celular com o usuário e a senha exibidos no PC. Abra <strong>Bancos conectados</strong> e revise os movimentos antes de qualquer importação.</li>
+<li>A leitura ocorre após o login e periodicamente enquanto o painel está visível e autorizado. Após duas horas, as consultas bancárias param e o diário permanece acessível até o encerramento. A sessão de login expira após 30 minutos de inatividade. Para voltar a consultar depois da expiração da autorização bancária, feche a sessão e abra novamente o iniciador de bancos.</li>
+<li>Saia da Clara e pressione <strong>Enter</strong> no iniciador do Windows para parar o acesso privado e fechar o diário. Se alguma verificação de acesso falhar, a sessão é encerrada. A revogação da autorização externa deve ser feita no próprio Passport.</li>
+</ol>
+<p><code>Abrir-Celular.cmd</code> continua abrindo o diário pelo celular sem consultas bancárias. <code>Abrir-Bancos.cmd</code> continua restrito a consultas no PC. Os dois modos e o iniciador combinado abrem o mesmo diário persistente, inclusive os lançamentos reais já gravados. Para exercícios isolados, abra a prévia descartável.</p>
 <h2>Guarde uma cópia do diário persistente</h2>
 <p>Com a Clara fechada, abra <code>Salvar-Copia.cmd</code>. Defina uma frase secreta exclusiva com pelo menos 12 caracteres e guarde-a separadamente. Sem ela, a cópia não pode ser recuperada. Os arquivos ficam em <code>%LOCALAPPDATA%\ClaraDiario-v1\copias</code>.</p>
 <p>Para conferir uma cópia que você mesmo criou, use <code>Restaurar-Copia.cmd</code>. Selecione o arquivo e informe a frase secreta. Abra <code>Abrir-Recuperado.cmd</code> para conferir os valores. A recuperação exige uma pasta nova e mantém o diário original intacto.</p>
 <p>O banco local fica no disco do computador. A cópia protegida por senha é manual. Antes de usar dados reais, valide a recuperação no ambiente de uso e proteja o dispositivo. Não envie arquivos ou senhas pelo chat ou pelo GitHub.</p>
 </section>
-<footer><span>Clara · Uso local com dados fictícios</span><span>Windows 64 bits · JDK 21 · PostgreSQL 17</span></footer>
+<footer><span>Clara · Diário pessoal</span><span>Windows 64 bits · JDK 21 · PostgreSQL 17</span></footer>
 </main>
 </body>
 </html>

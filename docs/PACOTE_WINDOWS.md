@@ -11,11 +11,14 @@ Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui
 | Começar vazio e apagar os testes ao encerrar | `Abrir-Clara.cmd` |
 | Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
 | Voltar ao diário persistente | `Abrir-Diario.cmd` |
+| Consultar os bancos no PC | `Abrir-Bancos.cmd` |
+| Abrir o diário no celular sem consultar os bancos | `Abrir-Celular.cmd` |
+| Abrir o diário e consultar os bancos no celular | `Abrir-Bancos-Celular.cmd` |
 | Salvar uma cópia protegida por senha | `Salvar-Copia.cmd` |
 | Recuperar uma cópia em outro banco | `Restaurar-Copia.cmd` |
 | Conferir a recuperação separadamente | `Abrir-Recuperado.cmd` |
 
-Use apenas dados fictícios. Em cada sessão, o comando exibe uma nova senha para o acesso local. Ao terminar, aguarde as confirmações no painel, saia e pressione Enter na janela do iniciador. Consulte os passos da [prévia descartável](../scripts/preview/LEIA-ME.md) e do [diário persistente](../scripts/local/LEIA-ME.md) antes de testar a recuperação. A cópia não é automática e os arquivos do banco local não recebem criptografia própria.
+Use apenas dados fictícios ao testar. Os iniciadores do diário persistente compartilham os registros do mesmo perfil, inclusive os dados pessoais já gravados. Em cada sessão, o comando exibe uma nova senha de acesso. Ao terminar, aguarde as confirmações no painel, saia e pressione Enter na janela do iniciador. Antes de ativar consultas bancárias pelo celular, confira os requisitos de HTTPS privado e as duas autorizações na janela do PC. A expiração bancária não encerra o diário. Consulte os passos da [prévia descartável](../scripts/preview/LEIA-ME.md), do [diário persistente](../scripts/local/LEIA-ME.md) e do [acesso privado](ACESSO_REMOTO.md). A cópia não é automática e os arquivos do banco local não recebem criptografia própria.
 
 ## Montar a partir dos fontes
 

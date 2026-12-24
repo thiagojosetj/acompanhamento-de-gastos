@@ -76,7 +76,7 @@ class ClaraLocal {
     private Process database, application;
     private RemoteSession remote;
     private final Map<String, String> passportEnv = new HashMap<>();
-    private boolean passportMode;
+    private Mode mode;
     private boolean closing;
     private boolean failed;
 
@@ -99,39 +99,20 @@ class ClaraLocal {
         boolean noBrowser = args.length == 2 && args[1].equals("--no-browser");
         diagnostics = noBrowser;
         enterStage("pacote", "validacao do pacote");
-        check((args.length == 1 || noBrowser)
-                && List.of("create", "open", "backup", "restore", "recovered", "mobile", "banks").contains(args[0]));
+        mode = Mode.parse(args);
         check(System.getProperty("os.name").startsWith("Windows") && Runtime.version().feature() == 21);
         boolean backup = args[0].equals("backup");
         boolean restore = args[0].equals("restore");
         boolean create = args[0].equals("create") || restore;
         boolean recovered = args[0].equals("recovered") || restore;
-        boolean mobile = args[0].equals("mobile");
-        passportMode = args[0].equals("banks");
-        if (passportMode) {
-            enterStage("consentimento", "confirmacao da leitura bancaria pessoal");
-            check(!noBrowser && System.console() != null);
-            System.out.println("BANCOS | Somente as suas conexoes pessoais autorizadas no Pluggy Passport.");
-            System.out.println("Este modo abre o diario persistente neste PC, sem acesso remoto.");
-            System.out.println("A leitura ocorre no login e a cada 60 minutos enquanto o painel estiver aberto, por ate 2 horas.");
-            System.out.println("Os movimentos ficam para sua revisao. Nenhum lancamento e criado automaticamente.");
-            System.out.println("O Client ID e o Client Secret podem permitir acesso amplo as conexoes selecionadas na aplicacao.");
-            System.out.println("Autorize apenas as suas conexoes no Passport. Revogue o acesso no Passport quando quiser.");
-            System.out.println("Fechar esta sessao encerra a leitura local, mas nao revoga a autorizacao externa.");
-            check("SIM".equals(System.console().readLine("Autoriza a leitura nesta sessao? Digite SIM: ")));
+        if (mode.mobile || mode.banks) {
+            enterStage("consentimento", "confirmacao da sessao pessoal");
+            check(System.console() != null);
+            confirmMode(mode, System.console()::readLine, System.out);
         }
-        if (mobile) {
-            enterStage("consentimento", "confirmacao do acesso privado");
-            check(!noBrowser && System.console() != null);
-            System.out.println("ACESSO PRIVADO PELO CELULAR | Somente dados ficticios.");
-            System.out.println("Instale e conecte o Tailscale oficial nos dois aparelhos e revise as permissoes da tailnet.");
-            System.out.println("MagicDNS e HTTPS precisam estar habilitados. Nomes da maquina e da tailnet podem aparecer em registros publicos de certificados.");
-            System.out.println("O acesso fica ativo enquanto esta janela estiver aberta. O login da Clara continua obrigatorio.");
-            check("SIM".equals(System.console().readLine("Concorda e autoriza iniciar o acesso privado? Digite SIM: ")));
-        }
-        System.out.println(passportMode ? "CLARA | DIARIO LOCAL COM LEITURA BANCARIA PESSOAL" : "CLARA | DIARIO LOCAL PARA TESTES");
-        System.out.println(passportMode ? "Os dados persistem neste perfil do Windows. Revise os movimentos antes de importar."
-                : "Os dados persistem neste perfil do Windows. Use somente dados ficticios.");
+        System.out.println(mode.banks ? "CLARA | DIARIO COM LEITURA BANCARIA PESSOAL" : "CLARA | DIARIO PERSISTENTE");
+        System.out.println(mode.banks ? "Os dados persistem neste perfil do Windows. Revise os movimentos antes de importar."
+                : "Os dados persistem neste perfil do Windows. Para testar, use dados ficticios.");
         if (recovered) System.out.println("COPIA RECUPERADA | O diario principal permanece separado.");
         if (!backup && !restore) System.out.println("Para encerrar, pressione Enter quando o endereco aparecer.");
         var root = Path.of("").toRealPath();
@@ -157,7 +138,7 @@ class ClaraLocal {
         }
         if (backup) required(bin, "pg_dump.exe");
         if (restore) required(bin, "pg_restore.exe");
-        if (mobile) {
+        if (mode.mobile) {
             enterStage("tailscale", "conferencia do Tailscale oficial");
             remote = new RemoteSession(root);
         }
@@ -226,7 +207,7 @@ class ClaraLocal {
                 && Files.size(required(data, "global/pg_control")) > 0);
         enterStage("permissoes", "conferencia das permissoes da pasta privada");
         check("OK".equals(windows(CHECK_FOLDER, "")));
-        if (passportMode) {
+        if (mode.banks) {
             enterStage("selecao-bancos", "selecao das conexoes desta sessao");
             var store = new PassportSelection(home,
                     value -> windows(selectionScript(true), value),
@@ -234,6 +215,7 @@ class ClaraLocal {
             var console = System.console();
             passportEnv.putAll(choosePassport(store, console::readLine, console::readPassword, System.out));
         }
+        if (mode == Mode.BANKS_MOBILE) remote.confirmPrepared();
         // Let PostgreSQL check its own lock and recover after an unclean shutdown.
         int port;
         try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
@@ -283,11 +265,12 @@ class ClaraLocal {
         String password = token(18);
         var env = new HashMap<>(Map.of("DB_URL", jdbc + "clara", "DB_USERNAME", "clara_app", "DB_PASSWORD", dbPassword,
                 "APP_USERNAME", USER, "APP_PASSWORD", password));
-        if (passportMode) env.putAll(passportEnv);
+        if (mode.banks) env.putAll(passportEnv);
+        if (mode == Mode.BANKS_MOBILE) env.putAll(mode.mobilePassportEnvironment(remote.approvedHost));
         var appReady = new CompletableFuture<Void>();
         var appCommand = new java.util.ArrayList<>(List.of(javaExe.toString(), "-Xmx384m", "-XX:-UsePerfData", "-jar", jar.toString(),
                 "--server.address=127.0.0.1", "--server.port=18181", "--spring.config.location=classpath:/application.properties"));
-        if (remote != null) appCommand.add("--spring.profiles.active=remote");
+        appCommand.addAll(mode.remoteArguments());
         synchronized (this) {
             check(!closing && database.isAlive());
             try {
@@ -305,7 +288,11 @@ class ClaraLocal {
         System.out.println("Usuario : " + USER);
         System.out.println("Senha   : " + password);
         System.out.println("Senha valida somente nesta abertura. Pressione Enter aqui para encerrar e manter o diario.");
-        if (passportMode) System.out.println("A autorizacao bancaria local vence em 2 horas. Feche apos concluir suas revisoes.");
+        if (mode.banks) System.out.println("A autorizacao bancaria local vence em 2 horas. Feche apos concluir suas revisoes.");
+        if (mode == Mode.BANKS_MOBILE) {
+            System.out.println("A consulta expira mesmo se o diario continuar aberto. O login expira apos 30 minutos de inatividade.");
+            System.out.println("Pressione Enter para encerrar tambem o acesso privado pelo celular.");
+        }
         if (remote == null && !noBrowser && Desktop.isDesktopSupported()) {
             try {
                 Desktop.getDesktop().browse(URI.create(ADDRESS));
@@ -326,6 +313,73 @@ class ClaraLocal {
         if (remote == null) CompletableFuture.anyOf(end, application.onExit(), database.onExit()).get();
         else CompletableFuture.anyOf(end, application.onExit(), database.onExit(), remote.serve.onExit(), remote.monitor).get();
         check(end.isDone());
+    }
+
+    enum Mode {
+        CREATE("create", false, false), OPEN("open", false, false),
+        BACKUP("backup", false, false), RESTORE("restore", false, false),
+        RECOVERED("recovered", false, false), MOBILE("mobile", true, false),
+        BANKS("banks", false, true), BANKS_MOBILE("banks-mobile", true, true);
+
+        final String argument;
+        final boolean mobile;
+        final boolean banks;
+
+        Mode(String argument, boolean mobile, boolean banks) {
+            this.argument = argument;
+            this.mobile = mobile;
+            this.banks = banks;
+        }
+
+        static Mode parse(String[] args) {
+            boolean noBrowser = args.length == 2 && args[1].equals("--no-browser");
+            check(args.length == 1 || noBrowser);
+            for (Mode candidate : values()) {
+                if (candidate.argument.equals(args[0])) {
+                    check(!noBrowser || (!candidate.mobile && !candidate.banks));
+                    return candidate;
+                }
+            }
+            throw new IllegalStateException();
+        }
+
+        List<String> remoteArguments() {
+            if (this == BANKS_MOBILE) return List.of("--spring.profiles.active=remote,passport-mobile",
+                    "--server.forward-headers-strategy=none", "--server.servlet.session.cookie.secure=true");
+            if (mobile) return List.of("--spring.profiles.active=remote");
+            if (banks) return List.of("--server.forward-headers-strategy=none");
+            return List.of();
+        }
+
+        Map<String, String> mobilePassportEnvironment(String host) {
+            if (this != BANKS_MOBILE) return Map.of();
+            check(host != null && validPrivateHost(host));
+            return Map.of("CLARA_PASSPORT_MOBILE_ENABLED", "true", "CLARA_PASSPORT_MOBILE_HOST", host);
+        }
+    }
+
+    static void confirmMode(Mode mode, java.util.function.Function<String, String> read, java.io.PrintStream output) {
+        if (mode.mobile) {
+            output.println("ACESSO PRIVADO PELO CELULAR | Este e o mesmo diario persistente do PC, inclusive seus dados reais.");
+            output.println("Instale e conecte o Tailscale oficial nos dois aparelhos e revise as permissoes da tailnet.");
+            output.println("Dispositivos autorizados pela tailnet podem acessar a pagina de login. Restrinja a rede aos aparelhos autorizados.");
+            output.println("MagicDNS e HTTPS precisam estar habilitados. Nomes da maquina e da tailnet podem aparecer em registros publicos de certificados.");
+            output.println("O acesso fica ativo enquanto esta janela estiver aberta. O login da Clara continua obrigatorio.");
+            output.println(mode.banks ? "Esta opcao tambem exige sua autorizacao separada para consultas ao Passport."
+                    : "Nesta opcao nao ha consultas ao Passport.");
+            check("SIM".equals(read.apply("Autoriza o acesso privado ao diario persistente nesta sessao? Digite SIM: ")));
+        }
+        if (mode.banks) {
+            output.println("BANCOS | Somente as suas conexoes pessoais autorizadas no Pluggy Passport.");
+            output.println(mode.mobile ? "O resultado das consultas podera ser visto no diario por HTTPS pela tailnet."
+                    : "Este modo abre o diario persistente neste PC, sem acesso remoto.");
+            output.println("A leitura ocorre no login e a cada 60 minutos enquanto o painel estiver aberto, por ate 2 horas.");
+            output.println("Os movimentos ficam para sua revisao. Nenhum lancamento e criado automaticamente.");
+            output.println("O Client ID e o Client Secret podem permitir acesso amplo as conexoes selecionadas na aplicacao.");
+            output.println("Autorize apenas as suas conexoes no Passport. Revogue o acesso no Passport quando quiser.");
+            output.println("Fechar esta sessao encerra a leitura local, mas nao revoga a autorizacao externa.");
+            check("SIM".equals(read.apply("Autoriza a leitura bancaria nesta sessao? Digite SIM: ")));
+        }
     }
 
     private static final List<String> BANKS = List.of("BTG", "RICO", "XP");
@@ -500,6 +554,11 @@ class ClaraLocal {
                     [Console]::Write('OK')
                     """, cli.toString())));
             approvedHost = emptyTailnet();
+            check(validPrivateHost(approvedHost));
+        }
+
+        void confirmPrepared() throws Exception {
+            check(validPrivateHost(approvedHost) && approvedHost.equals(emptyTailnet()));
         }
 
         private String emptyTailnet() throws Exception {
@@ -530,14 +589,9 @@ class ClaraLocal {
 
         String startServe() throws Exception {
             enterStage("serve", "conferencia do aplicativo e inicio do Serve privado");
-            check("OK".equals(rules("""
-                    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 18181)
-                    Require-Private ($listeners.Count -eq 1 -and $listeners[0].LocalAddress -ceq '127.0.0.1' -and
-                        $listeners[0].OwningProcess -eq [long](Value 0))
-                    [Console]::Write('OK')
-                    """, Long.toString(application.pid()))));
+            verifyListener();
             verifyRemoteHttp(ADDRESS);
-            check(approvedHost.equals(emptyTailnet()) && validPrivateHost(approvedHost));
+            confirmPrepared();
             synchronized (ClaraLocal.this) {
                 check(!closing && application.isAlive() && ownsDatabase());
                 serve = builder(List.of(cli.toString(), "serve", "--https=443", "http://127.0.0.1:18181"), Map.of())
@@ -553,6 +607,7 @@ class ClaraLocal {
                 verifyServe(config);
                 try {
                     verifyRemoteHttp(address);
+                    if (mode == Mode.BANKS_MOBILE) verifyListener();
                     check(serve.isAlive() && application.isAlive());
                     Thread.startVirtualThread(this::monitorServe);
                     return address;
@@ -562,6 +617,15 @@ class ClaraLocal {
                 }
             }
             throw new IllegalStateException();
+        }
+
+        private void verifyListener() throws Exception {
+            check("OK".equals(rules("""
+                    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 18181)
+                    Require-Private ($listeners.Count -eq 1 -and $listeners[0].LocalAddress -ceq '127.0.0.1' -and
+                        $listeners[0].OwningProcess -eq [long](Value 0))
+                    [Console]::Write('OK')
+                    """, Long.toString(application.pid()))));
         }
 
         private void verifyServe(String config) throws Exception {
@@ -582,6 +646,10 @@ class ClaraLocal {
                     Thread.sleep(5000);
                     if (!serve.isAlive() || !application.isAlive()) break;
                     verifyServe(tail("serve", "status", "--json"));
+                    if (mode == Mode.BANKS_MOBILE) {
+                        check(ownsDatabase());
+                        verifyListener();
+                    }
                 }
                 monitor.complete(null);
             } catch (Exception error) {

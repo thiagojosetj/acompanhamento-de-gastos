@@ -48,7 +48,8 @@ final class ClaraPassportTest {
         var inherited = new HashMap<>(Map.of("SystemRoot", "synthetic", "PATH", "untrusted",
                 "CLARA_PASSPORT_CLIENT_ID", "inherited", "clara_passport_client_secret", "inherited",
                 "CLARA_PASSPORT_ENABLED", "true", "CLARA_PASSPORT_BTG", BTG,
-                "CLARA_SANDBOX_ENABLED", "true", "SPRING_PROFILES_ACTIVE", "remote"));
+                "CLARA_SANDBOX_ENABLED", "true", "SPRING_PROFILES_ACTIVE", "remote",
+                "CLARA_PASSPORT_MOBILE_ENABLED", "true", "CLARA_PASSPORT_MOBILE_HOST", "machine.example.ts.net"));
         ClaraLocal.restrictInheritedEnvironment(inherited);
         check(inherited.equals(Map.of("SystemRoot", "synthetic")));
         selectionChecks();
