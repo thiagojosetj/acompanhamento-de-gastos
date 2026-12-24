@@ -511,7 +511,7 @@
           </section>
           <section class="categories-panel passport-panel" aria-labelledby="passport-heading" hidden id="passport-panel">
             <h2 id="passport-heading" tabindex="-1">Bancos conectados</h2>
-            <p>A Clara consulta os últimos 30 dias em reais ao entrar e a cada hora com a página visível e a sessão ativa. O período independe do mês selecionado.</p>
+            <p>A Clara consulta os últimos 30 dias em reais ao entrar e a cada hora enquanto esta página estiver visível, com login e autorização válidos. A sessão pode expirar após 30 minutos de inatividade. O período independe do mês selecionado.</p>
             <p>Confira a atualização de cada conexão antes de revisar. Para cancelar o compartilhamento no banco, use o Passport ou o aplicativo da instituição.</p>
             <div class="entry-form">
               <button id="passport-status" type="button" class="text-button">Verificar conexão</button>
@@ -519,6 +519,12 @@
               <button id="passport-revoke" type="button" class="text-button">Encerrar conexão local</button>
             </div>
             <p id="passport-message" role="status" class="message"></p>
+            <dl id="passport-agenda" class="passport-agenda" hidden>
+              <div><dt>Última tentativa de leitura</dt><dd id="passport-last-attempt"></dd></div>
+              <div><dt>Última consulta concluída</dt><dd id="passport-last-check"></dd></div>
+              <div><dt>Próxima tentativa</dt><dd id="passport-next-attempt"></dd></div>
+              <div><dt>Limite da autorização local</dt><dd id="passport-grant-deadline"></dd></div>
+            </dl>
             <div id="passport-results"></div>
           </section>
           <section class="categories-panel sandbox-panel" aria-labelledby="sandbox-heading">
