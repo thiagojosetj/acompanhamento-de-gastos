@@ -214,13 +214,17 @@ class PassportControllerTest {
         assertNull(report.sources().getFirst().updatedAt());
         assertNull(report.sources().getFirst().from());
         assertNull(report.sources().getFirst().to());
+        assertNull(report.sources().getFirst().nextStep());
         assertEquals("OK", report.sources().getLast().state());
+        assertNull(report.sources().getLast().nextStep());
         assertEquals(START.minusSeconds(3600).toString(), report.sources().getLast().updatedAt());
         assertEquals("2026-01-31", report.sources().getLast().from());
         assertEquals("2026-03-01", report.sources().getLast().to());
         assertEquals(2, report.sources().getLast().accounts().getFirst().pending());
         var mapper = new ObjectMapper();
         var json = mapper.readTree(mapper.writeValueAsString(report)).get("sources");
+        assertTrue(json.get(0).has("nextStep") && json.get(0).get("nextStep").isNull());
+        assertTrue(json.get(1).has("nextStep") && json.get(1).get("nextStep").isNull());
         for (String field : List.of("updatedAt", "from", "to")) {
             assertTrue(json.get(0).has(field) && json.get(0).get(field).isNull());
             assertTrue(json.get(1).get(field).isTextual());
@@ -231,6 +235,30 @@ class PassportControllerTest {
         clock.now = START.plusSeconds(60);
         controller.read(USER, request());
         assertEquals(4, calls.get());
+    }
+
+    @Test
+    void reportsClosedAdviceWithoutLiteralErrorAndContinuesToOtherSources() throws Exception {
+        var mapper = new ObjectMapper();
+        for (var step : PassportClient.NextStep.values()) {
+            var controller = controller((bank, item, client, secret, check) -> {
+                if ("btg".equals(bank)) throw new PassportClient.ReadFailure("private-synthetic-reason", step);
+                return snapshot(List.of(new PassportClient.Account("synthetic-account", false, List.of(), 0)));
+            });
+            var report = controller.read(USER, request).getBody();
+            String encoded = mapper.writeValueAsString(report);
+            assertFalse(encoded.contains("private-synthetic-reason"));
+            var sources = mapper.readTree(encoded).get("sources");
+            assertEquals("UNAVAILABLE", sources.get(0).get("state").textValue());
+            assertEquals(step.name(), sources.get(0).get("nextStep").textValue());
+            assertTrue(sources.get(0).get("accounts").isEmpty());
+            assertTrue(sources.get(0).get("updatedAt").isNull());
+            assertTrue(sources.get(0).get("from").isNull());
+            assertTrue(sources.get(0).get("to").isNull());
+            assertEquals("OK", sources.get(1).get("state").textValue());
+            assertTrue(sources.get(1).get("nextStep").isNull());
+            assertEquals(1, sources.get(1).get("accounts").size());
+        }
     }
 
     @Test

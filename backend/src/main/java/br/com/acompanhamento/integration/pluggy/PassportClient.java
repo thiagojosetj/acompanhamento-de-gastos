@@ -113,15 +113,26 @@ public final class PassportClient {
     private Authorization authorization(String bank, UUID itemId, String apiKey, Budget budget) throws IOException, InterruptedException {
         JsonNode item = request("/items/" + itemId, apiKey, null, budget);
         JsonNode connector = item.path("connector");
-        if (!itemId.equals(uuid(item, "id")) || integer(connector, "id") != CONNECTORS.get(bank)
-                || !connector.path("isOpenFinance").isBoolean() || !connector.path("isOpenFinance").booleanValue()
-                || !connector.path("isSandbox").isBoolean() || connector.path("isSandbox").booleanValue()
-                || !"UPDATED".equals(text(item, "status")) || !"SUCCESS".equals(text(item, "executionStatus"))) {
-            throw failure("Item unavailable");
+        if (!itemId.equals(uuid(item, "id")) || !connector.path("isOpenFinance").isBoolean()
+                || !connector.path("isSandbox").isBoolean()) {
+            throw failure("Invalid item");
+        }
+        int connectorId = integer(connector, "id");
+        String status = text(item, "status"), executionStatus = text(item, "executionStatus");
+        if (connectorId != CONNECTORS.get(bank) || !connector.path("isOpenFinance").booleanValue()
+                || connector.path("isSandbox").booleanValue()) {
+            throw failure("Item unavailable", NextStep.CONNECTION);
+        }
+        if ("LOGIN_ERROR".equals(status) && "USER_AUTHORIZATION_EXPIRED".equals(executionStatus)) {
+            throw failure("Consent expired", NextStep.CONSENT);
+        }
+        if (!"UPDATED".equals(status) || !"SUCCESS".equals(executionStatus)) {
+            throw failure("Item unavailable", NextStep.CONNECTION);
         }
         JsonNode pending = item.get("hasResourcesPendingAuthorization");
-        if (pending != null && !pending.isNull() && (!pending.isBoolean() || pending.booleanValue())) {
-            throw failure("Resource authorization incomplete");
+        if (pending != null && !pending.isNull()) {
+            if (!pending.isBoolean()) throw failure("Invalid resource authorization");
+            if (pending.booleanValue()) throw failure("Resource authorization incomplete", NextStep.CONSENT);
         }
         Instant updatedAt = Instant.parse(text(item, "lastUpdatedAt"));
         if (updatedAt.isAfter(clock.instant())) throw failure("Invalid item update date");
@@ -142,7 +153,7 @@ public final class PassportClient {
         requireAccountProducts(allowed);
         if (allowed.contains("ACCOUNTS") && !permitsAccounts(latest.permissions(), "ACCOUNTS")
                 || allowed.contains("CREDIT_CARDS") && !permitsAccounts(latest.permissions(), "CREDIT_CARDS")) {
-            throw failure("Consent permissions unavailable");
+            throw failure("Consent permissions unavailable", NextStep.CONSENT);
         }
         return new Authorization(updatedAt, latest.id(), latest.createdAt(), itemExpiry, latest.expiresAt(),
                 itemProducts, latest.products(), latest.permissions(), Set.copyOf(allowed));
@@ -169,7 +180,7 @@ public final class PassportClient {
                     entry.hasNonNull("openFinancePermissionsGranted") ? strings(entry, "openFinancePermissionsGranted") : Set.of());
             if (latest == null || createdAt.isAfter(latest.createdAt())) latest = candidate;
         }
-        if (latest == null || latest.revokedAt() != null) throw failure("Consent unavailable");
+        if (latest == null || latest.revokedAt() != null) throw failure("Consent unavailable", NextStep.CONSENT);
         return latest;
     }
 
@@ -187,7 +198,7 @@ public final class PassportClient {
 
     private static void requireAccountProducts(Set<String> products) {
         if (!products.contains("TRANSACTIONS") || !(products.contains("ACCOUNTS") || products.contains("CREDIT_CARDS"))) {
-            throw failure("Financial products unavailable");
+            throw failure("Financial products unavailable", NextStep.CONSENT);
         }
     }
 
@@ -231,7 +242,9 @@ public final class PassportClient {
             if (card ? !"CREDIT_CARD".equals(subtype) : !Set.of("CHECKING_ACCOUNT", "SAVINGS_ACCOUNT").contains(subtype)) {
                 throw failure("Account subtype unavailable");
             }
-            if (!products.contains(card ? "CREDIT_CARDS" : "ACCOUNTS")) throw failure("Account consent unavailable");
+            if (!products.contains(card ? "CREDIT_CARDS" : "ACCOUNTS")) {
+                throw failure("Account consent unavailable", NextStep.CONSENT);
+            }
             String key = "account_" + hash("clara-passport-account-v1", bank, id.toString());
             if (!keys.add(key)) throw failure("Repeated account");
             accounts.add(transactions(bank, key, id, card, apiKey, budget, start, end));
@@ -355,7 +368,7 @@ public final class PassportClient {
             throw error;
         }
         budget.remainingNanos();
-        if (response.statusCode() != 200) throw failure("Provider request rejected");
+        if (response.statusCode() != 200) throw rejectedRequest(path, response.statusCode());
         JsonNode body = mapper.readTree(response.body());
         if (body == null || !body.isObject() || body.hasNonNull("error")) throw failure("Invalid provider response");
         budget.remainingNanos();
@@ -367,7 +380,13 @@ public final class PassportClient {
     }
 
     private void requireValid(Instant expiresAt) {
-        if (expiresAt != null && !clock.instant().isBefore(expiresAt)) throw failure("Consent expired");
+        if (expiresAt != null && !clock.instant().isBefore(expiresAt)) throw failure("Consent expired", NextStep.CONSENT);
+    }
+
+    private static ReadFailure rejectedRequest(String path, int status) {
+        if (status == 429 || status >= 500 && status < 600) return failure("Provider request rejected", NextStep.TRY_LATER);
+        if (status == 404 && path.startsWith("/items/")) return failure("Provider request rejected", NextStep.CONNECTION);
+        return failure("Provider request rejected");
     }
 
     private static Instant earliest(Instant first, Instant second) {
@@ -454,9 +473,17 @@ public final class PassportClient {
     public record Movement(String id, String date, String description, String amountMinor, String type) {
         @Override public String toString() { return "Movement[redacted]"; }
     }
-    private static final class ReadFailure extends RuntimeException {
+    public enum NextStep { CONSENT, CONNECTION, TRY_LATER }
+
+    static final class ReadFailure extends RuntimeException {
         private static final long serialVersionUID = 1L;
-        ReadFailure(String message) { super(message); }
+        private final NextStep nextStep;
+        ReadFailure(String message, NextStep nextStep) {
+            super(message);
+            this.nextStep = nextStep;
+        }
+        NextStep nextStep() { return nextStep; }
     }
-    private static ReadFailure failure(String reason) { return new ReadFailure(reason); }
+    private static ReadFailure failure(String reason) { return new ReadFailure(reason, null); }
+    private static ReadFailure failure(String reason, NextStep nextStep) { return new ReadFailure(reason, nextStep); }
 }

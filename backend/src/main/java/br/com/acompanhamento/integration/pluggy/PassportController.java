@@ -146,10 +146,11 @@ public final class PassportController {
                     var accounts = withHistory(auth.getName(), snapshot.accounts());
                     requireCurrent(session, sessionId);
                     sources.add(new Source(bank, "OK", accounts, snapshot.updatedAt().toString(),
-                            snapshot.from().toString(), snapshot.to().toString()));
-                } catch (RuntimeException ignored) {
+                            snapshot.from().toString(), snapshot.to().toString(), null));
+                } catch (RuntimeException error) {
                     requireCurrent(session, sessionId);
-                    sources.add(new Source(bank, "UNAVAILABLE", List.of(), null, null, null));
+                    PassportClient.NextStep nextStep = error instanceof PassportClient.ReadFailure failure ? failure.nextStep() : null;
+                    sources.add(new Source(bank, "UNAVAILABLE", List.of(), null, null, null, nextStep));
                 }
             }
             synchronized (this) {
@@ -282,7 +283,7 @@ public final class PassportController {
         @Override public String toString() { return "Movement[redacted]"; }
     }
     public record Source(String bank, String state, List<Account> accounts,
-            String updatedAt, String from, String to) {
+            String updatedAt, String from, String to, PassportClient.NextStep nextStep) {
         @Override public String toString() { return "Source[redacted]"; }
     }
 }

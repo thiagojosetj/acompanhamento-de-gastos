@@ -52,6 +52,8 @@ class PassportClientTest {
     private boolean partialAfter;
     private boolean badRedirect;
     private boolean oversized;
+    private String providerErrorPath = "/auth";
+    private int providerStatus = 200;
     private String authBody;
     private boolean headersCorrect = true;
     private int consentReads;
@@ -145,6 +147,67 @@ class PassportClientTest {
         var rico = fetch("rico").getFirst();
         assertFalse(btg.key().equals(rico.key()));
         assertFalse(btg.movements().getFirst().id().equals(rico.movements().getFirst().id()));
+    }
+
+    @Test
+    void classifiesOnlyExplicitAuthorizationAndConnectionProblems() {
+        var connector = (ObjectNode) item.get("connector");
+        connector.put("id", 605);
+        assertNextStep(PassportClient.NextStep.CONNECTION);
+        connector.put("id", 675).put("isSandbox", true);
+        assertNextStep(PassportClient.NextStep.CONNECTION);
+        connector.put("isSandbox", false);
+        item.put("status", "LOGIN_ERROR").put("executionStatus", "ERROR");
+        assertNextStep(PassportClient.NextStep.CONNECTION);
+        item.put("executionStatus", "USER_AUTHORIZATION_EXPIRED");
+        assertNextStep(PassportClient.NextStep.CONSENT);
+
+        item.put("status", "UPDATED").put("executionStatus", "SUCCESS").put("hasResourcesPendingAuthorization", true);
+        assertNextStep(PassportClient.NextStep.CONSENT);
+        item.put("hasResourcesPendingAuthorization", false).put("consentExpiresAt", NOW.toString());
+        assertNextStep(PassportClient.NextStep.CONSENT);
+        item.putNull("consentExpiresAt");
+        consent.put("expiresAt", NOW.toString());
+        assertNextStep(PassportClient.NextStep.CONSENT);
+        consent.putNull("expiresAt").put("revokedAt", NOW.toString());
+        assertNextStep(PassportClient.NextStep.CONSENT);
+        consent.putNull("revokedAt").remove("openFinancePermissionsGranted");
+        assertNextStep(PassportClient.NextStep.CONSENT);
+        consent.putArray("openFinancePermissionsGranted").add("ACCOUNTS_ALL").add("CREDIT_CARDS_ALL");
+        consent.putArray("products").add("INVESTMENTS");
+        assertNextStep(PassportClient.NextStep.CONSENT);
+    }
+
+    @Test
+    void leavesInvalidResponsesWithoutAdviceAndClassifiesExplicitHttpUnavailableStatuses() {
+        item.put("hasResourcesPendingAuthorization", "true");
+        assertNextStep(null);
+        item.remove("hasResourcesPendingAuthorization");
+        item.put("status", false);
+        assertNextStep(null);
+        item.put("status", "UPDATED").put("id", BANK.toString());
+        assertNextStep(null);
+        item.put("id", ITEM.toString());
+        consent.put("expiresAt", "unknown-date");
+        assertNextStep(null);
+        consent.putNull("expiresAt");
+        for (int code : List.of(429, 500, 503, 599)) {
+            providerStatus = code;
+            assertNextStep(PassportClient.NextStep.TRY_LATER);
+        }
+        for (int code : List.of(400, 401, 403, 404)) {
+            providerStatus = code;
+            assertNextStep(null);
+        }
+        providerStatus = 404;
+        providerErrorPath = "/items/" + ITEM;
+        assertNextStep(PassportClient.NextStep.CONNECTION);
+    }
+
+    private void assertNextStep(PassportClient.NextStep expected) {
+        var error = assertThrows(PassportClient.ReadFailure.class, () -> fetch("btg"));
+        assertEquals(expected, error.nextStep());
+        reset();
     }
 
     @Test
@@ -460,7 +523,7 @@ class PassportClientTest {
     private void respond(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().toString();
         requests.add(path);
-        int code = 200;
+        int code = path.equals(providerErrorPath) ? providerStatus : 200;
         ObjectNode body;
         if ("/auth".equals(path)) {
             headersCorrect &= "POST".equals(exchange.getRequestMethod()) && exchange.getRequestHeaders().getFirst("X-API-KEY") == null;
