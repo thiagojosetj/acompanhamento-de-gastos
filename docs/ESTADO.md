@@ -1,5 +1,13 @@
 # Estado vivo
 
+## Retomar a revisão pelo celular
+
+O proprietário pediu continuidade a partir do PR #90, com prioridade para BTG, Rico, XP e acesso pelo celular. O modo combinado é opcional e usa a rede privada do computador ligado. As credenciais do Passport ficam no PC. Os testes são sintéticos. A compatibilidade de cada conexão depende do que o titular efetivamente habilitou e do que a instituição disponibiliza.
+
+Ao voltar à tela, abrir uma revisão ou preparar o CSV no modo combinado, a Clara verifica a autorização com o servidor do PC. Essa verificação não consulta o banco. A leitura automática continua no login e a cada hora com a tela ativa e a permissão válida. Se faltar rede, use **Verificar conexão** para recuperar as escolhas. Uma revogação, troca de autorização ou expiração encerra a revisão bancária. O CSV que já foi preparado é independente e exige conferência e confirmação para gravar.
+
+O ensaio do painel cobre uma conta fictícia da Rico com 40 movimentos em larguras de 320, 360 e 390 pixels, retorno à tela e encerramento pelo outro dispositivo antes de preparar. Acesso físico pelo celular, Tailscale real e conexão financeira do titular continuam sem verificação.
+
 ## Prazo da verificação no GitHub em 23/12/2026
 
 Na [primeira execução do PR #87](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51411622065/attempts/1), o job foi cancelado aos 35 minutos durante o PIT. Os 559 testes Java já haviam passado. Em duas execuções bem-sucedidas, o tempo entre a primeira e a última linha do log chegou a [33 min 50 s no #85](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51410589140/job/158853410555) e [33 min 59 s no #86](https://github.com/thiagojosetj/acompanhamento-de-gastos/actions/runs/51411017285/job/158854895678).
@@ -18,7 +26,7 @@ Quando houver duas contas ou dois cartões na mesma conexão, cada um recebe uma
 
 O proprietário pediu prioridade à integração automática com BTG, Rico e XP, com revisão por agente, PR e integração após a CI verde. A opção de uso pessoal escolhida foi o [Pluggy Passport](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use). Cada instituição exige sua própria autorização. O teste do serviço usa conexões fictícias e não comprova a disponibilidade de produtos de uma conta real.
 
-O [serviço de leitura](SERVICO_PASSPORT.md) mantém a permissão local por até duas horas por execução do diário no Windows. A captura de dados e a confirmação de lançamentos são etapas separadas. A demonstração, o acesso remoto e o modo de bolso não consultam o Passport.
+O [serviço de leitura](SERVICO_PASSPORT.md) mantém a permissão local por até duas horas por execução do diário no Windows. A captura de dados e a confirmação de lançamentos são etapas separadas. A demonstração, o acesso remoto comum e o modo de bolso não consultam o Passport.
 
 ## Acesso pelo celular e extratos em 22/12/2026
 

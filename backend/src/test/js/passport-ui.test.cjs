@@ -135,6 +135,81 @@ function fixture(t, handler = {}) {
   };
 }
 
+const mobileStatus = state => ({ok:true, json:async () => ({...await state.json(), mobile:true})});
+
+test("retomar o celular verifica a permissão sem repetir a leitura e descarta revogação em outro aparelho", async t => {
+  const env = fixture(t, {fetchStatus(n, state) {
+    if (n === 3) return {ok:true, json:async () => ({active:false})};
+    return mobileStatus(state);
+  }});
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.hide(true);
+  assert.equal(node("passport-results").hidden, true);
+  await env.hide(false);
+  assert.equal(node("passport-results").hidden, false);
+  assert.deepEqual(calls, {status:2, read:1, revoke:0});
+  await env.hide(true); await env.hide(false);
+  assert.match(node("passport-message").textContent, /encerrada/);
+  await env.advance(61 * minute);
+  assert.deepEqual(calls, {status:3, read:1, revoke:0});
+});
+
+test("sem rede mantém o painel protegido e uma nova autorização não reabre a leitura antiga", async t => {
+  const env = fixture(t, {fetchStatus(n, state) {
+    if (n === 2) throw Error("offline");
+    if (n === 4) return {ok:true, json:async () => ({active:true, mobile:true,
+      expiresAt:new Date(Date.now()+90*minute).toISOString()})};
+    return mobileStatus(state);
+  }});
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.hide(true); await env.hide(false);
+  assert.equal(node("passport-results").hidden, true);
+  assert.match(node("passport-message").textContent, /Verificar conexão/);
+  assert.equal(await node("passport-status").click(), true);
+  assert.equal(node("passport-results").hidden, false);
+  await env.hide(true); await env.hide(false);
+  assert.match(node("passport-message").textContent, /encerrada/);
+  assert.equal(calls.read, 1);
+});
+
+test("retorno durante leitura ou verificação exige uma confirmação posterior à última pausa", async t => {
+  let read, confirm;
+  const env = fixture(t, {
+    sendRead(n, report) { return new Promise(resolve => { read = () => resolve(report); }); },
+    fetchStatus(n, state) {
+      if (n === 2) return new Promise(resolve => { confirm = () => resolve(mobileStatus(state)); });
+      return mobileStatus(state);
+    }
+  });
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.hide(true); await env.hide(false);
+  read(); await wait();
+  assert.equal(calls.status, 2);
+  assert.equal(node("passport-results").hidden, true);
+  await env.hide(true); await env.hide(false);
+  confirm(); await wait();
+  assert.equal(node("passport-results").hidden, false);
+  assert.deepEqual(calls, {status:3, read:1, revoke:0});
+});
+
+test("a volta durante verificação não recupera dados depois de encerrar a conexão", async t => {
+  let finish;
+  const env = fixture(t, {fetchStatus(n, state) {
+    if (n === 2) return new Promise(resolve => { finish = () => resolve(mobileStatus(state)); });
+    return mobileStatus(state);
+  }});
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.hide(true); await env.hide(false);
+  await node("passport-revoke").click();
+  finish(); await wait();
+  assert.match(node("passport-message").textContent, /encerrada/);
+  assert.deepEqual(calls, {status:2, read:1, revoke:1});
+});
+
 test("falha inicial recupera após um minuto e retorna ao intervalo de uma hora", async t => {
   const env = fixture(t, {fetchStatus(n, state) { if (n === 1) throw Error("offline"); return state; }});
   const {ui, node, calls} = env.panel();

@@ -70,15 +70,24 @@
     const minute = 60 * 1000, interval = 60 * minute;
     let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = null;
     let initialRetry = false, busyRetry = false, channel = null;
+    let mobile = false, masked = false, visibilityVersion = 0, resumeQueued = false;
     let reviewVersion = null, started = false, stopped = false;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
     const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
     const say = value => { message.textContent = value; };
     const clearTimers = () => { clearTimeout(timer); clearTimeout(expiry); timer = expiry = null; };
+    function cover(lock) {
+      if (!mobile) return;
+      masked = results.hidden = lock;
+      if (reviewVersion !== null && reviewVersion === ofxVersion()) {
+        byId("ofx-actions").toggleAttribute("data-passport-locked", lock);
+      }
+    }
     function reset() {
       generation++; running = false; started = stopped = false; deadline = 0; next = null; clearTimers();
       initialRetry = busyRetry = false;
+      mobile = masked = resumeQueued = results.hidden = false;
       if (channel) { channel.close(); channel = null; }
       panel.hidden = true; results.replaceChildren(); say("");
       status.disabled = read.disabled = revoke.disabled = false;
@@ -184,14 +193,17 @@
             if (!current() || Date.now() >= deadline || !button.isConnected) return;
             try { await import("/ofx-review.js"); }
             catch (error) { if (current()) say("Não foi possível abrir a revisão."); return; }
+            if (!current() || masked || (mobile && !(await update(true)))) return;
             if (!current() || Date.now() >= deadline || !button.isConnected) return;
             if (hasReview() && !root.confirm("Descartar a revisão atual para abrir esta conta?")) return;
             if (!current()) return;
             clearOfx();
             const version = ofxVersion();
             reviewVersion = version;
-            const fresh = () => current() && version === ofxVersion() && Date.now() < deadline;
-            render(rows, account.card, fresh, byId("ofx-message"), byId("ofx-prepare"));
+            const fresh = () => current() && version === ofxVersion() && Date.now() < deadline &&
+              !masked && (!mobile || !document.hidden);
+            render(rows, account.card, fresh, byId("ofx-message"), byId("ofx-prepare"),
+              [institution, labels[index], dates.period].join(" · "), mobile ? () => update(true) : undefined);
             byId("ofx-message").textContent += " Comparação feita na consulta. Confira na prévia antes de importar.";
             byId("ofx-kind-0")?.focus({preventScroll:true});
             byId("ofx-actions").scrollIntoView({block: "start"});
@@ -220,6 +232,8 @@
       const current = context();
       if (!current()) return;
       if (deadline && Date.now() >= deadline) return expire();
+      const stamp = visibilityVersion;
+      let focusRetry = false;
       running = true; status.disabled = read.disabled = true; revoke.disabled = false;
       try {
         const response = await fetchLedger("/api/passport/status", {cache:"no-store"});
@@ -233,12 +247,16 @@
           if (deadline) expire(); else { reset(); started = stopped = true; }
           return;
         }
+        if (deadline && (mobile !== (state.mobile === true) ||
+            (mobile && Date.parse(state.expiresAt) !== deadline))) return expire();
+        mobile = state.mobile === true;
         initialRetry = false;
         panel.hidden = false; arm(state.expiresAt);
-        if (checkOnly || document.hidden) {
+        cover(document.hidden || stamp !== visibilityVersion);
+        if (checkOnly || document.hidden || masked) {
           if (!checkOnly || next === null) next = Date.now();
           say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
-          return;
+          return !document.hidden && !masked;
         }
         next = Date.now() + interval;
         say("Consultando fontes autorizadas…");
@@ -264,7 +282,13 @@
         say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". Confira cada conta antes de preparar o lote.");
       } catch (error) {
         if (current()) {
-          results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente.");
+          if (mobile) {
+            cover(true);
+            say("Não foi possível confirmar o acesso. Use Verificar conexão para retomar a revisão.");
+            focusRetry = reviewVersion !== null && reviewVersion === ofxVersion();
+          } else {
+            results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente.");
+          }
           if (!deadline) {
             next = initialRetry ? null : Date.now() + minute;
             initialRetry = true;
@@ -273,7 +297,13 @@
       } finally {
         if (current()) {
           running = false; status.disabled = read.disabled = revoke.disabled = false;
-          schedule();
+          const resume = resumeQueued && !document.hidden && masked;
+          resumeQueued = false;
+          if (resume) update(true);
+          else {
+            if (focusRetry && !document.hidden) status.focus();
+            schedule();
+          }
         }
       }
     }
@@ -308,9 +338,17 @@
     revoke.addEventListener("click", stop);
     document.addEventListener("visibilitychange", () => {
       clearTimeout(timer);
-      if (!document.hidden && started && !stopped) {
+      if (document.hidden) {
+        visibilityVersion++;
+        cover(true);
+        return;
+      }
+      if (started && !stopped) {
         if (deadline && Date.now() >= deadline) expire();
-        else if (next === null) return;
+        else if (masked) {
+          if (running) resumeQueued = true;
+          else update(true);
+        } else if (next === null) return;
         else if (Date.now() >= next) update(false);
         else schedule();
       }

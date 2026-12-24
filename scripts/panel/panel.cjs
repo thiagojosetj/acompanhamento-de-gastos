@@ -1203,7 +1203,7 @@ async function checkOffline(browser) {
   }
 }
 
-async function checkPassport(browser) {
+async function checkPassport(browser, mobile = false) {
   const context = await browser.newContext({
     viewport: { width: 360, height: 800 }, locale: "pt-BR", serviceWorkers: "block",
   });
@@ -1216,6 +1216,9 @@ async function checkPassport(browser) {
     const movement = {id: "ofx_" + "f".repeat(32), date: "2026-07-10",
       description: "Padaria fictícia", amountMinor: "-2345", type: "DEBIT", history: "NEW"};
     const imported = {...movement, id:"ofx_" + "b".repeat(32), description:"Exemplo já conferido", history:"IMPORTED"};
+    const statement = Array.from({length:40}, (_, index) => ({
+      ...movement, id:"ofx_" + String(index).padStart(32, "0"), description:"Movimento fictício " + (index + 1)
+    }));
     page.on("pageerror", error => errors.push(error.name));
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
@@ -1228,7 +1231,7 @@ async function checkPassport(browser) {
       calls.push(action);
       if (url.search || request.postData() || !(await request.headerValue("X-Ledger-Context"))) errors.push("context");
       if (action === "status" && request.method() === "GET") {
-        return route.fulfill({json: {active, expiresAt, sources: ["btg", "rico", "xp"]}});
+        return route.fulfill({json: {active, mobile, expiresAt, sources: ["btg", "rico", "xp"]}});
       }
       if (request.method() !== "POST" || !(await request.headerValue("X-CSRF-TOKEN"))) errors.push("csrf");
       if (action === "read" && active) return route.fulfill({json: {
@@ -1236,7 +1239,9 @@ async function checkPassport(browser) {
           {bank:"btg", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-10T12:00:00Z",
             accounts:[{key:"account_" + "d".repeat(32), card:false, pending:1, movements:[imported, movement]},
               {key:"account_" + "c".repeat(32), card:false, pending:0, movements:[]}]},
-          {bank:"rico", state:"UNAVAILABLE", accounts:[]},
+          mobile ? {bank:"rico", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z",
+            accounts:[{key:"account_" + "a".repeat(32), card:false, pending:0, movements:statement}]} :
+            {bank:"rico", state:"UNAVAILABLE", accounts:[]},
           {bank:"xp", state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T11:00:00Z", accounts:[]}
         ]
       }});
@@ -1251,6 +1256,51 @@ async function checkPassport(browser) {
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await expectText(page, "#passport-results", "BTG Pactual");
+    if (mobile) {
+      await page.getByRole("button", {name:"Revisar movimentos de Conta em Rico", exact:true}).click();
+      await expectText(page, "#ofx-source", "Rico · Conta · 16/06/2026 a 15/07/2026");
+      assert.deepEqual(calls, ["status","read","status"]);
+      await page.selectOption("#ofx-kind-0", "EXPENSE");
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({width, height:740});
+        await checkWidth(page);
+        await page.locator("#ofx-kind-39").scrollIntoViewIfNeeded();
+        const box = await page.locator("#ofx-toolbar").boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height < 740);
+      }
+      await page.check("#ofx-pending-only");
+      assert.equal(await page.locator("#ofx-rows li:visible").count(), 39);
+      await page.click("#ofx-next");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "ofx-kind-1");
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", {configurable:true, value:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      assert.equal(await page.isVisible("#ofx-actions"), false);
+      await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForSelector("#ofx-kind-1");
+      await page.uncheck("#ofx-pending-only");
+      assert.equal(await page.inputValue("#ofx-kind-0"), "EXPENSE");
+      await page.locator("#ofx-rows select").evaluateAll(fields => {
+        for (const field of fields.slice(1)) {
+          field.value = "SKIP";
+          field.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+      });
+      assert.equal(await page.isEnabled("#ofx-prepare"), true);
+      active = false;
+      await page.click("#ofx-prepare");
+      await expectText(page, "#passport-message", "encerrada");
+      assert.equal(await page.locator("#ofx-rows li").count(), 0);
+      assert.equal(await page.inputValue("#csv-input"), "");
+      assert.deepEqual(calls, ["status","read","status","status","status"]);
+      assert.equal(writes, 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await expectText(page, "#passport-results", "1 pendente fora do lote");
     await expectText(page, "#passport-results", "1 já constava no diário");
     await expectText(page, "#passport-results", "Revisar 1 restante");
@@ -1419,6 +1469,8 @@ async function run() {
     await checkOffline(browser);
     console.log("Executando checkPassport");
     await checkPassport(browser);
+    console.log("Executando checkPassport no celular");
+    await checkPassport(browser, true);
     console.log("Executando checkPassportTabs");
     await checkPassportTabs(browser);
   } finally {
