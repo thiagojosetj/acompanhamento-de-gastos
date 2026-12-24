@@ -12,6 +12,10 @@ O recurso de [certificados HTTPS da Tailscale](https://tailscale.com/docs/how-to
 
 ### Diário persistente do pacote Windows
 
+Abra **Verificar-Celular.cmd** com dois cliques no Windows para conferir as pré-condições sem abrir o diário. O diagnóstico procura o JDK 21 nos locais aceitos pelos iniciadores, confere a presença da pasta e dos marcadores do diário e valida a assinatura do Tailscale no local esperado. Se o cliente estiver conectado, consulta apenas o estado local do Tailscale e a configuração de Serve, Funnel e Services. A janela mostra orientações sem exibir nomes de máquina, domínios, endereços ou dados bancários.
+
+Siga as orientações caso apareça uma pendência. Preserve o diário se a pasta dele já existir. Um resultado positivo vale para as checagens locais naquele momento. A integridade do diário, as permissões da rede privada, o certificado HTTPS, o login, o telefone e o consentimento e acesso bancário ficam para as verificações da sessão e do titular. O diagnóstico não escuta portas, não inicia Serve nem altera a configuração de rede. Não exige elevação. Usa o PowerShell 7 com assinatura da Microsoft quando disponível e, nos demais casos, o Windows PowerShell. A política de execução do PowerShell selecionado pode bloquear scripts de um ZIP baixado ou exigir assinatura. Para uso em terminal, `0` indica checagens locais concluídas com êxito, `1` indica pendência e `2` indica verificação inconclusiva ou falha na execução.
+
 Os iniciadores `Abrir-Celular.cmd` e `Abrir-Bancos-Celular.cmd` usam o diário já criado em `%LOCALAPPDATA%\ClaraDiario-v1`, inclusive os registros pessoais já importados. Encerre a sessão do computador antes de começar. Instale e conecte previamente o Tailscale oficial no Windows e no Android, revise as permissões da tailnet e habilite MagicDNS e HTTPS pessoalmente. Os nomes certificados podem aparecer em registros públicos de transparência. Conforme a [documentação oficial do Serve](https://tailscale.com/docs/features/tailscale-serve), no Windows pode ser necessário iniciar por um terminal elevado. O iniciador não instala programas, não solicita elevação automática e exige sua confirmação explícita na janela.
 
 1. Abra **Abrir-Celular.cmd** e aceite a informação de privacidade digitando `SIM` somente se deseja iniciar a sessão. O iniciador exige o cliente oficial com assinatura válida, estado conectado, certificado disponível e configurações Serve, Funnel e Services vazias. Estados incompatíveis interrompem a operação.
@@ -61,6 +65,7 @@ Teste local das regras de pré-verificação, sem Tailscale instalado ou altera�
 
 ```powershell
 pwsh -NoProfile -File scripts/remote/readiness.Tests.ps1
+pwsh -NoProfile -File scripts/local/ClaraMobileReadiness.Tests.ps1
 ```
 
 Em 2026-12-01, o Tailscale não foi encontrado na máquina de desenvolvimento. Não houve login, configuração de tailnet, emissão de certificado, alteração de Serve/Funnel nem teste em telefone real. A existência deste roteiro não prova que a conexão privada funcione neste ambiente.

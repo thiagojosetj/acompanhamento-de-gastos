@@ -20,7 +20,7 @@ PG_REQUIRED = {'pgsql/bin/' + name for name in (
 PG_REQUIRED |= {'pgsql/' + name for name in LICENSES}
 LOCAL_FILES = ('Criar-Diario.cmd', 'Abrir-Diario.cmd', 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd',
                'Abrir-Recuperado.cmd', 'Abrir-Celular.cmd', 'Abrir-Bancos.cmd', 'Abrir-Bancos-Celular.cmd',
-               'ClaraLocal.java', 'ClaraTailnet.ps1',
+               'Verificar-Celular.cmd', 'ClaraMobileReadiness.ps1', 'ClaraLocal.java', 'ClaraTailnet.ps1',
                '00-Comece-aqui.html', 'Exemplo-Junho-2026.csv',
                'Exemplo-BTG-Agosto-2026.csv', 'Exemplo-Rico-Agosto-2026.csv', 'Exemplo-XP-Agosto-2026.csv')
 PREVIEW_FILES = ('Abrir-Clara.cmd', 'ClaraPreview.java', 'Consultar-Sandbox.cmd')

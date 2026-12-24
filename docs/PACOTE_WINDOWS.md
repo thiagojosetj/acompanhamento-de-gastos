@@ -12,6 +12,7 @@ Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui
 | Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
 | Voltar ao diário persistente | `Abrir-Diario.cmd` |
 | Consultar os bancos no PC | `Abrir-Bancos.cmd` |
+| Conferir os requisitos locais para acesso pelo celular | `Verificar-Celular.cmd` |
 | Abrir o diário no celular sem consultar os bancos | `Abrir-Celular.cmd` |
 | Abrir o diário e consultar os bancos no celular | `Abrir-Bancos-Celular.cmd` |
 | Salvar uma cópia protegida por senha | `Salvar-Copia.cmd` |
