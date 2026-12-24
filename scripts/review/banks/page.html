@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@hash@@'; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Clara · Ensaio bancário</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{font:16px/1.47 "Segoe UI",system-ui,sans-serif;background:#f3f5ee;color:#173c35;overflow-wrap:anywhere}
+body,p,h1,h2,h3,dd,dl,ol{margin:0}
+header,main,footer{width:min(1110px,94%);margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:20px 0}
+header strong{font:bold 30px Georgia,serif;display:flex;align-items:center;gap:9px}
+header span,small{font-weight:700;font-size:12px;letter-spacing:.07em;text-transform:uppercase}
+header span{background:#dfece1;padding:6px 10px;border-radius:22px;text-align:center}
+main{display:grid;grid-template-columns:minmax(272px,32fr) minmax(0,68fr);gap:22px;align-items:start}
+aside,section{border-radius:22px;padding:clamp(18px,2.2vw,29px)}
+aside{background:#113d36;color:#fff;display:grid;gap:17px}
+aside small{color:#cbf3a8}
+h1{font:normal clamp(30px,3.2vw,46px)/1.07 Georgia,serif;letter-spacing:-.035em}
+h2{font-size:24px;letter-spacing:-.035em}
+h3{font-size:19px;line-height:1.24}
+aside p{color:#d4e5dd;font-size:15px}
+label{font-weight:600}
+button,select{font:inherit;min-height:46px;width:100%;border-radius:12px;cursor:pointer;padding:9px 12px;max-width:100%;min-width:0}
+button{border:1px solid #c3d8ce;background:#f8fbf7;color:#154f43;font-size:15px;font-weight:650;line-height:1.2}
+select{border:1px solid #abc6bc;background:#fff;color:#133e35}
+label select{margin-top:7px}
+button:disabled{opacity:.56;cursor:default}
+button:not(:disabled):hover{box-shadow:inset 0 0 0 2px #499686}
+button.primary{background:#105949;color:#fff;border-color:#105949}
+:is(input,button,select,h2):focus-visible{outline:3px solid #dc8d34;outline-offset:3px}
+.stats,.pair,.entry-form,.ofx-review-buttons,.passport-agenda{display:grid;gap:9px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats div{background:#224d44;padding:13px;border-radius:12px}
+.stats strong{display:block;font-size:26px;line-height:1.25;color:#e2faca}
+.stats span{font-size:13px}
+aside button{background:transparent;color:white;border-color:#8aa79e}
+#advance{background:#ccf3ae;color:#173b34;border:none}
+#accounts{background:#f7fff5;color:#123c35}
+aside .pair{margin-top:-8px}
+section{background:#fff;border:1px solid #dce5dd;margin-bottom:18px;display:grid;gap:12px;min-width:0}
+section p,time,dd{font-size:15px;color:#45635c}
+.entry-form{grid-template-columns:repeat(3,minmax(0,1fr))}
+#passport-message,#csv-message,#ofx-message{font-size:15px;font-weight:600;color:#15584a}
+.passport-agenda{background:#edf5f0;padding:16px;border-radius:14px;gap:14px}
+dt{font-size:13px;color:#477067}
+dd{color:#163f36;font-weight:600;font-variant-numeric:tabular-nums}
+#passport-results,#review,#ofx-actions{min-width:0;scroll-margin-top:10px}
+#passport-results{display:grid;gap:14px}
+.passport-source{border-radius:14px;padding:16px;margin:0;display:block}
+.passport-source h3{border-left:4px solid #178971;padding-left:10px;margin-bottom:10px}
+.passport-source time{display:block;margin:3px 0}
+.passport-account{margin-top:8px;display:grid;gap:5px}
+.passport-account button{margin-top:7px}
+.passport-account small,.bank-review-state{display:block;text-transform:none;letter-spacing:0}
+.passport-warning{background:#fff1dc;color:#734413;padding:12px;margin-top:10px;border-radius:9px}
+#ofx-actions[data-passport-locked]{visibility:hidden}
+#ofx-toolbar{display:grid;gap:6px;background:#fff;padding:11px 0}
+progress{display:block;width:100%;accent-color:#146753}
+.ofx-filter{display:flex;align-items:center;gap:8px;min-height:44px}
+#ofx-pending-only{width:20px;height:20px;accent-color:#15584a}
+ol{list-style:none;padding:0}
+li{background:#f0f5ed;padding:14px;border-radius:12px;margin:10px 0;display:grid;gap:6px}
+li small{display:block;color:#45635c}
+footer{padding:12px 0 35px;font-size:14px;color:#47645c}
+@media(min-width:830px) and (min-height:790px){aside{position:sticky;top:15px}}
+@media(max-width:810px){main{grid-template-columns:minmax(0,1fr);gap:14px}aside{gap:12px}header{padding:12px 0}header strong{font-size:24px}header span{font-size:10px}section{padding:15px}aside .pair{margin-top:-3px}}
+@media(max-width:490px){.passport-agenda,.entry-form{grid-template-columns:1fr}.ofx-review-buttons button{padding:6px;font-size:14px}.stats div{padding:10px}.stats strong{font-size:21px}.entry-form{gap:6px}.passport-source{padding:13px}}
+</style>
+</head>
+<body>
+<header><strong><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#154f43"/><path d="M9 20Q8 8 24 8Q23 23 12 22L20 13Z" fill="#cff6ae"/></svg>Clara</strong><span>Simulação offline</span></header>
+<main>
+<aside>
+<small>Dados fictícios</small>
+<h1>Teste a leitura automática</h1>
+<p>A primeira consulta é automática. Avance uma hora para testar a próxima. Na segunda hora, a autorização termina.</p>
+<div class="stats" aria-live="polite"><div><strong id="reads">0</strong><span>Consultas</span></div><div><strong id="offset">+0 h</strong><span>Tempo simulado</span></div></div>
+<label for="scenario">Cenário
+<select id="scenario">
+<option value="ok">Todas disponíveis</option>
+<option value="btg">BTG · conferir conexão</option>
+<option value="rico">Rico · permissão vencida</option>
+<option value="xp">XP · falha temporária</option>
+<option value="all">Todas indisponíveis</option>
+</select></label>
+<button id="advance">Avançar uma hora</button>
+<div class="pair"><button id="withdraw">Revogar no PC</button><button id="restart">Reiniciar</button></div>
+<button id="accounts">Ver contas e avisos ↓</button>
+<p>Trocar o cenário reinicia o ensaio. A sessão simulada continua ativa enquanto o relógio avança. No diário real, 30 minutos de inatividade podem exigir novo login.</p>
+</aside>
+<div>
+<noscript>Abra este arquivo em um navegador com JavaScript para fazer o ensaio.</noscript>
+@@panel@@
+<section id="review" hidden>
+<h2>Revisar movimentos</h2>
+<p id="ofx-message" role="status"></p>
+<input type="hidden" id="ofx-file">
+@@review@@
+</section>
+<section id="batch" hidden>
+<h2 id="csv-heading" tabindex="-1">Lote de exemplo</h2>
+<p>Nada foi enviado ou gravado. No diário, confira a prévia antes de confirmar.</p>
+<ol id="rows"></ol>
+<input id="csv-input" type="hidden"><button id="csv-preview" hidden>Prévia</button><p hidden id="csv-message"></p>
+</section>
+<button id="back">Voltar aos cenários ↑</button>
+</div>
+</main>
+<footer>Este ensaio funciona só neste arquivo. Não conecta bancos, não testa a rede do PC e não pede senha. As consultas, os avisos e a revogação são simulados.</footer>
+<script>@@script@@</script>
+</body>
+</html>
