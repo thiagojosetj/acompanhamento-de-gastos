@@ -1242,6 +1242,8 @@ function clearMonth(message, dueCount = "A confirmar") {
   if (loadingAccountVersion === accountVersion) renderBalanceCoverage();
   accountVersion++;
   categoryVersion++;
+  pauseRenaming("account-list");
+  pauseRenaming("category-list");
   suspendAssignmentFilters();
   globalMessage.hidden = true;
   byId("loading").hidden = !!message;
@@ -2654,11 +2656,19 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   byId("installment-status").textContent = "Vínculos alterados em outra aba. Atualize a lista.";
 });
 
+function pauseRenaming(list) {
+  // The displayed buttons still point at the previous revision until the new rows arrive.
+  for (const button of byId(list).querySelectorAll?.("button[data-field-edit-key]") ?? []) {
+    button.disabled = true;
+  }
+}
+
 async function loadAccounts() {
   const version = ++accountVersion;
   const session = sessionVersion;
   if (pendingAccountMutations.size || ledgerHasPendingOperation()) return;
   loadingAccountVersion = version;
+  pauseRenaming("account-list");
   byId("balance-coverage").textContent = "Carregando…";
   try {
     const response = await fetchLedger("/api/accounts", {cache: "no-store"});
@@ -2876,6 +2886,7 @@ byId("account-form").addEventListener("submit", async (event) => {
 async function loadCategories() {
   const version = ++categoryVersion;
   if (ledgerHasPendingOperation() || pendingCategoryMutations.size) return;
+  pauseRenaming("category-list");
   const session = sessionVersion;
   try {
     const response = await fetchLedger("/api/categories", {cache: "no-store"});

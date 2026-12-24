@@ -826,7 +826,7 @@ async function checkFieldEdits(page) {
   const dialog = page.locator("#field-edit-dialog");
   const input = page.locator("#field-edit-input");
   async function open(name, context) {
-    const trigger = button(name);
+    const trigger = button(name).and(page.locator("button:enabled"));
     await trigger.press("Enter");
     await dialog.waitFor();
     await expectText(page, "#field-edit-context", context);
@@ -851,9 +851,21 @@ async function checkFieldEdits(page) {
   assert.equal(await input.inputValue(), "-1,23");
   assert.ok(await dialog.isVisible());
   await input.fill("18,90");
-  await input.press("Enter");
-  await dialog.waitFor({state: "hidden"});
-  await expectText(page, "#budget-list", "R$ 18,90");
+  // The budget and the category list finish on separate responses.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(host + "/api/categories", async route => {
+    await held;
+    await route.continue();
+  }, {times:1});
+  try {
+    await input.press("Enter");
+    await dialog.waitFor({state: "hidden"});
+    await expectText(page, "#budget-list", "R$ 18,90");
+    assert.ok(await button("Renomear Sem limite").isDisabled());
+  } finally {
+    release();
+  }
   await open("Renomear Sem limite", "Sem limite");
   await input.fill("Categoria renomeada");
   await page.click("#field-edit-save");
