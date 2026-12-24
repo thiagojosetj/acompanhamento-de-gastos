@@ -6,7 +6,7 @@ O proprietário pediu continuidade a partir do PR #90, com prioridade para BTG, 
 
 Ao voltar à tela, abrir uma revisão ou preparar o CSV no modo combinado, a Clara verifica a autorização com o servidor do PC. Essa verificação não consulta o banco. A leitura automática continua no login e a cada hora com a tela ativa e a permissão válida. Se faltar rede, use **Verificar conexão** para recuperar as escolhas. Uma revogação, troca de autorização ou expiração encerra a revisão bancária. O CSV que já foi preparado é independente e exige conferência e confirmação para gravar.
 
-O ensaio do painel cobre uma conta fictícia da Rico com 40 movimentos em larguras de 320, 360 e 390 pixels, retorno à tela e encerramento pelo outro dispositivo antes de preparar. Acesso físico pelo celular, Tailscale real e conexão financeira do titular continuam sem verificação.
+O ensaio do painel cobre uma conta fictícia da Rico com 40 movimentos em larguras de 320, 360 e 390 pixels, retorno à tela e encerramento pelo outro dispositivo antes de preparar. Se a aba perder a visibilidade durante a confirmação de troca para o BTG, a Clara mantém a revisão da Rico protegida e conserva as escolhas. Acesso físico pelo celular, Tailscale real e conexão financeira do titular continuam sem verificação.
 
 ## Prazo da verificação no GitHub em 23/12/2026
 

@@ -1261,6 +1261,32 @@ async function checkPassport(browser, mobile = false) {
       await expectText(page, "#ofx-source", "Rico · Conta · 16/06/2026 a 15/07/2026");
       assert.deepEqual(calls, ["status","read","status"]);
       await page.selectOption("#ofx-kind-0", "EXPENSE");
+      await page.evaluate(() => {
+        const original = window.confirm;
+        window.confirm = () => {
+          window.confirm = original;
+          Object.defineProperty(document, "hidden", {configurable:true, value:true});
+          document.dispatchEvent(new Event("visibilitychange"));
+          return true;
+        };
+      });
+      await page.getByRole("button", {name:/Revisar 1 restante .*BTG Pactual/}).click();
+      await page.waitForSelector("#ofx-actions[data-passport-locked]", {state:"attached"});
+      assert.equal(await page.isVisible("#ofx-actions"), false);
+      await page.evaluate(() => {
+        const select = document.querySelector("#ofx-kind-0");
+        select.value = "SKIP";
+        select.dispatchEvent(new Event("change"));
+        const filter = document.querySelector("#ofx-pending-only");
+        filter.checked = true;
+        filter.dispatchEvent(new Event("change"));
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForSelector("#ofx-kind-39");
+      assert.equal(await page.inputValue("#ofx-kind-0"), "EXPENSE");
+      assert.equal(await page.isChecked("#ofx-pending-only"), false);
+      await expectText(page, "#ofx-source", "Rico · Conta");
       for (const width of [320, 360, 390]) {
         await page.setViewportSize({width, height:740});
         await checkWidth(page);
@@ -1296,7 +1322,7 @@ async function checkPassport(browser, mobile = false) {
       await expectText(page, "#passport-message", "encerrada");
       assert.equal(await page.locator("#ofx-rows li").count(), 0);
       assert.equal(await page.inputValue("#csv-input"), "");
-      assert.deepEqual(calls, ["status","read","status","status","status"]);
+      assert.deepEqual(calls, ["status","read","status","status","status","status"]);
       assert.equal(writes, 0);
       assert.deepEqual(errors, []);
       return;

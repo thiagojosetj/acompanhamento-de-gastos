@@ -3415,6 +3415,7 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
     const filter = byId("ofx-pending-only"), source = byId("ofx-source");
     source.textContent = typeof sourceLabel === "string" ? sourceLabel : "";
     source.hidden = !source.textContent;
+    let pendingOnly = false;
     filter.checked = false;
     progress.max = transactions.length;
     const focusPending = index => {
@@ -3437,8 +3438,8 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
         : selected ? `No lote: ${selected} · Fora do lote: ${transactions.length-selected}`
         : "Inclua ao menos um movimento para preparar o lote.";
       prepare.disabled = pending > 0 || selected === 0;
-      rows.forEach((item, index) => { item.hidden = filter.checked && !!decisions[index]; });
-      byId("ofx-empty").hidden = !filter.checked || pending > 0;
+      rows.forEach((item, index) => { item.hidden = pendingOnly && !!decisions[index]; });
+      byId("ofx-empty").hidden = !pendingOnly || pending > 0;
     };
     const rows = transactions.map((row, index) => {
       const item = document.createElement("li"), label = document.createElement("label");
@@ -3464,7 +3465,7 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
         select.add(new Option(review.labels[value], value));
       }
       select.addEventListener("change", () => {
-        if (!current()) return;
+        if (!current()) { select.value = decisions[index]; return; }
         const focused = document.activeElement === select;
         decisions[index] = select.value;
         count();
@@ -3488,7 +3489,11 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
     });
     byId("ofx-rows").replaceChildren(...rows);
     byId("ofx-actions").hidden = false;
-    filter.onchange = () => { if (current()) count(); };
+    filter.onchange = () => {
+      if (!current()) { filter.checked = pendingOnly; return; }
+      pendingOnly = filter.checked;
+      count();
+    };
     count();
     message.textContent = card
       ? "Cartão de crédito: confirme somente compras. Créditos, estornos e pagamentos ficam fora do lote para evitar duplicação. Preparar não envia nem grava."

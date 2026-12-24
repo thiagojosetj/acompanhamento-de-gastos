@@ -190,13 +190,17 @@
             box.append(note);
           }
           const openReview = async (button, rows) => {
-            if (!current() || Date.now() >= deadline || !button.isConnected) return;
+            const stamp = visibilityVersion, previous = ofxVersion();
+            const canOpen = () => current() && previous === ofxVersion() && Date.now() < deadline &&
+              button.isConnected && !masked && (!mobile || (!document.hidden && stamp === visibilityVersion));
+            if (!canOpen()) return;
             try { await import("/ofx-review.js"); }
             catch (error) { if (current()) say("Não foi possível abrir a revisão."); return; }
-            if (!current() || masked || (mobile && !(await update(true)))) return;
-            if (!current() || Date.now() >= deadline || !button.isConnected) return;
-            if (hasReview() && !root.confirm("Descartar a revisão atual para abrir esta conta?")) return;
-            if (!current()) return;
+            if (!canOpen()) return;
+            const replacing = hasReview();
+            if (replacing && !root.confirm("Descartar a revisão atual para abrir esta conta?")) return;
+            if (!canOpen() || (mobile && !(await update(true)))) return;
+            if (!canOpen() || replacing !== hasReview()) return;
             clearOfx();
             const version = ofxVersion();
             reviewVersion = version;
