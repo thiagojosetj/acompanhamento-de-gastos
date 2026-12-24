@@ -404,6 +404,36 @@ class PassportClientTest {
     }
 
     @Test
+    void keepsTheSelectedAccountAndWindowWhenTheCursorOnlyRepeatsTheAccount() {
+        String compact = "?accountId=" + BANK + "&after=abc%2Bdef%2Fghi==";
+        bankMovements.put("next", compact);
+        nextPage = transactionPage(List.of(transaction(BANK, 5, "CREDIT", "POSTED", 3)));
+        assertEquals(2, fetch("btg").getFirst().movements().size());
+        assertEquals("/v2/transactions?accountId=" + BANK + WINDOW + "&after=abc%2Bdef%2Fghi==", requests.get(5));
+
+        reset();
+        nextPage.put("next", "?after=abc%2Bdef%2Fghi==" + WINDOW + "&accountId=" + BANK);
+        assertThrows(RuntimeException.class, () -> fetch("btg"));
+        assertEquals(6, requests.size());
+    }
+
+    @Test
+    void neverFollowsAnIncompleteOrAmbiguousScopeEvenWhenTheCursorLooksValid() {
+        String base = "?accountId=" + BANK;
+        for (String invalid : List.of("?after=t", "?accountId=" + CARD + "&after=t",
+                base + "&dateTo=2026-12-22&after=t", base + "&dateFrom=2026-11-23&after=t",
+                base + WINDOW.replace("11-23", "11-22") + "&after=t", base + "&after=t&after=u",
+                base + "&accountId=" + BANK + "&after=t", base + "&after=t&extra=1",
+                base + "&after=", base + "&after=t#ignored", base + "&after=%", base + WINDOW,
+                "https://example.invalid/v2/transactions" + base + "&after=t")) {
+            reset();
+            bankMovements.put("next", invalid);
+            assertThrows(RuntimeException.class, () -> fetch("btg"));
+            assertEquals(5, requests.size());
+        }
+    }
+
+    @Test
     void verifiesCursorFiltersAndRejectsDuplicatesOrInvalidMovements() {
         String filter = "?accountId=" + BANK + WINDOW;
         bankMovements.put("next", filter + "&after=abc%2Fdef");

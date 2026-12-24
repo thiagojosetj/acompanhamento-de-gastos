@@ -1,5 +1,11 @@
 # Leitor pessoal de dados do Passport
 
+## Conferência da paginação
+
+A [referência de movimentos v2](https://docs.pluggy.ai/en/reference/transaction/transactions-list-by-cursor) exemplifica um campo `next` contendo a conta e o cursor `after`. O leitor aceita esse formato curto e também o formato que repete as duas datas originais. A segunda requisição sempre usa o mesmo caminho, a conta selecionada e o período inicial de 30 dias. Só o cursor opaco é aproveitado da resposta, sem decodificá-lo novamente.
+
+A Clara descarta o lote da instituição se uma página tentar trocar a conta ou o período, omitir só uma data, repetir parâmetros ou reapresentar um cursor já usado em outra ordem. Os testes usam um servidor local e verificam o caminho efetivamente solicitado. Não há confirmação de qual variante cada conexão real devolverá.
+
 O adaptador `PassportClient` prepara movimentos para revisão. A criação de conexões e a seleção de quais itens ficam acessíveis pela API são feitas pelo titular no Passport. O leitor não cadastra, atualiza, renova ou remove itens do provedor e não grava no diário.
 
 ## Escopo e autorização
