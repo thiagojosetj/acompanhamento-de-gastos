@@ -1629,7 +1629,10 @@ test("shared name editor preserves account kind, category identity and revisions
   assert.equal(get("field-edit-title").textContent, "Renomear categoria");
   assert.equal(get("field-edit-context").textContent, "Casa / Água");
   assert.equal(get("field-edit-input").value, "Água");
-  await app.categories();
+  const refreshing = app.categories();
+  assert.equal(categoryButton.disabled, true);
+  await refreshing;
+  assert.notEqual(get("category-list").children[1].children[2].disabled, true);
   get("field-edit-input").value = "Luz"; await submit();
   assert.match(get("field-edit-message").textContent, /dados mudaram/);
   assert.equal(writes.filter(write => write.url.endsWith("/category")).length, 0);
