@@ -33,6 +33,17 @@ class PassportCheckConsoleTest {
     }
 
     @Test
+    void rejectsNetworkDebuggingBeforePromptingForInputs() {
+        assertTrue(PassportCheckConsole.safeRuntime(key -> null));
+        for (String option : List.of("jdk.httpclient.HttpClient.log", "jdk.internal.httpclient.debug",
+                "jdk.internal.httpclient.hpack.debug", "jdk.internal.httpclient.hpack.log.level",
+                "javax.net.debug", "jdk.internal.httpclient.disableHostnameVerification")) {
+            assertFalse(PassportCheckConsole.safeRuntime(key -> option.equals(key) ? "requests,headers" : null));
+            assertFalse(PassportCheckConsole.safeRuntime(key -> option.equals(key) ? "" : null));
+        }
+    }
+
+    @Test
     void requiresExplicitConfirmationDistinctCanonicalIdsAndValidCredentialsBeforeAnyRequest() {
         for (List<String> answers : List.of(List.of(""), List.of("sim"), List.of(" SIM"), List.of("SIM", "", "", ""),
                 List.of("SIM", "1-2-3-4-5"), List.of("SIM", " " + BTG),

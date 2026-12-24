@@ -21,4 +21,6 @@ Cada instituição selecionada passa por autenticação no Pluggy e consulta de 
 
 O código de saída é `0` quando há permissão compatível para todas as instituições escolhidas, `1` quando a verificação fica incompleta e `2` ao cancelar, usar entrada inválida, acrescentar argumentos ou executar sem console interativo. A verificação não aceita credenciais por argumentos, variáveis de ambiente ou redirecionamento.
 
+Use uma instalação confiável do JDK 21, sem agentes de diagnóstico nem gravação do terminal. O modo interativo recusa opções de depuração HTTP e TLS e de desativação da verificação do nome do servidor antes de solicitar dados. Ele também desativa o log do cliente HTTP configurado pelo arquivo de rede do JDK nesse processo. A recusa encerra o programa com código `2`.
+
 A validação automatizada usa chaves, itens e respostas fictícios. O resultado real depende da sua autorização e da cobertura do provedor.

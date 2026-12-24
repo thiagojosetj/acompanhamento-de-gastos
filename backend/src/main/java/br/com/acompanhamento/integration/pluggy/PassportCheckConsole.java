@@ -21,8 +21,23 @@ public final class PassportCheckConsole {
     public static int run(String[] args) {
         Console console = System.console();
         if (args.length != 1 || !OPTION.equals(args[0]) || console == null) return 2;
+        if (!safeRuntime(System::getProperty)) {
+            console.printf("Feche a depuração de rede do Java antes de verificar o Passport.%n");
+            return 2;
+        }
+        // This dedicated process exits without starting Spring. Override net.properties before HttpClient loads.
+        System.setProperty("jdk.httpclient.HttpClient.log", "");
         return execute(prompt -> console.readPassword("%s", prompt), console.writer(),
                 (bank, item, id, secret) -> PassportClient.create().checkAccess(bank, item, id, secret));
+    }
+
+    static boolean safeRuntime(Function<String, String> property) {
+        for (String key : new String[]{"jdk.httpclient.HttpClient.log", "jdk.internal.httpclient.debug",
+                "jdk.internal.httpclient.hpack.debug", "jdk.internal.httpclient.hpack.log.level",
+                "javax.net.debug", "jdk.internal.httpclient.disableHostnameVerification"}) {
+            if (property.apply(key) != null) return false;
+        }
+        return true;
     }
 
     static int execute(Function<String, char[]> read, PrintWriter output, Checker checker) {
