@@ -60,6 +60,8 @@
   .file-link { display: inline-flex; min-height: 44px; align-items: center; }
   .check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 9px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcf9; cursor: pointer; }
   .check:hover, .check:has(:checked) { border-color: #95b79b; background: #ecf4e9; }
+  .check:has(:disabled) { color: var(--muted); border-color: var(--line); background: var(--paper); cursor: default; }
+  .choose-bank { font-weight: 700; margin: 4px 0 10px; }
   .check + .check { margin-top: 7px; }
   input[type="checkbox"] { appearance: auto; accent-color: var(--green); flex: 0 0 auto; width: 20px; height: 20px; margin: 2px 0 0; }
   .banks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -110,7 +112,7 @@
         <span class="number" aria-hidden="true">1</span>
         <div>
           <h3 id="ensaio" class="step-target" tabindex="-1">Faça o ensaio fictício</h3>
-          <p class="instruction">Veja os três bancos simulados. Use <strong>Avançar uma hora</strong> para observar a segunda leitura e experimente um cenário de falha.</p>
+          <p class="instruction">A prévia é isolada do diário. Veja os três bancos simulados, use <strong>Avançar uma hora</strong> para observar a segunda leitura e experimente um cenário de falha.</p>
           <a class="file-link" href="Testar-Bancos.html" target="_blank" rel="noopener">Abrir prévia fictícia (nova guia)</a>
           <label class="check"><input type="checkbox" autocomplete="off" data-step="ensaio" data-next="Comece pelo ensaio com dados fictícios."> Ensaiei a leitura e uma falha com dados fictícios.</label>
         </div>
@@ -144,7 +146,8 @@
         <span class="number" aria-hidden="true">5</span>
         <div>
           <h3 id="acesso" class="step-target" tabindex="-1">Teste o acesso pelo celular</h3>
-          <p class="instruction">Com dados fictícios e a sessão do PC encerrada, abra <code>Abrir-Celular.cmd</code>. No telefone, use a URL HTTPS mostrada pela Clara. Confira o certificado e faça login. Pressione Enter na janela do PC e confirme que o acesso terminou.</p>
+          <p class="instruction"><code>Abrir-Celular.cmd</code> abre o diário persistente do perfil do Windows em uso, inclusive registros já importados. Só faça este ensaio se o diário deste perfil contiver exclusivamente dados fictícios. Se houver dados pessoais ou dúvida, pare e use um perfil separado de testes no Windows. Preserve o diário pessoal sem apagar, mover, sobrescrever ou expor seus dados.</p>
+          <p class="instruction">No perfil de testes, encerre a sessão do PC antes de abrir <code>Abrir-Celular.cmd</code>. No telefone, use a URL HTTPS mostrada pela Clara, confira o certificado e faça login. Pressione Enter na janela do PC e confirme que o acesso terminou.</p>
           <label class="check"><input type="checkbox" autocomplete="off" data-step="acesso" data-next="Teste o acesso pelo celular com dados fictícios antes de consultar os bancos."> Testei HTTPS, login e encerramento no celular.</label>
         </div>
       </li>
@@ -152,24 +155,29 @@
   </section>
 
   <section class="section" aria-labelledby="banks-title">
-    <h2 id="banks-title">Confira cada instituição</h2>
-    <p>Quando decidir usar suas contas, autorize no Pluggy Passport apenas as conexões desejadas. Abra <code>Abrir-Bancos.cmd</code> para testar no PC. Informe as credenciais do Passport só na janela do iniciador e revise a leitura antes de preparar ou importar movimentos. Você pode deixar para depois as instituições que não pretende usar agora.</p>
+    <h2 id="banks-title" class="step-target" tabindex="-1">Escolha os bancos que quer conferir</h2>
+    <p>Você pode testar um, dois ou todos os bancos. A seleção só ajusta este roteiro. Quando decidir usar suas contas, autorize no Pluggy Passport apenas as conexões desejadas.</p>
+    <p>Se o pacote incluir <code>Verificar-Bancos.cmd</code>, você pode abri-lo no PC após autorizar o Passport. Digite <strong>SIM</strong> na janela do atalho para confirmar a consulta. Ele confere apenas metadados, sem saldos ou extratos, e não habilita o acesso pelo celular.</p>
+    <p>Abra <code>Abrir-Bancos.cmd</code> para testar a leitura no PC. Informe as credenciais do Passport só na janela do iniciador e revise a leitura antes de preparar ou importar movimentos.</p>
     <div class="banks">
       <article class="bank" aria-labelledby="btg">
         <h3 id="btg" class="step-target" tabindex="-1">BTG</h3>
         <p class="instruction">Confira se a conexão do BTG mostra a conta ou o cartão esperado e se o período e a atualização batem com o app do banco.</p>
+        <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="btg"> Quero conferir o BTG.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Quando for usar o BTG, confira a autorização no Passport."> Confirmei a autorização do BTG.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Confira a leitura do BTG na Clara pelo PC."> Conferi a leitura do BTG no PC.</label>
       </article>
       <article class="bank" aria-labelledby="rico">
         <h3 id="rico" class="step-target" tabindex="-1">Rico</h3>
         <p class="instruction">Confira a conexão autorizada da Rico. Se só houver investimentos e nenhum movimento de conta ou cartão, deixe a leitura pendente.</p>
+        <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="rico"> Quero conferir a Rico.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Quando for usar a Rico, confira a autorização no Passport."> Confirmei a autorização da Rico.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Confira a leitura da Rico na Clara pelo PC."> Conferi a leitura da Rico no PC.</label>
       </article>
       <article class="bank" aria-labelledby="xp">
         <h3 id="xp" class="step-target" tabindex="-1">XP Banking</h3>
         <p class="instruction">Confira a conexão da XP Banking separadamente da Rico e verifique quais contas e cartões o Passport disponibiliza.</p>
+        <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="xp"> Quero conferir a XP Banking.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Quando for usar a XP Banking, confira a autorização no Passport."> Confirmei a autorização da XP Banking.</label>
         <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Confira a leitura da XP Banking na Clara pelo PC."> Conferi a leitura da XP Banking no PC.</label>
       </article>
@@ -187,33 +195,56 @@
 <script>
   "use strict";
   const checks = [...document.querySelectorAll("input[data-step]")];
+  const choices = [...document.querySelectorAll("input[data-bank]")];
+  const combined = document.querySelector('input[data-step="combinado"]');
   const summary = document.getElementById("summary");
   const progress = document.getElementById("progress");
   const progressText = document.getElementById("progress-text");
   const nextAction = document.getElementById("next-action");
   const nextStep = document.getElementById("next-step");
   const reset = document.getElementById("reset");
-  progress.max = checks.length;
+  let nextTarget;
 
   function render() {
-    const completed = checks.filter(check => check.checked).length;
-    const next = checks.find(check => !check.checked);
+    const selected = new Set(choices.filter(choice => choice.checked).map(choice => choice.dataset.bank));
+    const banks = new Set(choices.map(choice => choice.dataset.bank));
+    const prerequisites = checks.filter(check => check !== combined &&
+      (!banks.has(check.dataset.step) || selected.has(check.dataset.step)));
+    for (const check of checks) {
+      if (check === combined) continue;
+      check.disabled = !prerequisites.includes(check);
+      if (check.disabled) check.checked = false;
+    }
+    combined.disabled = selected.size === 0 || prerequisites.some(check => !check.checked);
+    if (combined.disabled) combined.checked = false;
+
+    const active = selected.size ? [...prerequisites, combined] : prerequisites;
+    const completed = active.filter(check => check.checked).length;
+    const next = active.find(check => !check.checked);
+    progress.max = active.length;
     progress.value = completed;
-    progressText.textContent = `${completed} de ${checks.length} conferências marcadas`;
-    nextAction.textContent = next ? next.dataset.next : "Você marcou todas as conferências. Teste de novo se a rede ou alguma autorização mudar.";
-    nextStep.hidden = !next;
-    reset.disabled = completed === 0;
+    const scope = selected.size ? "" : " de preparação";
+    progressText.textContent = `${completed} de ${active.length} conferências${scope} marcadas`;
+    nextTarget = next?.dataset.step ?? (selected.size ? null : "banks-title");
+    nextAction.textContent = next ? next.dataset.next : selected.size
+      ? "Você marcou todas as conferências para os bancos escolhidos. Teste de novo se a rede ou alguma autorização mudar."
+      : "Escolha pelo menos um banco para continuar. As conferências de leitura ainda estão pendentes.";
+    nextStep.hidden = !nextTarget;
+    reset.disabled = completed === 0 && selected.size === 0;
   }
 
   function clearChecks() {
-    for (const check of checks) check.checked = false;
+    for (const check of [...checks, ...choices]) check.checked = false;
     render();
   }
 
   for (const check of checks) check.addEventListener("change", render);
+  for (const choice of choices) choice.addEventListener("change", () => {
+    combined.checked = false;
+    render();
+  });
   nextStep.addEventListener("click", () => {
-    const next = checks.find(check => !check.checked);
-    if (next) document.getElementById(next.dataset.step).focus();
+    if (nextTarget) document.getElementById(nextTarget).focus();
   });
   reset.addEventListener("click", () => {
     clearChecks();

@@ -39,20 +39,25 @@ async function verify(folder) {
     await page.getByRole("link", {name: "Abra o roteiro interativo para usar os bancos no celular"}).click();
     assert.equal(page.url(), setup);
 
-    const checks = page.getByRole("checkbox");
-    const total = await checks.count();
+    const checks = page.locator("input[data-step]");
+    const choices = page.locator("input[data-bank]");
+    const combined = page.locator('input[data-step="combinado"]');
     const summary = page.getByRole("status");
     const next = page.getByRole("button", {name: "Ver próxima etapa"});
     const reset = page.getByRole("button", {name: "Limpar marcações"});
-    const count = async expected => {
-      assert.equal(await summary.textContent(), `${expected} de ${total} conferências marcadas`);
-      assert.equal(await page.locator("input:checked").count(), expected);
+    const count = async (expected, total, selected = 0) => {
+      const scope = selected ? "" : " de preparação";
+      assert.equal(await summary.textContent(), `${expected} de ${total} conferências${scope} marcadas`);
+      assert.equal(await page.locator("input[data-step]:checked").count(), expected);
+      assert.equal(await page.locator("input[data-bank]:checked").count(), selected);
       assert.equal(await page.locator("progress").evaluate(element => element.value), expected);
     };
-    assert.equal(total, 12);
+    assert.equal(await checks.count(), 12);
+    assert.equal(await choices.count(), 3);
     assert.equal(await page.locator("form, input:not([type=checkbox]), textarea, [contenteditable]").count(), 0);
-    await count(0);
+    await count(0, 5);
     assert.equal(await reset.isDisabled(), true);
+    assert.equal(await combined.isDisabled(), true);
     for (const width of [320, 360, 390, 768, 1280]) {
       await page.setViewportSize({width, height: 800});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width} px`);
@@ -66,7 +71,7 @@ async function verify(folder) {
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Abrir prévia fictícia (nova guia)");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Space");
-    await count(1);
+    await count(1, 5);
     assert.match(await page.textContent("#next-action"), /JDK 21/);
 
     const popupPromise = page.waitForEvent("popup");
@@ -75,37 +80,60 @@ async function verify(folder) {
     await popup.getByRole("heading", {level: 1}).waitFor();
     assert.equal(popup.url(), rehearsal);
     await popup.close();
-    await count(1);
+    await count(1, 5);
 
     for (let index = 1; index < 5; index++) await checks.nth(index).check();
-    for (const [bank, title, reading] of [["btg", "BTG", "do BTG"], ["rico", "Rico", "da Rico"], ["xp", "XP Banking", "da XP Banking"]]) {
+    await count(5, 5);
+    assert.match(await page.textContent("#next-action"), /Escolha pelo menos um banco/);
+    assert.equal(await combined.isDisabled(), true);
+    await next.click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "banks-title");
+    assert.match(await page.locator('#acesso + p').textContent(), /exclusivamente dados fictícios/);
+    assert.match(await page.locator('#acesso + p').textContent(), /perfil separado de testes/);
+    await page.getByText('Verificar-Bancos.cmd', {exact: true}).waitFor();
+
+    const banks = [["btg", "BTG", "do BTG"], ["rico", "Rico", "da Rico"], ["xp", "XP Banking", "da XP Banking"]];
+    for (const [index, [bank, title, reading]] of banks.entries()) {
+      await page.locator(`input[data-bank=${bank}]`).check();
+      assert.equal(await combined.isDisabled(), true);
+      await count(5 + index * 2, 8 + index * 2, index + 1);
       assert.ok((await page.textContent("#next-action")).includes(title));
       await next.click();
       assert.equal(await page.evaluate(() => document.activeElement.id), bank);
       await page.locator(`input[data-step=${bank}]`).first().check();
       assert.ok((await page.textContent("#next-action")).includes(`leitura ${reading}`));
       await page.locator(`input[data-step=${bank}]`).last().check();
+      assert.equal(await combined.isEnabled(), true);
+      await next.click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), "combinado");
+      await combined.check();
+      await count(8 + index * 2, 8 + index * 2, index + 1);
+      assert.match(await page.textContent("#next-action"), /marcou todas/);
+      assert.equal(await next.isVisible(), false);
     }
-    await checks.last().check();
-    await count(total);
-    assert.match(await page.textContent("#next-action"), /marcou todas/);
-    assert.equal(await next.isVisible(), false);
+    await page.locator('input[data-bank=rico]').uncheck();
+    await count(9, 10, 2);
+    assert.equal(await page.locator('input[data-step=rico]:checked').count(), 0);
+    assert.equal(await combined.isChecked(), false);
+    await page.locator('input[data-bank=rico]').check();
+    assert.equal(await combined.isDisabled(), true);
     await checks.nth(2).uncheck();
-    await count(total - 1);
+    await count(8, 12, 3);
     assert.match(await page.textContent("#next-action"), /rede privada/);
     assert.equal(await next.isVisible(), true);
     assert.equal(page.url(), setup);
 
     await reset.click();
-    await count(0);
+    await count(0, 5);
     assert.equal(await page.evaluate(() => document.activeElement.id), "next-step");
     await checks.first().check();
+    await choices.first().check();
     await page.reload();
-    await count(0);
+    await count(0, 5);
     await checks.first().check();
     await page.getByRole("link", {name: "Voltar ao guia do Windows", exact: true}).click();
     await page.goBack();
-    await count(0);
+    await count(0, 5);
     assert.deepEqual(errors, []);
     console.log("Roteiro offline aprovado. Checklist, recomendações, prévia, navegação por teclado, recarga e cinco larguras conferidos.");
   } finally {
