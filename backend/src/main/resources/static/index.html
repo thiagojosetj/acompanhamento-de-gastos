@@ -404,14 +404,23 @@
             </details>
             <p id="ofx-message" role="status" class="message"></p>
             <div id="ofx-actions" hidden>
-              <div class="ofx-progress">
-                <label for="ofx-progress" id="ofx-reviewed"></label>
-                <progress id="ofx-progress" value="0" max="1"></progress>
+              <h3 id="ofx-source" hidden></h3>
+              <div id="ofx-toolbar" role="group" aria-label="Controles da revisão">
+                <div class="ofx-progress">
+                  <label for="ofx-progress" id="ofx-reviewed"></label>
+                  <progress id="ofx-progress" value="0" max="1"></progress>
+                </div>
+                <p id="ofx-count" role="status"></p>
+                <label class="ofx-filter" for="ofx-pending-only">
+                  <input id="ofx-pending-only" type="checkbox" aria-controls="ofx-rows"> Mostrar apenas sem escolha
+                </label>
+                <div class="ofx-review-buttons">
+                  <button type="button" id="ofx-next" class="text-button" aria-label="Ir ao primeiro movimento sem escolha" hidden>Próximo sem escolha</button>
+                  <button type="button" id="ofx-prepare" class="button primary" disabled>Preparar para conferência</button>
+                </div>
               </div>
               <ol id="ofx-rows" class="ofx-rows" aria-label="Movimentos do extrato"></ol>
-              <p id="ofx-count" role="status"></p>
-              <button type="button" id="ofx-next" class="text-button" hidden>Ir ao primeiro movimento sem escolha</button>
-              <button type="button" id="ofx-prepare" class="button primary" disabled>Preparar para conferência</button>
+              <p id="ofx-empty" hidden>Todos os movimentos já têm uma escolha. Desmarque o filtro para conferi-los novamente.</p>
               <button type="button" id="ofx-clear" class="text-button">Descartar leitura</button>
             </div>
           </section>

@@ -3391,10 +3391,16 @@ function clearOfx({keepSheet = false, keepSheetReadOptions = false} = {}) {
   byId("ofx-file").value = "";
   byId("ofx-rows").replaceChildren();
   byId("ofx-actions").hidden = true;
+  byId("ofx-actions").removeAttribute?.("data-passport-locked");
   byId("ofx-count").textContent = "";
   byId("ofx-reviewed").textContent = "";
+  byId("ofx-source").textContent = "";
+  byId("ofx-source").hidden = true;
   byId("ofx-progress").value = 0;
   byId("ofx-progress").max = 1;
+  byId("ofx-pending-only").checked = false;
+  byId("ofx-pending-only").onchange = null;
+  byId("ofx-empty").hidden = true;
   byId("ofx-next").hidden = true;
   byId("ofx-next").onclick = null;
   byId("ofx-message").textContent = "";
@@ -3402,18 +3408,24 @@ function clearOfx({keepSheet = false, keepSheetReadOptions = false} = {}) {
   byId("ofx-prepare").onclick = null;
 }
 
-function renderOfxReview(transactions, card, current, message, prepare) {
+function renderOfxReview(transactions, card, current, message, prepare, sourceLabel, validate) {
     const review = globalThis.ClaraOfxReview;
     const decisions = transactions.map(() => "");
     const next = byId("ofx-next"), progress = byId("ofx-progress");
+    const filter = byId("ofx-pending-only"), source = byId("ofx-source");
+    source.textContent = typeof sourceLabel === "string" ? sourceLabel : "";
+    source.hidden = !source.textContent;
+    filter.checked = false;
     progress.max = transactions.length;
-    next.onclick = () => {
-      if (!current()) return;
-      const index = decisions.indexOf("");
-      if (index < 0) return;
+    const focusPending = index => {
       const field = byId("ofx-kind-" + index);
       field.focus({preventScroll: true});
       field.scrollIntoView({block: "center", behavior: "instant"});
+    };
+    next.onclick = () => {
+      if (!current()) return;
+      const index = decisions.indexOf("");
+      if (index >= 0) focusPending(index);
     };
     const count = () => {
       const pending = decisions.filter(v => !v).length;
@@ -3425,6 +3437,8 @@ function renderOfxReview(transactions, card, current, message, prepare) {
         : selected ? `No lote: ${selected} · Fora do lote: ${transactions.length-selected}`
         : "Inclua ao menos um movimento para preparar o lote.";
       prepare.disabled = pending > 0 || selected === 0;
+      rows.forEach((item, index) => { item.hidden = filter.checked && !!decisions[index]; });
+      byId("ofx-empty").hidden = !filter.checked || pending > 0;
     };
     const rows = transactions.map((row, index) => {
       const item = document.createElement("li"), label = document.createElement("label");
@@ -3450,7 +3464,16 @@ function renderOfxReview(transactions, card, current, message, prepare) {
         select.add(new Option(review.labels[value], value));
       }
       select.addEventListener("change", () => {
-        if (current()) { decisions[index] = select.value; count(); }
+        if (!current()) return;
+        const focused = document.activeElement === select;
+        decisions[index] = select.value;
+        count();
+        if (item.hidden && focused) {
+          const following = decisions.indexOf("", index + 1);
+          const pending = following < 0 ? decisions.indexOf("") : following;
+          if (pending >= 0) focusPending(pending);
+          else (prepare.disabled ? filter : prepare).focus({preventScroll: true});
+        }
       });
       item.append(label, amount);
       if (card && row.type !== "DEBIT") {
@@ -3465,12 +3488,25 @@ function renderOfxReview(transactions, card, current, message, prepare) {
     });
     byId("ofx-rows").replaceChildren(...rows);
     byId("ofx-actions").hidden = false;
+    filter.onchange = () => { if (current()) count(); };
     count();
     message.textContent = card
       ? "Cartão de crédito: confirme somente compras. Créditos, estornos e pagamentos ficam fora do lote para evitar duplicação. Preparar não envia nem grava."
       : "Confira cada movimento. Preparar o lote não envia nem grava os lançamentos.";
-    prepare.onclick = () => {
-      if (!current()) return;
+    let validating = false;
+    prepare.onclick = async () => {
+      if (!current() || prepare.disabled || validating) return;
+      if (validate) {
+        validating = true;
+        try {
+          if ((await validate()) !== true || !current() || prepare.disabled) return;
+        } catch (error) {
+          if (current()) message.textContent = "Não foi possível confirmar a conexão. A revisão foi mantida.";
+          return;
+        } finally {
+          validating = false;
+        }
+      }
       if (ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled) {
         message.textContent = "Resolva a operação pendente ou aguarde a leitura do CSV."; return;
       }

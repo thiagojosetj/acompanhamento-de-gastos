@@ -347,8 +347,27 @@
 #sheet-loaded:empty, #sheet-status:empty, #ofx-message:empty { margin: 0; padding: 0; min-height: 0; }
 #ofx-help, #ofx-message, #ofx-count, .ofx-progress { font-size: 14px; line-height: 1.5; }
 #ofx-message { color: #374f42; }
-.ofx-progress { margin-top: 18px; color: #25543b; font-weight: 650; }
+.ofx-progress { color: #25543b; font-weight: 650; }
 .ofx-progress progress { display: block; width: 100%; height: 12px; accent-color: #356d52; }
+#ofx-source { margin: 18px 0 0; font-size: 16px; color: #254c37; overflow-wrap: anywhere; }
+#ofx-toolbar {
+  display: grid; gap: 4px; margin-top: 12px; padding: 10px;
+  border: 1px solid #dbe6de; border-radius: 10px; background: #fff;
+}
+#ofx-toolbar #ofx-count { margin: 0; color: #374f42; }
+.ofx-filter {
+  display: flex; align-items: center; min-height: 44px; gap: 8px;
+  font-size: 14px; font-weight: 600; color: #374f42; cursor: pointer;
+}
+.ofx-filter input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: #356d52; }
+.ofx-review-buttons { display: flex; gap: 6px; }
+#ofx-actions .ofx-review-buttons button { flex: 1; min-width: 0; margin: 0; padding: 7px; }
+#ofx-empty { font-size: 14px; line-height: 1.5; color: #374f42; margin: 12px 0; }
+#ofx-actions[data-passport-locked] { visibility: hidden; }
+@media (min-height: 560px) {
+  #ofx-toolbar { position: sticky; top: 0; z-index: 2; box-shadow: 0 3px 10px #254c3718; }
+  #ofx-rows select { scroll-margin-top: 200px; }
+}
 .ofx-rows label { font-weight: 600; }
 .ofx-rows label small { display: block; font-size: 13px; font-weight: 400; color: #516257; }
 .ofx-rows select {
