@@ -335,16 +335,22 @@ public final class PassportClient {
 
     private static String cursor(String query, String expectedFilters) {
         if (query.length() > 4096 || !query.startsWith("?") || query.contains("#")) throw failure("Invalid cursor");
-        Set<String> missing = new HashSet<>(List.of(expectedFilters.split("&")));
-        boolean after = false;
+        String[] scope = expectedFilters.split("&");
+        Set<String> missing = new HashSet<>(List.of(scope));
+        String after = null;
         for (String part : query.substring(1).split("&", -1)) {
             if (missing.remove(part)) continue;
-            if (!after && part.startsWith("after=") && part.substring(6).matches("[A-Za-z0-9._%+/=-]+")) {
-                after = true;
+            if (after == null && part.startsWith("after=") && part.substring(6).matches("[A-Za-z0-9._%+/=-]+")) {
+                after = part;
             } else throw failure("Invalid cursor filters");
         }
-        if (!after || !missing.isEmpty()) throw failure("Incomplete cursor");
-        return query;
+        // A compact cursor repeats the account but neither date. Always rebuild from the original scope.
+        if (after == null || !missing.isEmpty() && !missing.equals(Set.of(scope[1], scope[2]))) {
+            throw failure("Incomplete cursor");
+        }
+        String next = "?" + expectedFilters + "&" + after;
+        if (next.length() > 4096) throw failure("Invalid cursor");
+        return next;
     }
 
     private JsonNode request(String path, String apiKey, String credentials, Budget budget) throws IOException, InterruptedException {
