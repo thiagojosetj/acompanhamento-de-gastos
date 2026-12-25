@@ -48,6 +48,19 @@ class PackageWindowsTest(unittest.TestCase):
         html = (local / name).read_text(encoding='utf-8')
         for text in ('href="Testar-Bancos.html"', 'Verificar-Celular.cmd', "connect-src 'none'", "form-action 'none'"):
             self.assertIn(text, html)
+        # The instructions must also make sense without JavaScript or the optional Passport check.
+        steps = ('perfil separado de testes', 'Abrir-Celular.cmd', 'certificado', 'login',
+                 'lançamento fictício', 'Sair', 'tela de login', 'Enter', 'encerramento',
+                 'nova janela privada', 'captura offline', 'perfil pessoal', 'Criar-Diario.cmd', 'Abrir-Diario.cmd',
+                 'crie um lançamento fictício',
+                 'Salvar-Copia.cmd', 'Restaurar-Copia.cmd', 'Abrir-Recuperado.cmd', 'integridade',
+                 'quantidade de lançamentos', 'centavos', 'original intacto', 'data-step="pessoal"',
+                 'Verificar-Bancos.cmd', 'Abrir-Bancos.cmd', 'Abrir-Bancos-Celular.cmd')
+        cursor = 0
+        for step in steps:
+            position = html.find(step, cursor)
+            self.assertGreaterEqual(position, 0, f'Missing or out-of-order guide step: {step}')
+            cursor = position + len(step)
 
     def test_offline_rehearsal_is_built_from_the_checked_in_panel(self):
         root = Path(__file__).resolve().parents[2]

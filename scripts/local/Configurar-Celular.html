@@ -103,7 +103,7 @@
       </div>
     </section>
   </div>
-  <noscript><p class="caution">Use o roteiro abaixo. O resumo automático depende de JavaScript.</p></noscript>
+  <noscript><p class="caution">Você pode ler o roteiro abaixo. O resumo e as marcações bancárias dependem de JavaScript.</p></noscript>
 
   <section class="section" aria-labelledby="access-title">
     <h2 id="access-title">Prepare o acesso</h2>
@@ -121,7 +121,7 @@
         <span class="number" aria-hidden="true">2</span>
         <div>
           <h3 id="windows" class="step-target" tabindex="-1">Confira o Windows</h3>
-          <p class="instruction">No Explorador, dê dois cliques em <code>Verificar-Celular.cmd</code>. Confira o JDK 21 e o diário neste perfil. Use <code>Criar-Diario.cmd</code> só na primeira vez e preserve a pasta se ela já existir.</p>
+          <p class="instruction">Use um perfil separado de testes no Windows. Abra <code>Verificar-Celular.cmd</code> e confira o JDK 21 e o diário desse perfil. Use <code>Criar-Diario.cmd</code> só na primeira vez e preserve a pasta se ela já existir.</p>
           <label class="check"><input type="checkbox" autocomplete="off" data-step="windows" data-next="Abra o diagnóstico no Windows e confira o JDK 21 e o diário."> O diagnóstico encontrou o JDK 21 e o diário neste PC.</label>
         </div>
       </li>
@@ -147,8 +147,17 @@
         <div>
           <h3 id="acesso" class="step-target" tabindex="-1">Teste o acesso pelo celular</h3>
           <p class="instruction"><code>Abrir-Celular.cmd</code> abre o diário persistente do perfil do Windows em uso, inclusive registros já importados. Só faça este ensaio se o diário deste perfil contiver exclusivamente dados fictícios. Se houver dados pessoais ou dúvida, pare e use um perfil separado de testes no Windows. Preserve o diário pessoal sem apagar, mover, sobrescrever ou expor seus dados.</p>
-          <p class="instruction">No perfil de testes, encerre a sessão do PC antes de abrir <code>Abrir-Celular.cmd</code>. No telefone, use a URL HTTPS mostrada pela Clara, confira o certificado e faça login. Pressione Enter na janela do PC e confirme que o acesso terminou.</p>
-          <label class="check"><input type="checkbox" autocomplete="off" data-step="acesso" data-next="Teste o acesso pelo celular com dados fictícios antes de consultar os bancos."> Testei HTTPS, login e encerramento no celular.</label>
+          <p class="instruction">No perfil de testes, confira um exemplo no diário do PC ou crie uma despesa fictícia se o diário estiver vazio. Saia e encerre a sessão do PC antes de abrir <code>Abrir-Celular.cmd</code>. Digite <strong>SIM</strong> na janela se concordar com o acesso privado.</p>
+          <p class="instruction">No telefone, abra apenas a URL HTTPS privada exibida no PC. Confira se o certificado é válido para esse endereço. Pare se houver alerta. Faça login com o usuário e a senha de teste da janela. Em <strong>Lançamentos</strong>, escolha o mesmo mês e confira a data e o valor do lançamento fictício.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="acesso" data-next="Confira o certificado, faça login e consulte o exemplo fictício pelo telefone."> Conferi o certificado, entrei e consultei o exemplo no telefone.</label>
+        </div>
+      </li>
+      <li>
+        <span class="number" aria-hidden="true">6</span>
+        <div>
+          <h3 id="encerrar" class="step-target" tabindex="-1">Encerre o teste nos dois aparelhos</h3>
+          <p class="instruction">No telefone, toque em <strong>Sair</strong>. Recarregue a página e confira se voltou à tela de login sem mostrar o diário. No PC, ainda no perfil de testes, pressione <strong>Enter</strong> na janela do iniciador e aguarde a mensagem de encerramento. Feche as janelas privadas anteriores e abra a mesma URL numa nova janela privada do telefone. Confirme que o serviço ficou indisponível. A captura offline pode continuar aparecendo em uma janela usada antes. Se o servidor ainda responder, pare e confira o encerramento no PC.</p>
+          <label class="check"><input type="checkbox" autocomplete="off" data-step="encerrar" data-next="Saia no telefone e confirme o encerramento do acesso privado pelo PC."> Saí no telefone e confirmei que o acesso terminou.</label>
         </div>
       </li>
     </ol>
@@ -156,30 +165,38 @@
 
   <section class="section" aria-labelledby="banks-title">
     <h2 id="banks-title" class="step-target" tabindex="-1">Escolha os bancos que quer conferir</h2>
-    <p>Você pode testar um, dois ou todos os bancos. A seleção só ajusta este roteiro. Quando decidir usar suas contas, autorize no Pluggy Passport apenas as conexões desejadas.</p>
-    <p>Se o pacote incluir <code>Verificar-Bancos.cmd</code>, você pode abri-lo no PC após autorizar o Passport. Digite <strong>SIM</strong> na janela do atalho para confirmar a consulta. Ele confere apenas metadados, sem saldos ou extratos, e não habilita o acesso pelo celular.</p>
+    <p>Para continuar, marque “Quero conferir” nos bancos desejados abaixo. A seleção só ajusta este roteiro. Você pode parar aqui se quiser apenas testar o acesso.</p>
+    <div class="session">
+      <h3 id="pessoal" class="step-target" tabindex="-1">Volte ao perfil pessoal do Windows</h3>
+      <p class="instruction">Encerre o perfil de testes e volte ao perfil pessoal antes de qualquer consulta bancária. Reabra o roteiro e marque novamente só o que já conferiu. As marcações não passam de um perfil para outro.</p>
+      <p class="instruction caution">Só avance com a recuperação verificada neste ambiente. Se já houver dados pessoais e a recuperação estiver pendente, pare e preserve o diário. Não envie cópias, senhas ou dados bancários.</p>
+      <p class="instruction">Se ainda não existir diário neste perfil, use <code>Criar-Diario.cmd</code> uma única vez. Para reabrir o diário existente, use <code>Abrir-Diario.cmd</code>. Se estiver vazio, crie um lançamento fictício. Confira os exemplos de teste e feche o diário. Com o diário fechado, abra <code>Salvar-Copia.cmd</code> e depois <code>Restaurar-Copia.cmd</code> para recuperar sua cópia em uma pasta nova. Em <code>Abrir-Recuperado.cmd</code>, confira a integridade comparando a quantidade de lançamentos, as datas e os valores em centavos com o original. Se algo diferir, pare. Encerre a cópia e confira o original intacto em <code>Abrir-Diario.cmd</code>. Feche o diário.</p>
+      <label class="check"><input type="checkbox" autocomplete="off" data-step="pessoal" data-next="Volte ao perfil pessoal do Windows e confirme a recuperação antes de consultar os bancos." disabled> Voltei ao perfil pessoal e já conferi a recuperação aqui.</label>
+    </div>
+    <p>Depois dessa conferência, autorize no Pluggy Passport apenas as conexões desejadas.</p>
+    <p><strong>Opcional.</strong> Se o pacote incluir <code>Verificar-Bancos.cmd</code>, você pode abri-lo no PC após autorizar o Passport. Digite <strong>SIM</strong> na janela do atalho para confirmar a consulta. Ele confere apenas metadados, sem saldos ou extratos, e não habilita o acesso pelo celular.</p>
     <p>Abra <code>Abrir-Bancos.cmd</code> para testar a leitura no PC. Informe as credenciais do Passport só na janela do iniciador e revise a leitura antes de preparar ou importar movimentos.</p>
     <div class="banks">
       <article class="bank" aria-labelledby="btg">
         <h3 id="btg" class="step-target" tabindex="-1">BTG</h3>
         <p class="instruction">Confira se a conexão do BTG mostra a conta ou o cartão esperado e se o período e a atualização batem com o app do banco.</p>
         <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="btg"> Quero conferir o BTG.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Quando for usar o BTG, confira a autorização no Passport."> Confirmei a autorização do BTG.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="btg" data-next="Confira a leitura do BTG na Clara pelo PC."> Conferi a leitura do BTG no PC.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="btg" data-next="Quando for usar o BTG, confira a autorização no Passport."> Confirmei a autorização do BTG.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="btg" data-next="Confira a leitura do BTG na Clara pelo PC."> Conferi a leitura do BTG no PC.</label>
       </article>
       <article class="bank" aria-labelledby="rico">
         <h3 id="rico" class="step-target" tabindex="-1">Rico</h3>
         <p class="instruction">Confira a conexão autorizada da Rico. Se só houver investimentos e nenhum movimento de conta ou cartão, deixe a leitura pendente.</p>
         <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="rico"> Quero conferir a Rico.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Quando for usar a Rico, confira a autorização no Passport."> Confirmei a autorização da Rico.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="rico" data-next="Confira a leitura da Rico na Clara pelo PC."> Conferi a leitura da Rico no PC.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="rico" data-next="Quando for usar a Rico, confira a autorização no Passport."> Confirmei a autorização da Rico.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="rico" data-next="Confira a leitura da Rico na Clara pelo PC."> Conferi a leitura da Rico no PC.</label>
       </article>
       <article class="bank" aria-labelledby="xp">
         <h3 id="xp" class="step-target" tabindex="-1">XP Banking</h3>
         <p class="instruction">Confira a conexão da XP Banking separadamente da Rico e verifique quais contas e cartões o Passport disponibiliza.</p>
         <label class="check choose-bank"><input type="checkbox" autocomplete="off" data-bank="xp"> Quero conferir a XP Banking.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Quando for usar a XP Banking, confira a autorização no Passport."> Confirmei a autorização da XP Banking.</label>
-        <label class="check"><input type="checkbox" autocomplete="off" data-step="xp" data-next="Confira a leitura da XP Banking na Clara pelo PC."> Conferi a leitura da XP Banking no PC.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="xp" data-next="Quando for usar a XP Banking, confira a autorização no Passport."> Confirmei a autorização da XP Banking.</label>
+        <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="xp" data-next="Confira a leitura da XP Banking na Clara pelo PC."> Conferi a leitura da XP Banking no PC.</label>
       </article>
     </div>
     <p class="caution">Se a autorização expirou, renove no Passport. Se a lista estiver indisponível, aguarde e verifique de novo. Deixe pendente o que não conseguiu conferir. Você pode retirar a autorização diretamente no Passport.</p>
@@ -188,15 +205,18 @@
   <section class="section session" aria-labelledby="combinado">
     <h2 id="combinado" class="step-target" tabindex="-1">Teste bancos pelo celular</h2>
     <p class="instruction">Depois de conferir o HTTPS no celular e a leitura das instituições que você quer usar, encerre as outras sessões e abra <code>Abrir-Bancos-Celular.cmd</code>. Confirme separadamente o acesso privado e a consulta bancária no PC. Depois do login pelo celular, confira o painel <strong>Bancos conectados</strong> e compare a leitura com a que você conferiu no PC. Ao terminar, saia e pressione Enter no iniciador.</p>
-    <label class="check"><input type="checkbox" autocomplete="off" data-step="combinado" data-next="Teste a leitura das conexões escolhidas pelo celular e encerre a sessão."> Conferi a leitura das conexões escolhidas pelo celular e encerrei a sessão.</label>
+    <label class="check"><input type="checkbox" autocomplete="off" disabled data-step="combinado" data-next="Teste a leitura das conexões escolhidas pelo celular e encerre a sessão."> Conferi a leitura das conexões escolhidas pelo celular e encerrei a sessão.</label>
   </section>
   <footer><p>As marcações são sua conferência manual.</p><a class="return" href="00-Comece-aqui.html">Voltar ao guia</a></footer>
 </main>
 <script>
   "use strict";
-  const checks = [...document.querySelectorAll("input[data-step]")];
+  const preparation = [...document.querySelectorAll(".steps input[data-step]")];
+  const personal = document.querySelector('input[data-step="pessoal"]');
   const choices = [...document.querySelectorAll("input[data-bank]")];
+  const bankChecks = [...document.querySelectorAll(".bank input[data-step]")];
   const combined = document.querySelector('input[data-step="combinado"]');
+  const checks = [...preparation, personal, ...bankChecks, combined];
   const summary = document.getElementById("summary");
   const progress = document.getElementById("progress");
   const progressText = document.getElementById("progress-text");
@@ -205,20 +225,19 @@
   const reset = document.getElementById("reset");
   let nextTarget;
 
+  function allow(check, enabled) {
+    check.disabled = !enabled;
+    if (!enabled) check.checked = false;
+  }
+
   function render() {
     const selected = new Set(choices.filter(choice => choice.checked).map(choice => choice.dataset.bank));
-    const banks = new Set(choices.map(choice => choice.dataset.bank));
-    const prerequisites = checks.filter(check => check !== combined &&
-      (!banks.has(check.dataset.step) || selected.has(check.dataset.step)));
-    for (const check of checks) {
-      if (check === combined) continue;
-      check.disabled = !prerequisites.includes(check);
-      if (check.disabled) check.checked = false;
-    }
-    combined.disabled = selected.size === 0 || prerequisites.some(check => !check.checked);
-    if (combined.disabled) combined.checked = false;
+    const selectedChecks = bankChecks.filter(check => selected.has(check.dataset.step));
+    allow(personal, selected.size > 0 && preparation.every(check => check.checked));
+    for (const check of bankChecks) allow(check, personal.checked && selected.has(check.dataset.step));
+    allow(combined, personal.checked && selectedChecks.every(check => check.checked));
 
-    const active = selected.size ? [...prerequisites, combined] : prerequisites;
+    const active = selected.size ? [...preparation, personal, ...selectedChecks, combined] : preparation;
     const completed = active.filter(check => check.checked).length;
     const next = active.find(check => !check.checked);
     progress.max = active.length;
