@@ -19,7 +19,11 @@ No celular, voltar à aba primeiro verifica a autorização com o servidor do co
 2. Confira **Próxima tentativa** e **Limite da autorização local**. Se o prazo comportar uma nova consulta, deixe a página visível com sessão válida e compare o horário de consulta após a tentativa. O resultado por instituição depende da conexão compartilhada e dos dados disponibilizados.
 3. No celular com o modo combinado, saia da aba e volte antes do horário. A verificação de acesso deve conservar o horário da última consulta e o da próxima tentativa. Após o limite local ou o encerramento no computador, voltar à aba deve remover a agenda e a leitura.
 
-Os testes de `backend/src/test/js/passport-ui.test.cjs` usam relógio falso e respostas sintéticas. Exercitam a retomada antes e depois do horário, a tentativa com consulta ocupada, a falha de status, a troca de sessão e a limpeza ao encerrar, expirar ou sair. A disponibilidade das contas do titular e o acesso por um celular físico exigem conferência no ambiente dele.
+Os testes de `backend/src/test/js/passport-ui.test.cjs` usam relógio falso e respostas sintéticas. Exercitam a retomada antes e depois do horário, a tentativa com consulta ocupada, a falha de status, a troca de sessão e a limpeza ao encerrar, expirar ou sair.
+
+O ensaio `checkPassportClock` em `scripts/panel/panel.cjs` usa o login do diário descartável e avança somente o relógio do navegador. Com respostas fictícias do Passport para BTG, Rico e XP, confere a leitura inicial, a volta à aba antes do horário sem nova leitura e uma única segunda leitura ao completar uma hora. A resposta parcial mantém o aviso da Rico ao voltar à tela. Na segunda hora, a autorização encerra e a interface limpa a agenda sem nova requisição bancária. Em outra sessão, uma resposta `401` na verificação de retorno pede novo login e cancela a leitura atrasada. O ensaio confere a ausência de gravações no diário.
+
+O relógio do servidor continua real. O cenário de relógio acelerado exercita o agendamento da interface com sessão válida, e a resposta `401` simulada testa a reação à perda de acesso. A disponibilidade das contas do titular e o acesso por um celular físico exigem conferência no ambiente dele.
 
 ```powershell
 pwsh -NoProfile -File scripts/quality/check-web.ps1

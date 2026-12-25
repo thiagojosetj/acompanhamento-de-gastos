@@ -1470,6 +1470,143 @@ async function checkPassportTabs(browser) {
   }
 }
 
+async function checkPassportClock(browser) {
+  const minute = 60_000, hour = 60 * minute;
+  const start = Date.parse("2026-07-15T12:00:00Z");
+  const expiresAt = new Date(start + 2 * hour).toISOString();
+  const banks = ["btg", "rico", "xp"];
+  for (const expiresOnResume of [false, true]) {
+    const context = await browser.newContext({locale:"pt-BR", timezoneId:"America/Sao_Paulo", serviceWorkers:"block",
+      viewport:{width:360, height:800}});
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      const calls = [], reads = [], unexpected = [];
+      let refuseStatus = false;
+      const lastCheck = "#passport-last-check", lastAttempt = "#passport-last-attempt", next = "#passport-next-attempt";
+      const agenda = "#passport-agenda", results = "#passport-results", message = "#passport-message";
+      const timeLabel = time => page.evaluate(value => new Date(value).toLocaleString("pt-BR", {
+        dateStyle:"short", timeStyle:"short"
+      }), time);
+      const visibleText = (selector, text) => page.locator(selector).filter({hasText:text}).waitFor({state:"visible"});
+      const visibility = hidden => page.evaluate(value => {
+        Object.defineProperty(document, "hidden", {configurable:true, value});
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+      page.on("pageerror", error => unexpected.push(error.name));
+      await context.route("**/*", async route => {
+        const request = route.request(), url = new URL(request.url()), method = request.method();
+        if (url.origin !== host) {
+          unexpected.push("external request");
+          return route.abort();
+        }
+        if (!url.pathname.startsWith("/api/passport/")) {
+          if (method === "GET" || method === "HEAD" || (method === "POST" && url.pathname === "/login")) {
+            return route.continue();
+          }
+          unexpected.push("diary write");
+          return route.abort();
+        }
+        const action = method + " " + url.pathname.split("/").pop();
+        calls.push(action);
+        if (url.search || request.postData() || !(await request.headerValue("X-Ledger-Context"))) {
+          unexpected.push("bank request envelope");
+        }
+        if (action === "GET status") {
+          if (refuseStatus) return route.fulfill({status:401});
+          return route.fulfill({json:{active:true, mobile:true, expiresAt, sources:banks}});
+        }
+        if (action === "POST read") {
+          if (!(await request.headerValue("X-CSRF-TOKEN"))) unexpected.push("missing CSRF");
+          const time = await page.evaluate(() => Date.now());
+          reads.push(time);
+          const checkedAt = new Date(time).toISOString();
+          const sources = banks.map(bank => reads.length > 1 && bank === "rico"
+            ? {bank, state:"UNAVAILABLE", nextStep:"CONSENT", accounts:[]}
+            : {bank, state:"OK", from:"2026-06-16", to:"2026-07-15", updatedAt:"2026-07-15T10:00:00Z", accounts:[]});
+          return route.fulfill({json:{checkedAt, expiresAt, sources}});
+        }
+        unexpected.push("unexpected bank action");
+        return route.abort();
+      });
+
+      await page.clock.install({time:new Date(start - minute)});
+      await page.clock.pauseAt(new Date(start));
+      await page.goto(host);
+      await page.waitForSelector("#username");
+      assert.deepEqual(calls, []);
+      await page.fill("#username", "qa-ui");
+      await page.fill("#password", password);
+      await page.press("#password", "Enter");
+      await visibleText(next, "Leitura automática prevista para");
+      assert.deepEqual(calls, ["GET status", "POST read"]);
+      assert.deepEqual(reads, [start]);
+      assert.equal(await page.locator(results + " .passport-source").count(), 3);
+      const first = await timeLabel(start), scheduled = await timeLabel(start + hour);
+      assert.equal(await page.textContent(lastAttempt), first);
+      assert.equal(await page.textContent(lastCheck), first);
+      assert.equal(await page.textContent(next), "Leitura automática prevista para " + scheduled);
+      assert.equal(await page.textContent("#passport-grant-deadline"), await timeLabel(start + 2 * hour));
+
+      await visibility(true);
+      assert.equal(await page.isVisible(agenda), false);
+      assert.equal(await page.isVisible(results), false);
+      if (expiresOnResume) {
+        await page.clock.fastForward(hour + minute);
+        assert.deepEqual(calls, ["GET status", "POST read"]);
+        refuseStatus = true;
+        await visibility(false);
+        await page.waitForSelector("#username");
+        assert.equal(await page.isVisible("#passport-panel"), false);
+        await page.clock.fastForward(hour);
+        assert.deepEqual(calls, ["GET status", "POST read", "GET status"]);
+        assert.deepEqual(reads, [start]);
+      } else {
+        await page.clock.fastForward(10 * minute);
+        await visibility(false);
+        await visibleText(next, scheduled);
+        assert.equal(await page.textContent(lastCheck), first);
+        assert.equal(await page.textContent(lastAttempt), first);
+        const beforeHour = ["GET status", "POST read", "GET status"];
+        assert.deepEqual(calls, beforeHour);
+        await page.clock.fastForward(50 * minute - 1);
+        assert.deepEqual(calls, beforeHour);
+        await page.clock.fastForward(1);
+        await visibleText(message, "Leitura parcial");
+        await visibleText(results + " .passport-warning", "renove a autorização no banco");
+        const second = await timeLabel(start + hour);
+        assert.equal(await page.textContent(lastCheck), second);
+        assert.equal(await page.textContent(lastAttempt), second);
+        assert.equal(await page.textContent(next), "Sem tentativa prevista antes do fim da autorização");
+        const afterHour = [...beforeHour, "GET status", "POST read"];
+        assert.deepEqual(calls, afterHour);
+
+        await visibility(true);
+        await page.clock.fastForward(30 * minute);
+        assert.deepEqual(calls, afterHour);
+        await visibility(false);
+        await visibleText(next, "Sem tentativa prevista antes do fim da autorização");
+        assert.equal(await page.textContent(lastCheck), second);
+        await visibleText(results + " .passport-warning", "renove a autorização no banco");
+        await page.clock.fastForward(30 * minute);
+        await visibleText(message, "encerrada");
+        await page.clock.fastForward(5 * minute);
+        assert.deepEqual(calls, [...afterHour, "GET status"]);
+        assert.deepEqual(reads, [start, start + hour]);
+      }
+      assert.equal(await page.isVisible(agenda), false);
+      assert.equal(await page.textContent(results), "");
+      for (const selector of [lastAttempt, lastCheck, next, "#passport-grant-deadline"]) {
+        assert.equal(await page.textContent(selector), "");
+      }
+      assert.equal(await page.inputValue("#csv-input"), "");
+      assert.deepEqual(unexpected, []);
+    } finally {
+      await context.close();
+    }
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true });
@@ -1525,6 +1662,8 @@ async function run() {
     await checkPassport(browser, true);
     console.log("Executando checkPassportTabs");
     await checkPassportTabs(browser);
+    console.log("Executando checkPassportClock");
+    await checkPassportClock(browser);
   } finally {
     await browser.close();
   }
