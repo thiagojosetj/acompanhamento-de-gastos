@@ -15,7 +15,7 @@ A verificação é opcional. Ela ajuda a separar um problema de conexão ou de c
 - **Conta, cartão ou ambos** indicam as permissões reconhecidas naquele momento. Ainda será preciso autorizar a leitura na Clara para descobrir quais produtos e lançamentos o provedor entrega.
 - **Consentimento** pede que você confira validade e permissões no Passport antes de tentar novamente.
 - **Conexão** pede que você confira a instituição e o item correspondente. Um item da XP não deve ser informado no campo da Rico.
-- **Tente novamente** indica que a conexão pode estar em processamento. **Indisponível** pede que você confira a rede e as credenciais. Uma falha em uma instituição não impede a conferência das outras.
+- **Tente novamente** indica limite de consultas ou falha temporária do provedor. **Indisponível** pede que você confira a rede e as credenciais. Uma falha em uma instituição não impede a conferência das outras.
 
 Cada instituição selecionada passa por autenticação no Pluggy e consulta de item e consentimento com os [limites do cliente](PASSPORT_CLIENT.md). Não há consulta de contas, saldos, transações ou investimentos. A verificação não solicita atualização do item e não grava configurações. A credencial é usada em memória durante a execução. Os buffers de entrada são limpos após a leitura, sem garantia de apagar imediatamente todas as cópias internas da JVM.
 

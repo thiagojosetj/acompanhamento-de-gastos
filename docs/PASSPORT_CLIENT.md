@@ -22,7 +22,7 @@ O método interno `checkAccess(bank, itemId, clientId, clientSecret)` verifica o
 
 O retorno é um estado fixo. `ACCOUNT`, `CARD` e `BOTH` indicam quais grupos de produtos passaram na verificação de item e consentimento. Esses estados indicam o escopo autorizado naquele momento. A existência de contas ou cartões, a validade futura da autorização e a cobertura dos movimentos exigem verificações próprias. `CONSENT` e `CONNECTION` indicam problemas reconhecidos na autorização ou conexão. `TRY_LATER` corresponde a limite de requisições ou falha temporária informada pelo provedor. `UNAVAILABLE` cobre respostas inválidas e outras falhas sem classificação segura. Os estados não contêm detalhes, nomes, identificadores, credenciais ou mensagens do provedor.
 
-O método ainda não é chamado pela aplicação. A suíte usa credenciais e respostas fictícias em loopback e confere que as requisições se limitam à autenticação, ao item e ao consentimento.
+O [console de verificação](VERIFICAR_PASSPORT.md) chama `checkAccess` para cada instituição selecionada após a confirmação do titular. No Windows, `Verificar-Bancos.cmd` inicia esse modo com `--verificar-passport`, sem abrir o diário nem o servidor. A suíte usa credenciais e respostas fictícias em loopback e confere que as requisições se limitam à autenticação, ao item e ao consentimento.
 
 ## Movimentações e limites
 

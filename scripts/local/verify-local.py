@@ -184,7 +184,9 @@ def run(folder):
         result = subprocess.run([str(cmd), '/d', '/c', 'Verificar-Bancos.cmd'], cwd=folder, env=env,
                                 input=b'\r\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
-        require(result.returncode == 2 and b'sem console interativo' in result.stdout, 'Verificacao de bancos')
+        require(result.returncode == 2 and b'sem console interativo' in result.stdout
+                and b'Clara | Verificar' not in result.stdout and b'Digite SIM' not in result.stdout,
+                'Verificacao de bancos')
         port_closed()
         process, events = start(folder, env, 'Criar-Diario.cmd')
         active.append(process)

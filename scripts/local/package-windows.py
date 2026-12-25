@@ -124,6 +124,8 @@ def jdbc_member(archive):
     unique_files(files)
     require('BOOT-INF/classes/br/com/acompanhamento/GastosApplication.class' in files
             and 'META-INF/MANIFEST.MF' in files, 'JAR de produção Spring Boot obrigatório.')
+    require('BOOT-INF/classes/br/com/acompanhamento/integration/pluggy/PassportCheckConsole.class' in files,
+            'Falta a classe do Verificar-Bancos.cmd. Gere novamente o JAR de produção antes de montar o pacote.')
     manifest = archive.read('META-INF/MANIFEST.MF').decode('utf-8')
     require('Start-Class: br.com.acompanhamento.GastosApplication' in manifest.splitlines()
             and 'Main-Class: org.springframework.boot.loader.launch.JarLauncher' in manifest.splitlines(),

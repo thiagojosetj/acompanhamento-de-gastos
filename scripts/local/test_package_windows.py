@@ -36,6 +36,7 @@ def jar_entries():
     return [('META-INF/MANIFEST.MF', b'Main-Class: org.springframework.boot.loader.launch.JarLauncher\r\n'
             b'Start-Class: br.com.acompanhamento.GastosApplication\r\n'),
             ('BOOT-INF/classes/br/com/acompanhamento/GastosApplication.class', b'synthetic'),
+            ('BOOT-INF/classes/br/com/acompanhamento/integration/pluggy/PassportCheckConsole.class', b'synthetic'),
             ('BOOT-INF/lib/postgresql-42.7.10.jar', b'synthetic')]
 
 
@@ -206,10 +207,18 @@ class PackageWindowsTest(unittest.TestCase):
         cases = [jar_entries()[1:], jar_entries() + [('BOOT-INF/classes/br/com/gastosdemo/Demo.class', b'x')],
                  jar_entries() + [('BOOT-INF/classes/review-demo/index.html', b'x')],
                  jar_entries() + [('BOOT-INF/lib/postgresql-42.7.1.jar', b'x')],
-                 jar_entries()[:2]]
+                 jar_entries()[:-1]]
         for entries in cases:
             with self.subTest(entries=entries), archive(entries) as source:
                 with self.assertRaises(ValueError):
+                    package.jdbc_member(source)
+
+    def test_refuses_a_jar_without_the_passport_console_in_its_package(self):
+        previous = [entry for entry in jar_entries() if not entry[0].endswith('/PassportCheckConsole.class')]
+        misplaced = ('BOOT-INF/classes/br/com/acompanhamento/PassportCheckConsole.class', b'synthetic')
+        for entries in (previous, previous + [misplaced]):
+            with self.subTest(entries=entries), archive(entries) as source:
+                with self.assertRaisesRegex(ValueError, 'Verificar-Bancos'):
                     package.jdbc_member(source)
 
     def test_requires_the_exact_tracked_resources(self):

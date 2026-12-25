@@ -1,5 +1,11 @@
 # Estado vivo
 
+## Conferência opcional no Windows em 25/12/2026
+
+A GAST-56 reúne a conferência de consentimento do [PR #105](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/105), integrado em `760f3c7`, o console do [PR #107](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/107) e o atalho de `273a65d`. O empacotador passou a recusar um JAR sem a classe do console. Para conferir o atalho, seguir [o roteiro do Passport](VERIFICAR_PASSPORT.md) sem compartilhar credenciais. A validação de leitura pessoal e os aceites de backup e do telefone continuam pendentes.
+
+A GAST-57 passou no Edge com dados fictícios. A integração `b6a23bb` inclui o relógio de teste do [PR #106](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/106). O ensaio do painel exige o projeto completo e o JAR correspondente. O pacote da GAST-56 recusou entrada redirecionada sem exibir o formulário. Os ensaios locais de criação, reabertura, concorrência e recuperação separada preservaram o diário sintético. A GAST-58 acompanha o roteiro offline do celular.
+
 ## Validação da leitura automática e do celular em 24/12/2026
 
 O proprietário pediu continuidade a partir do PR #97 com prioridade para BTG e Rico (XP). As conexões pessoais ainda não estão configuradas. A orientação expressa foi deixar o diagnóstico e os testes prontos, usando agentes para revisão e integrando na `main` após CI aprovada. Nenhum ensaio com dados fictícios comprova a disponibilidade das contas ou o acesso por telefone físico.
