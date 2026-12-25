@@ -16,6 +16,14 @@ O acesso ao consentimento usa `GET /consents?itemId=...`. Todos os registros rec
 
 A chamada executa `check.run()` antes de cada pedido externo e imediatamente antes de retornar resultados. A política local que fornece essa função é responsabilidade do chamador. A única origem de produção é `https://api.pluggy.ai`, sem redirecionamentos, proxy ou configuração de URL. O Client ID e Client Secret são enviados exclusivamente em `POST /auth`; as leituras seguintes usam o token no cabeçalho `X-API-KEY`. Os erros são fixos e os modelos têm representação textual redigida. A conexão de teste aceita somente loopback literal e credenciais fictícias.
 
+## Pré-verificação de acesso
+
+O método interno `checkAccess(bank, itemId, clientId, clientSecret)` verifica os metadados de um item pré-selecionado de BTG, Rico ou XP. Usa `POST /auth`, `GET /items/{id}` e `GET /consents?itemId=...`, incluindo as páginas de consentimento quando houver. Reutiliza as validações de identidade, conexão, validade, escopo, permissões e o limite acumulado de 25 segundos do leitor. A verificação termina nos metadados, sem buscar contas, cartões, movimentos ou extratos.
+
+O retorno é um estado fixo. `ACCOUNT`, `CARD` e `BOTH` indicam quais grupos de produtos passaram na verificação de item e consentimento. Esses estados indicam o escopo autorizado naquele momento. A existência de contas ou cartões, a validade futura da autorização e a cobertura dos movimentos exigem verificações próprias. `CONSENT` e `CONNECTION` indicam problemas reconhecidos na autorização ou conexão. `TRY_LATER` corresponde a limite de requisições ou falha temporária informada pelo provedor. `UNAVAILABLE` cobre respostas inválidas e outras falhas sem classificação segura. Os estados não contêm detalhes, nomes, identificadores, credenciais ou mensagens do provedor.
+
+O método ainda não é chamado pela aplicação. A suíte usa credenciais e respostas fictícias em loopback e confere que as requisições se limitam à autenticação, ao item e ao consentimento.
+
 ## Movimentações e limites
 
 A suíte sintética também confere consentimentos renovados em ordem variável, titularidade do item, escopo exclusivo de cartão na Rico, alertas de atualização na XP e limites de centavos, moeda e datas no BTG. Esses cenários verificam as regras do leitor e não comprovam o conteúdo de uma conexão real.
