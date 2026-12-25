@@ -1,5 +1,7 @@
 # Coordenação e revisão
 
+Em 25/12/2026, o dono solicitou manter o Jira em dia nos dois computadores, com commits, PRs, revisão por agentes e integração na `main` para as pendências da auditoria. Use o [procedimento compartilhado](JIRA.md) também ao retomar um clone novo. As duas conferências pessoais e a desativação da fila e da agenda permanecem vigentes.
+
 ## Desenvolvimento manual autorizado nesta sessão
 
 Em 22/12/2026, a continuação manual priorizou o celular e a importação de extratos. O dono delegou a escolha da solução para uso sem o PC ligado. A decisão foi manter um aplicativo web instalável com captura offline opcional. Nesta rodada, cada integração na `main` exige revisão técnica independente do commit e CI aprovada. A revisão por agente ocorre no fluxo de trabalho e não implica aprovação formal de outra conta do GitHub. A autorização não inicia rotinas de publicação autônoma, conexão a bancos reais ou instalação no telefone.

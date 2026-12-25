@@ -16,6 +16,12 @@ pwsh -NoProfile -File scripts/local/ClaraMobileReadiness.Tests.ps1
 python -B scripts/local/test_package_windows.py
 ```
 
+## Coordenação entre computadores em 25/12/2026
+
+O pedido de manter o Jira em dia nas duas máquinas passou a integrar o [contrato](../AGENTS.md) e o [procedimento de entrega](JIRA.md). Os 79 PRs de #26 a #104 foram conferidos com as integrações da `main` e as execuções da CI. As tarefas GAST-64 a GAST-70 agrupam as evidências por assunto. GAST-56 a GAST-58 acompanham os PRs #105 a #108. Não reescreva o histórico antigo para acrescentar chaves.
+
+Retome pela GAST-55 e confira os merges seguintes no Jira compartilhado. A cópia de trabalho original em `docs/fundacao` tem mudanças próprias. Preserve-as e use uma cópia limpa da `main`. As provas com dados fictícios não substituem as conferências pessoais de GAST-3 e GAST-5.
+
 ## Retomar a revisão pelo celular
 
 O proprietário pediu continuidade a partir do PR #90, com prioridade para BTG, Rico, XP e acesso pelo celular. O modo combinado é opcional e usa a rede privada do computador ligado. As credenciais do Passport ficam no PC. Os testes são sintéticos. A compatibilidade de cada conexão depende do que o titular efetivamente habilitou e do que a instituição disponibiliza.
