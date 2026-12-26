@@ -8,7 +8,7 @@ Verificar Java, Node, PostgreSQL, versões LTS, hospedagem gratuita e limites, t
 Identidade, contas, lançamentos manuais, categorias, receitas, despesas, transferências, saldo com fonte/data e painel responsivo. Testar valores, autorização, saldos desconhecidos e transferências. **Externo:** validação de usabilidade em celular e acessibilidade.
 ## Fase 2 — Cartões e importação (parcial)
 Fatura por compra/vencimento, parcelas, estornos, pagamentos, importação OFX/CSV escolhida após verificar formatos reais e conciliação revisável. Testar reimportação, duplicatas e arredondamento; PDF somente se viável e validado. **Externo:** arquivos reais mantidos fora do repositório e conferência pelo usuário.
-## Fase 3 — Integração bancária
+## Fase 3 — Integração bancária (parcial)
 Avaliar rapidamente em paralelo à fase 1 o conector pessoal e cobertura; integrar somente após comprovar termos, consentimento, preço e privacidade. Testar em sandbox falhas, atualização, revogação e idempotência. **Externo:** Nubank, BTG, Rico/XP, 99Pay e Samsung Wallet precisam ser verificados individualmente; wallet pode refletir cartão subjacente, sem conexão própria garantida. Testes reais documentados sem segredos.
 ## Fase 4 — Planejamento e relatórios (parcial)
 Orçamentos, metas, categorias, recorrências, previsão explícita, alertas e relatórios; testes de fronteira mensal e alertas. **Externo:** entrega de notificações em aparelhos/navegadores reais e permissões.
@@ -30,7 +30,7 @@ O [guia de entrada](../README.md) apresenta um exemplo com dados fictícios. O [
 | Gastos | Filtros combinados, composição do total, categorias, contas e evolução de até 12 meses | Só os registros disponíveis entram no cálculo |
 | Cartões | Compras, estornos, parcelas previstas, faturas, vencimentos e vínculos de pagamento | Previsão e vencimento não confirmam o pagamento |
 | Planejamento | Limites por categoria, filtros por situação, metas e recorrências mensais | Sem entrega de notificações externas |
-| Importação | CSV próprio, OFX em reais, planilha com colunas mapeadas, alertas de duplicidade e conta opcional para itens novos | Layouts reais de BTG, Rico e XP a confirmar. Consulta da Pluggy restrita ao ambiente de teste |
+| Importação | CSV próprio, OFX em reais, planilha com colunas mapeadas, alertas de duplicidade, conta opcional e [leitura pessoal opcional pelo Passport](SERVICO_PASSPORT.md) | Layouts e dados disponibilizados por BTG, Rico e XP Banking a confirmar pelo titular |
 | Instalação web | Manifesto, atalhos, ajuda de instalação, captura offline opcional, cópia cifrada e retorno manual ao diário | Instalação e abertura a conferir no aparelho físico. A consulta ao diário exige o servidor |
 | Validação | Portão local, CI de PRs e revisão de capturas fictícias em ensaio isolado | Restauração pessoal e HTTPS privado no celular dependem do titular |
 
@@ -40,4 +40,4 @@ Continuam em aberto a validação da instalação como PWA no telefone, a sincro
 
 O [pacote local para Windows](PACOTE_WINDOWS.md) permite conferir o diário em sessões sucessivas e recuperar uma cópia protegida em um segundo banco. O ensaio usa somente dados fictícios. A conferência da recuperação pessoal ainda depende do titular.
 
-Backup criptografado com teste de restauração sintético; acesso privado Tailscale Serve preparado, não instalado nem validado em dispositivo real; cliente Pluggy experimental em sandbox, ainda sem integração na aplicação. Não interpretar esses preparativos como backup real agendado, hospedagem na nuvem, acesso remoto já operacional ou integração bancária de produção. Ver docs/BACKUP.md, ACESSO_REMOTO.md e PLUGGY.md.
+A [restauração de backup](BACKUP.md) tem teste sintético. O [acesso privado](ACESSO_REMOTO.md) exige configuração local e prova no telefone. O ensaio do [sandbox](PLUGGY.md) é separado do [modo pessoal do Passport](SERVICO_PASSPORT.md), opcional e somente para leitura com autorização do titular. A consulta real depende da instituição e da permissão concedida. Rico e XP Banking são conexões distintas. A agenda de backup, a hospedagem e a instalação física continuam sem confirmação.

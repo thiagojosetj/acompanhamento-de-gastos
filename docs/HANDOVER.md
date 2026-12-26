@@ -6,11 +6,11 @@ Abra o chat no projeto **Projeto acompanhamento de gastos**, vinculado à pasta 
 
 ## Antes de começar
 
-As entregas atuais seguem para [`main`](https://github.com/thiagojosetj/acompanhamento-de-gastos/tree/main). Antes de retomar uma cópia antiga, confira `git status --short --branch` e `git worktree list`. Preserve as alterações locais ao escolher a cópia de desenvolvimento.
+As entregas atuais seguem para [`main`](https://github.com/thiagojosetj/acompanhamento-de-gastos/tree/main). Antes de retomar uma cópia antiga, confira `git status --short --branch` e `git worktree list`. Preserve as alterações locais ao escolher a cópia de desenvolvimento. Em cada computador, confira o [Jira do Gastos](JIRA.md) antes de trabalhar e registre as evidências após a entrega.
 
-Para o portão completo, instale JDK 21, Maven 3.9, Node.js, Python 3, PowerShell 7 e Docker Desktop com contêineres Linux. Para executar o diário, use o [roteiro de banco persistente](#experimentar-no-próprio-computador). O [ensaio da revisão](REVISAO_SINTETICA.md) tem banco descartável e processo próprios. Nenhum dado do ensaio deve entrar no diário.
+Para o portão completo, instale JDK 21, Maven 3.9, Node.js, Python 3.11 ou mais recente, PowerShell 7 e Docker Desktop com contêineres Linux. Para executar o diário, use o [roteiro de banco persistente](#experimentar-no-próprio-computador). O [ensaio da revisão](REVISAO_SINTETICA.md) tem banco descartável e processo próprios. Nenhum dado do ensaio deve entrar no diário.
 
-O protótipo roda localmente. Não há hospedagem, backup agendado, criptografia de disco própria, integração bancária real, recuperação de senha ou autenticação multifator. A preparação para acesso privado, cópia cifrada e conexão experimental está documentada abaixo. Não exponha o servidor nem o banco à internet. Use dados fictícios até preparar o backup, proteger o dispositivo e rever a segurança.
+O diário roda localmente. Hospedagem, backup agendado, criptografia de disco própria, recuperação de senha e autenticação multifator continuam fora desta entrega. A leitura pessoal opcional pelo [Passport](SERVICO_PASSPORT.md) exige autorização do titular. Os testes em ambiente isolado não comprovam a disponibilidade de produtos e movimentos reais da instituição. Não exponha o servidor nem o banco à internet. Use dados fictícios até preparar o backup, proteger o dispositivo e rever a segurança.
 
 ## Portão reproduzível no Windows
 Na raiz do repositório, execute `pwsh -NoProfile -File scripts/verify.ps1`. O script cria e remove o próprio PostgreSQL temporário. Com dados fictícios, executa Maven `clean verify`, confere se a demonstração está fora do JAR, testa o JavaScript e verifica a prontidão do acesso remoto, o backup e as mutações do PIT. O PMD analisa o Java de produção. Confira os testes e as mutações sobreviventes em `backend/target/surefire-reports` e `backend/target/pit-reports`. O sucesso do comando não significa eliminação de todas as mutações.
