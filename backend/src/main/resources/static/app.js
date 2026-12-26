@@ -192,6 +192,7 @@ const goalFields = ["goal-name", "goal-target", "goal-deadline", "goal-progress"
 let goalHistoryVersion = 0, goalHistoryId = null, goalHistoryCursors = [], goalHistoryBefore = null, goalHistoryNext = null, goalHistoryWrites = 0;
 let goalHistoryTrigger = null;
 let transferVersion = 0;
+let cancelTransferLoad, cancelRefundLoad;
 let refundVersion = 0, refundOffset = 0, refundCandidates = [], refundCandidateOwner = null;
 let refundAmountTouched = false, refundConfirmedNotice = false;
 let interruptedCategoryParent = "";
@@ -1532,9 +1533,15 @@ async function loadMonth() {
     loadCategories();
     loadAccounts();
     loadGoals();
-    loadTransfers();
-    if (Array.isArray(data.refunds)) { renderRefunds(data.refunds); loadRefundCandidates(); }
-    else clearRefunds("Estornos indisponíveis. Atualize o mês.");
+    const transfersAtStart = transferVersion;
+    cancelTransferLoad = deferSectionLoad("transfer", loadTransfers,
+      () => transfersAtStart === transferVersion && !pendingAccountMutations.size);
+    if (Array.isArray(data.refunds)) {
+      renderRefunds(data.refunds);
+      const refundsAtStart = refundVersion;
+      cancelRefundLoad = deferSectionLoad("refund", loadRefundCandidates,
+        () => refundsAtStart === refundVersion);
+    } else clearRefunds("Estornos indisponíveis. Atualize o mês.");
     loadRecurrences(month);
     loadInstallments();
     loadInvoices();
@@ -1748,6 +1755,41 @@ function renderRefundSelection() {
 
 byId("refund-original").addEventListener("change", renderRefundSelection);
 
+function deferSectionLoad(name, load, current) {
+  const section = byId(name + "-heading").closest?.("section");
+  let observer, done = false;
+
+  function cancel() {
+    if (done) return;
+    done = true;
+    section?.removeEventListener("focusin", start);
+    observer?.disconnect();
+  }
+
+  function start() {
+    if (done) return;
+    cancel();
+    if (current() && !ledgerHasPendingOperation()) load();
+    else byId(name + "-status").textContent = "Lista indisponível. Atualize o mês.";
+  }
+
+  if (!section || typeof IntersectionObserver !== "function" || section.contains(document.activeElement)) {
+    start();
+    return cancel;
+  }
+  byId(name + "-status").textContent = "A lista será carregada ao se aproximar desta seção ou ao entrar nela pelo teclado.";
+  section.addEventListener("focusin", start);
+  try {
+    observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) start();
+    }, {rootMargin: "300px 0px"});
+    observer.observe(section);
+  } catch {
+    start();
+  }
+  return cancel;
+}
+
 function clearRefundCandidates() {
   refundCandidates = [];
   refundCandidateOwner = null;
@@ -1761,6 +1803,8 @@ function clearRefundCandidates() {
 }
 
 function clearRefunds(message) {
+  cancelRefundLoad?.();
+  cancelRefundLoad = null;
   refundVersion++;
   refundOffset = 0;
   clearRefundCandidates();
@@ -1871,6 +1915,8 @@ byId("refund-amount").addEventListener("input", () => {
 });
 
 function clearTransfers(message) {
+  cancelTransferLoad?.();
+  cancelTransferLoad = null;
   transferVersion++; transferCandidates = [];
   transferCandidateOffset = 0; transferLinkOffset = 0; transferFirst = null; transferSecond = null;
   byId("transfer-first").replaceChildren(); byId("transfer-second").replaceChildren();

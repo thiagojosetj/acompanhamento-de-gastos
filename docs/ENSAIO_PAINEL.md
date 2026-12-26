@@ -56,6 +56,8 @@ Em 320 px, o navegador perde a resposta após a gravação de um cartão, de uma
 
 Duas abas usam a mesma sessão descartável. O navegador interrompe uma criação antes de chegar ao servidor. A segunda aba atualiza o mês e confirma a ausência do recibo. Dados diferentes são recusados sem envio. O ensaio confere um único envio explícito com a chave original, um lançamento na lista e a recuperação da confirmação na primeira aba. Nenhum identificador de operação é impresso.
 
+Em outra aba de 360 px, o ensaio conta os pedidos de originais para estorno e de transferências. Confere zero pedidos no topo com o resumo visível, uma consulta ao aproximar a seção de estornos e outra ao focar o título de transferências sem rolar a página. Voltar aos títulos mantém uma consulta por lista.
+
 ### Aviso de orçamento
 
 O aviso da visão geral mostra o excesso do orçamento e leva ao filtro das categorias acima do limite. O ensaio verifica o foco no filtro, a largura de 320 px e a remoção do aviso enquanto há uma alteração sem confirmação.

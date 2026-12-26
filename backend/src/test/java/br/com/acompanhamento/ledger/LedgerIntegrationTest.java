@@ -1681,6 +1681,48 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void refundCandidatesFilterBeforePagingAndKeepTheTwoHundredthItem() throws Exception {
+        jdbc.update("""
+                INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind)
+                SELECT gen_random_uuid(), ?, DATE '2026-01-01' + i, 'Synthetic', 100, 'EXPENSE'
+                FROM generate_series(0, 199) i
+                """, alice);
+        var excluded = UUID.randomUUID();
+        var day = LocalDate.of(2026, 12, 1);
+        jdbc.update("""
+                INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind, deleted_at)
+                VALUES (?, ?, ?, 'Refunded', 100, 'EXPENSE', null),
+                       (gen_random_uuid(), ?, ?, 'Deleted', 100, 'EXPENSE', now()),
+                       (gen_random_uuid(), ?, ?, 'Income', 100, 'INCOME', null),
+                       (gen_random_uuid(), ?, ?, 'Other', 100, 'EXPENSE', null)
+                """, excluded, alice, day, alice, day, alice, day, bob, day);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", excluded, 0L, day, 100L, null), () -> alice);
+        var page = refundService.candidates(alice, 0);
+        assertEquals(200, page.candidates().size());
+        assertEquals(false, page.more());
+        assertEquals("2026-01-01", page.candidates().getLast().date());
+        assertEquals(200, page.candidates().stream().map(RefundService.Candidate::id).distinct().count());
+        assertEquals(1, refundService.candidates(bob, 0).candidates().size());
+
+        UUID oldest = UUID.randomUUID();
+        ledger.insert(oldest, UUID.randomUUID(), alice, LocalDate.of(2025, 12, 31), "Card", 100, Transaction.Kind.CARD_PURCHASE);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", oldest, 0L, day, 35L, null), () -> alice);
+        UUID canceled = UUID.randomUUID();
+        refundService.apply(canceled, new RefundService.Input("REFUND_CREATE", oldest, 0L, day, 65L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, canceled), () -> alice);
+        var first = refundService.candidates(alice, 0);
+        assertEquals(page.candidates(), first.candidates());
+        assertEquals(true, first.more());
+        var last = refundService.candidates(alice, 200);
+        assertEquals(1, last.candidates().size());
+        assertEquals(false, last.more());
+        assertEquals(oldest, last.candidates().getFirst().id());
+        assertEquals(35, last.candidates().getFirst().refundedMinor());
+        assertEquals(List.of(), refundService.candidates(alice, 201).candidates());
+        mvc.perform(get("/api/refunds/candidates?offset=-1").with(user(alice))).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void refundCandidatesRejectADifferentLedgerContextWithoutReturningItsContents() throws Exception {
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
         ledger.insert(first, UUID.randomUUID(), alice, java.time.LocalDate.of(2026, 12, 1), "synthetic-a", 10000,

@@ -37,6 +37,8 @@ Ao abrir o histórico de uma meta, o foco vai ao título do histórico e retorna
 
 ### Filtros mensais do diário
 
+O resumo e os estornos registrados aparecem com o mês. O painel consulta os originais para estorno e os vínculos de transferências separadamente quando cada seção chega a 300 px da área visível ou recebe foco. Sem suporte à observação de visibilidade, a consulta é imediata. Os botões de paginação consultam a página solicitada diretamente.
+
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
 
 Com filtros ativos e resultados, “Subtotais da seleção” soma separadamente as despesas e compras no cartão e as receitas visíveis. O traço indica que a seleção não tem registros daquele grupo. A soma de despesas e compras é bruta. Estornos ficam fora da lista, assim como ficam fora dos subtotais as transferências, os pagamentos de fatura e os movimentos de investimento. Nenhum desses filtros altera o gasto líquido do mês.
