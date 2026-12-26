@@ -1,12 +1,14 @@
 """Small synthetic reports for the final verification step."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from check_reports import check_reports
+from check_reports import check_reports, filesystem_ms, mark_step
 
 
 CASE = '<testcase name="example" classname="ExampleTest"/>'
@@ -44,6 +46,114 @@ class ReportTest(unittest.TestCase):
 
     def check(self):
         return check_reports(self.root, 1000, 1999, 2000, 2999)
+
+    def test_boundary_uses_the_closed_marker_time_instead_of_the_wall_clock(self):
+        marker = self.root / "marker"
+        marker.touch()
+        os.utime(marker, (1, 1))
+        with patch("check_reports.tempfile.NamedTemporaryFile", return_value=marker.open("rb")):
+            self.assertEqual(filesystem_ms(self.root), 1000)
+        self.assertFalse(marker.exists())
+
+    def test_step_starts_remove_only_their_own_reports_even_on_a_tied_clock(self):
+        other = self.suite.with_name("TEST-Two.xml")
+        unrelated = self.suite.with_name("other.xml")
+        for path in (other, unrelated):
+            self.write(path, SUITE)
+        with patch("check_reports.filesystem_ms", return_value=1000):
+            start = mark_step(self.root, "java")
+            self.assertTrue(self.pit.is_file())
+            self.assertTrue(unrelated.is_file())
+            self.assertFalse(other.exists())
+            self.assertFalse(self.suite.exists())
+            self.write(self.suite, SUITE)
+            end = mark_step(self.root, "end")
+            os.utime(self.pit, (1, 1))
+            pit_start = mark_step(self.root, "pit")
+            self.assertFalse(self.pit.exists())
+            with self.assertRaises(ValueError):
+                check_reports(self.root, start, end, pit_start, 1000)
+            self.write(self.pit, PIT)
+            os.utime(self.pit, (1, 1))
+            pit_end = mark_step(self.root, "end")
+            self.assertEqual(check_reports(self.root, start, end, pit_start, pit_end)[0], 1)
+
+    def test_marker_cli_and_fast_writes_use_the_same_filesystem(self):
+        script = self.root / "scripts" / "quality" / "check_reports.py"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).with_name("check_reports.py"), script)
+        backend = self.root / "backend"
+        backend.mkdir()
+        target = backend / "target"
+
+        def mark(stage):
+            result = subprocess.run([sys.executable, "-B", str(script), "--mark", stage],
+                                    cwd=self.root, capture_output=True, check=True)
+            return int(result.stdout)
+
+        java_start = mark("java")
+        suite = target / "surefire-reports" / self.suite.name
+        suite.parent.mkdir(parents=True)
+        suite.write_text(SUITE, encoding="utf-8")
+        java_end = mark("end")
+        pit_start = mark("pit")
+        pit = target / "pit-reports" / self.pit.name
+        pit.parent.mkdir()
+        pit.write_text(PIT, encoding="utf-8")
+        pit_end = mark("end")
+        self.assertEqual(check_reports(target, java_start, java_end, pit_start, pit_end)[0], 1)
+        self.assertEqual(list(backend.iterdir()), [target])
+
+    def test_marker_rejects_a_redirected_report_folder(self):
+        original = self.suite.parent.rename(self.root / "unrelated")
+        if os.name == "nt":
+            # A junction does not require Windows developer mode or elevation.
+            subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                            "$null = New-Item -ItemType Junction -Path 'surefire-reports' "
+                            "-Target (Resolve-Path 'unrelated') -ErrorAction Stop"],
+                           cwd=self.root, check=True, capture_output=True)
+        else:
+            self.suite.parent.symlink_to(original, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            mark_step(self.root, "java")
+        with self.assertRaises(ValueError):
+            self.check()
+        self.assertTrue((original / self.suite.name).is_file())
+
+    def test_all_markers_reject_a_redirected_backend(self):
+        parent = self.root / "backend"
+        actual = self.root / "other"
+        actual.mkdir()
+        if os.name == "nt":
+            subprocess.run(["pwsh", "-NoProfile", "-Command",
+                            "$null = New-Item -ItemType Junction -Path 'backend' "
+                            "-Target (Resolve-Path 'other') -ErrorAction Stop"],
+                           cwd=self.root, check=True, capture_output=True)
+        else:
+            parent.symlink_to(actual, target_is_directory=True)
+        with patch("check_reports.filesystem_ms") as timer:
+            for stage in ("java", "pit", "end"):
+                with self.subTest(stage=stage), self.assertRaises(ValueError):
+                    mark_step(parent / "target", stage)
+            timer.assert_not_called()
+        self.assertFalse(list(actual.iterdir()))
+
+    def test_invalid_report_path_does_not_remove_other_reports(self):
+        unexpected = self.suite.with_name("TEST-directory.xml")
+        unexpected.mkdir()
+        with self.assertRaises(ValueError):
+            mark_step(self.root, "java")
+        self.assertTrue(unexpected.is_dir())
+        self.assertTrue(self.suite.is_file())
+
+    def test_one_millisecond_outside_either_boundary_is_rejected(self):
+        for path, times in ((self.suite, (999, 2000)), (self.pit, (1999, 3000))):
+            for stamp in times:
+                with self.subTest(report=path.name, stamp=stamp):
+                    os.utime(path, ns=(stamp * 1_000_000,) * 2)
+                    with self.assertRaises(ValueError):
+                        self.check()
+            self.write(path, SUITE if path == self.suite else PIT)
 
     def test_counts_reports_without_turning_timeouts_into_kills(self):
         self.write(self.suite.with_name("TEST-Two.xml"), SUITE)

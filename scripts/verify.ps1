@@ -4,6 +4,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Check the Gastos task in the PR title.' }
 & python -B (Join-Path $PSScriptRoot 'ci/test_jira_delivery.py')
 if ($LASTEXITCODE -ne 0) { throw 'Jira delivery tests failed.' }
 $repo = Split-Path -Parent $PSScriptRoot
+$reportScript = Join-Path $repo 'scripts/quality/check_reports.py'
+function Get-ReportBoundary([string]$stage) {
+    $stamp = & python -B $reportScript --mark $stage
+    if ($LASTEXITCODE -ne 0 -or $stamp -isnot [string] -or $stamp -cnotmatch '^[1-9][0-9]*$') {
+        throw 'Could not establish the report window.'
+    }
+    return $stamp
+}
+
 $name = 'codex-gastos-test-' + [guid]::NewGuid().ToString('N')
 try {
     $env:POSTGRES_USER = 'synthetic'
@@ -23,10 +32,10 @@ try {
         Start-Sleep -Seconds 1
     }
     if (-not $ready) { throw 'Test database did not become ready.' }
-    $javaStart = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $javaStart = Get-ReportBoundary 'java'
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') clean verify
     if ($LASTEXITCODE -ne 0) { throw 'Maven verification failed.' }
-    $javaEnd = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $javaEnd = Get-ReportBoundary 'end'
     $jars = @(Get-ChildItem -LiteralPath (Join-Path $repo 'backend/target') -File -Filter 'gastos-*.jar')
     if ($jars.Count -ne 1) { throw 'Expected one application JAR.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($jars[0].FullName)
@@ -57,12 +66,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Sandbox launcher tests failed.' }
     & python -B (Join-Path $repo 'scripts/android/test-assistant.py')
     if ($LASTEXITCODE -ne 0) { throw 'USB assistant tests failed.' }
-    $pitStart = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $pitStart = Get-ReportBoundary 'pit'
     & mvn -B -f (Join-Path $repo 'backend/pom.xml') org.pitest:pitest-maven:mutationCoverage
     if ($LASTEXITCODE -ne 0) { throw 'Mutation analysis failed.' }
-    $pitEnd = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $pitEnd = Get-ReportBoundary 'end'
     $target = Join-Path $repo 'backend/target'
-    $summary = & python -B (Join-Path $repo 'scripts/quality/check_reports.py') $target $javaStart $javaEnd $pitStart $pitEnd
+    $summary = & python -B $reportScript $target $javaStart $javaEnd $pitStart $pitEnd
     $pattern = '^Verified reports Java=[1-9][0-9]* KILLED=[0-9]+ SURVIVED=[0-9]+ NO_COVERAGE=[0-9]+ TIMED_OUT=[0-9]+$'
     # At least one PIT count must be positive, even when no mutation was killed.
     if ($LASTEXITCODE -ne 0 -or $summary -isnot [string] -or $summary -cnotmatch $pattern -or
