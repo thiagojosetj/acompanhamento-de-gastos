@@ -41,6 +41,12 @@ Na lista de lançamentos, a busca por descrição ignora diferenças de maiúscu
 
 Com filtros ativos e resultados, “Subtotais da seleção” soma separadamente as despesas e compras no cartão e as receitas visíveis. O traço indica que a seleção não tem registros daquele grupo. A soma de despesas e compras é bruta. Estornos ficam fora da lista, assim como ficam fora dos subtotais as transferências, os pagamentos de fatura e os movimentos de investimento. Nenhum desses filtros altera o gasto líquido do mês.
 
+### Confirmação de cartões, faturas e planos parcelados
+
+Enquanto a aba aguarda uma confirmação, o painel compara os campos com o formulário original. A confirmação direta ou pela lista só limpa o formulário da mesma tentativa quando os campos continuam iguais. A comparação preserva espaços, centavos ainda em edição, datas incompletas e a escolha do cartão. Se você digitar ou selecionar novamente o valor original, o painel também preserva o rascunho. Cada formulário acompanha suas próprias alterações. Os campos ficam na memória da aba até a confirmação, cancelamento ou saída. Se a página recarregar, confira o registro anterior na lista antes de enviar outro. O painel não envia o novo rascunho por conta própria.
+
+Se outra aba usar a mesma chave para cadastrar um plano diferente, a atualização da lista mantém o rascunho e avisa sobre a divergência. A conferência compara o nome, o total em centavos, a quantidade de parcelas e a primeira data. Confira a compra registrada antes de enviar o rascunho como uma nova compra.
+
 ### Vínculo de compras parceladas
 
 A lista de cada parcela mostra apenas compras de cartão do mês selecionado com o valor exato da parcela e ainda livres em todos os planos. Compras diferentes com o mesmo valor continuam elegíveis. Se a lista estiver vazia, o seletor explica o motivo e o botão de vínculo fica desabilitado. Uma desvinculação confirmada libera a compra na próxima leitura. Uma operação incerta mantém o aviso e as opções de recuperação. Vincular e desvincular não alteram o gasto realizado.

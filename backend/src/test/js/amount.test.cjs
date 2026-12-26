@@ -662,6 +662,268 @@ test("invoice operation survives reload and rejects different payload", async ()
   assert.equal(storage.size, 0);
 });
 
+async function financeDraftPanel(kind, {lost = false, rejected = false, foreign = false} = {}) {
+  const plan = kind === "installment";
+  const cards = ["Principal", "Outro"].map((name, i) => ({id:"card-" + i, name}));
+  const formValues = {
+    card: {"card-name":"Cartão fictício"},
+    invoice: {"invoice-card":cards[0].id, "invoice-start":"2026-10-01", "invoice-end":"2026-10-31",
+      "invoice-due":"2026-11-08", "invoice-total":"1,00"},
+    installment: {"installment-name":"Plano fictício", "installment-total":"1,00",
+      "installment-count":"1", "installment-date":"2026-10-01"}
+  }[kind];
+  let release, requestId, resets = 0;
+  const ids = [];
+  const writes = [];
+  const navigator = {locks:{request:async (_name, options, callback) => {
+    if (callback) await new Promise(resolve => { release = resolve; });
+    return (callback || options)({});
+  }}};
+  const {app, document, storage} = ledgerSessionApp(async (url, options) => {
+    if (options.method === "POST" || options.method === "PUT") {
+      writes.push(JSON.parse(options.body));
+      requestId = plan ? options.headers["Idempotency-Key"] : url.split("/").at(-1);
+      ids.push(requestId);
+      if (lost && writes.length === 1) throw new Error("lost response");
+      return rejected ? {ok:false, status:400} : {ok:true, status:204};
+    }
+    const ok = body => ({ok:true, json:async () => body});
+    if (url === "/api/installment-plans") {
+      const firstDate = formValues["installment-date"];
+      const saved = {id:"plan", requestId, name:"Plano fictício", count:1, totalMinor:100, active:true, revision:0,
+        firstDate, parts:[{number:1, amountMinor:100, referenceDate:firstDate, transactionId:null, linkId:null}]};
+      return ok({ownerToken:testOwnerToken, currency:"BRL", plans:requestId && !rejected ? [saved] : []});
+    }
+    if (url === "/api/manual-invoices") return ok({ownerToken:testOwnerToken, currency:"BRL", cards, invoices:[]});
+    if (url === "/api/manual-finance-operations/" + requestId) return ok({status:kind.toUpperCase()});
+    return {ok:false, status:404};
+  }, new Map(), {navigator});
+  const get = id => document.getElementById(id);
+  const form = get(kind + "-form");
+  form.reset = () => {
+    for (const id of Object.keys(formValues)) get(id).value = "";
+    resets++;
+  };
+  const refresh = plan ? app.installments : app.invoices;
+  await refresh();
+  for (const [id, value] of Object.entries(formValues)) get(id).value = value;
+  if (foreign) {
+    storage.set("gastos-installment-pending:" + testOwnerToken, "00000000-0000-4000-8000-000000000059");
+    get("installment-name").value = "Outro plano";
+  }
+  const submit = () => form.listeners.submit({preventDefault() {}});
+  const done = submit();
+  await waitForTestCallback(() => release);
+  const finish = async (reload = true) => {
+    release();
+    await done;
+    if (lost && writes.length) {
+      assert.equal(storage.size, 1);
+      assert.doesNotMatch([...storage.values()].join(""), /fictício|2026-|1,00|card-0/);
+      if (reload) await refresh();
+    }
+  };
+  const retry = async () => {
+    release = null;
+    const again = submit();
+    await waitForTestCallback(() => release);
+    release();
+    await again;
+  };
+  return {get, storage, writes, ids, finish, retry, refresh, resets:() => resets, logout:app.logout};
+}
+
+for (const [kind, field, intermediate] of [
+  ["card", "card-name", ""], ["invoice", "invoice-card", "card-1"],
+  ["invoice", "invoice-total", "1,0"], ["installment", "installment-total", "1,0"]
+]) {
+  for (const step of ["confirmation", "receipt", "retry"]) {
+    test("finance draft preserves a retyped " + field + " on " + step, async () => {
+      const panel = await financeDraftPanel(kind, {lost:step !== "confirmation"});
+      if (step !== "confirmation") await panel.finish(false);
+      const input = panel.get(field);
+      const original = input.value;
+      assert.equal(input.disabled, false);
+      for (const value of [intermediate, original]) {
+        input.value = value;
+        panel.get(kind + "-form").listeners.input?.({target:input});
+      }
+      if (step === "confirmation") await panel.finish();
+      else if (step === "receipt") await panel.refresh();
+      else await panel.retry();
+      assert.equal(input.value, original);
+      assert.equal(panel.resets(), 0);
+      assert.equal(panel.storage.size, 0);
+      assert.equal(panel.writes.length, step === "retry" ? 2 : 1);
+      assert.equal(new Set(panel.ids).size, 1);
+    });
+  }
+}
+
+test("a different finance form's input and a blur do not keep an unchanged draft", async () => {
+  const panel = await financeDraftPanel("invoice", {lost:true});
+  await panel.finish(false);
+  panel.get("card-name").value = "Outro cartão";
+  panel.get("card-form").listeners.input?.({target:panel.get("card-name")});
+  panel.get("invoice-form").listeners.change?.({target:panel.get("invoice-total")});
+  await panel.refresh();
+  assert.equal(panel.resets(), 1);
+  assert.equal(panel.get("card-name").value, "Outro cartão");
+  assert.equal(panel.storage.size, 0);
+});
+
+test("finance draft cannot be cleared by the plan from a different tab with the same pending key", async () => {
+  const panel = await financeDraftPanel("installment", {lost:true, foreign:true});
+  await panel.finish();
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.writes.length, 1);
+  assert.equal(panel.writes[0].name, "Outro plano");
+  assert.equal(panel.get("installment-name").value, "Outro plano");
+  assert.equal(panel.resets(), 0);
+});
+
+for (const [field, value, outcome = "lost"] of [
+  ["name", "Outro plano"], ["totalMinor", 101], ["count", 2], ["firstDate", "2026-10-02"],
+  ["name", "Outro plano", "confirmed"], ["name", "Outro plano", "replaced"], ["name", "Outro plano", "conflict"]
+]) {
+  test("installment receipt keeps the originating draft when the other tab changed " + field + " · " + outcome, async () => {
+    const storage = new Map(), posts = [];
+    let saved;
+    const tab = () => ledgerSessionApp(async (url, options) => {
+      if (url !== "/api/installment-plans") return {ok:false, status:404};
+      if (options.method !== "POST") return {ok:true, json:async () => ({
+        ownerToken:testOwnerToken, currency:"BRL", plans:saved ? [saved] : []
+      })};
+      const requestId = options.headers["Idempotency-Key"];
+      posts.push(requestId);
+      if (posts.length === 1 || (posts.length === 3 && outcome === "replaced")) throw new Error("never reached server");
+      if (posts.length === 3) return {ok:false, status:409};
+      const plan = JSON.parse(options.body);
+      saved = {...plan, id:"plan", requestId, active:true, revision:0,
+        parts:Array.from({length:plan.count}, (_, i) => ({number:i + 1, amountMinor:plan.totalMinor / plan.count,
+          referenceDate:i ? "2026-11-01" : plan.firstDate}))};
+      if (outcome === "confirmed" || outcome === "replaced") return {ok:true, status:201};
+      throw new Error("lost reply");
+    }, storage, {crypto:webcrypto});
+    const a = tab(), b = tab();
+    const get = name => a.document.getElementById("installment-" + name);
+    const x = {name:"Plano original", totalMinor:100, count:1, firstDate:"2026-10-01"};
+    const fields = {name:x.name, total:"1,00", count:"1", date:x.firstDate};
+    for (const [name, value] of Object.entries(fields)) get(name).value = value;
+    get("form").reset = () => { for (const name of Object.keys(fields)) get(name).value = ""; };
+    await a.app.installments();
+    await get("form").listeners.submit({preventDefault() {}});
+    await b.app.installments();
+    await b.app.purchase({...x, [field]:value});
+    assert.equal(posts.length, 2);
+    assert.equal(posts[0], posts[1]);
+    const confirmed = outcome === "confirmed" || outcome === "replaced";
+    assert.deepEqual([...storage.values()], confirmed ? [] : [posts[0]]);
+    if (outcome === "replaced") {
+      await b.app.purchase({...x, name:"Compra seguinte"});
+      assert.notEqual(posts[2], posts[0]);
+      assert.deepEqual([...storage.values()], [posts[2]]);
+    }
+    if (outcome === "conflict") {
+      await get("form").listeners.submit({preventDefault() {}});
+      assert.equal(posts[2], posts[0]);
+      assert.match(get("message").textContent, /não correspondem/);
+      assert.deepEqual([...storage.values()], [posts[0]]);
+    }
+    const count = posts.length;
+    await a.app.installments();
+    assert.deepEqual([...storage.values()], outcome === "replaced" ? [posts[2]] : []);
+    for (const [name, value] of Object.entries(fields)) assert.equal(get(name).value, value);
+    assert.match(get("message").textContent, /diferente|diverg/);
+    if (outcome === "replaced") assert.match(get("message").textContent, /outra compra pendente/);
+    assert.equal(posts.length, count);
+  });
+}
+
+for (const [kind, original, changed] of [
+  ["CARD", {name:"Principal"}, {name:"Outro"}],
+  ["INVOICE", {cardId:"cartao", periodStart:"2026-10-01", periodEnd:"2026-10-31", dueDate:"2026-11-10", totalMinor:100}, {totalMinor:101}]
+]) test("another tab cannot submit different data under the same reservation for " + kind, async () => {
+  const storage = new Map(), puts = [];
+  const tab = () => ledgerSessionApp(async (url, options) => {
+    if (options.method === "PUT") { puts.push(url); throw new Error("never reached server"); }
+    return {ok:false, status:404};
+  }, storage);
+  const a = tab(), b = tab();
+  for (const panel of [a, b]) panel.app.session(testOwnerToken);
+  await a.app.finance(kind, null, original);
+  const first = [...storage];
+  await b.app.finance(kind, null, {...original, ...changed});
+  assert.equal(puts.length, 1);
+  assert.equal(first.length, 1);
+  assert.deepEqual([...storage], first);
+  assert.match(b.document.getElementById("invoice-message").textContent, /mesmos dados/);
+});
+
+for (const [kind, field, value] of [["card", "card-name", "Cartão fictício "],
+    ["invoice", "invoice-total", "1,0"], ["installment", "installment-total", "1,0"]]) {
+  test("finance draft preserves raw " + field + " when repeating the original operation", async () => {
+    const panel = await financeDraftPanel(kind, {lost:true});
+    await panel.finish(false);
+    panel.get(field).value = value;
+    await panel.retry();
+    assert.equal(panel.writes.length, 2);
+    assert.deepEqual(panel.writes[0], panel.writes[1]);
+    assert.equal(panel.ids[0], panel.ids[1]);
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.get(field).value, value);
+    assert.equal(panel.resets(), 0);
+  });
+}
+
+for (const lost of [false, true]) {
+  for (const [kind, field, value] of [
+    ["card", "card-name", "Cartão fictício "], ["invoice", "invoice-total", "1,0"],
+    ["invoice", "invoice-card", "card-1"], ["invoice", "invoice-due", ""],
+    ["installment", "installment-name", "Plano fictício "], ["installment", "installment-total", "1,0"],
+    ["installment", "installment-date", ""], ["installment", "installment-count", "2"]
+  ]) {
+    test("finance draft keeps " + field + " on " + (lost ? "recovery" : "confirmation"), async () => {
+      const panel = await financeDraftPanel(kind, {lost});
+      assert.equal(panel.get(field).disabled, false);
+      panel.get(field).value = value;
+      await panel.finish();
+      assert.equal(panel.writes.length, 1);
+      assert.equal(panel.storage.size, 0);
+      assert.equal(panel.resets(), 0);
+      assert.equal(panel.get(field).value, value);
+    });
+  }
+
+  for (const kind of ["card", "invoice", "installment"]) {
+    test("finance draft clears only unchanged " + kind + " on " + (lost ? "recovery" : "confirmation"), async () => {
+      const panel = await financeDraftPanel(kind, {lost});
+      await panel.finish();
+      assert.equal(panel.resets(), 1);
+      assert.equal(panel.storage.size, 0);
+      assert.equal(panel.writes.length, 1);
+    });
+  }
+}
+
+for (const kind of ["card", "invoice", "installment"]) {
+  test("finance draft keeps the form after a rejected " + kind, async () => {
+    const panel = await financeDraftPanel(kind, {rejected:true});
+    await panel.finish();
+    assert.equal(panel.writes.length, 1);
+    assert.equal(panel.storage.size, 0);
+    assert.equal(panel.resets(), 0);
+  });
+
+  test("finance draft never sends " + kind + " after leaving the session", async () => {
+    const panel = await financeDraftPanel(kind);
+    panel.logout();
+    await panel.finish();
+    assert.equal(panel.writes.length, 0);
+    assert.equal(panel.storage.size, 0);
+  });
+}
+
 async function installmentSelection({samePlan = false, free = true, missingId = false, storage = new Map(), lost = false} = {}) {
   const purchase = {id:"00000000-0000-4000-8000-000000000051", amountMinor:100, date:"2026-12-01",
     description:"Compra fictícia", kind:"CARD_PURCHASE", status:"CONFIRMED", revision:1};
