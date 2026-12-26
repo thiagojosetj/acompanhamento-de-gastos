@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const worker = fs.readFileSync(path.join(__dirname, "../../main/resources/static/clara-worker.js"), "utf8");
 const origin = "https://clara.example";
-const version = "clara-bolso-v2";
+const version = "clara-bolso-v3";
 const assets = new Map([
   ["/bolso.html", "text/html"], ["/bolso.css", "text/css"],
   ["/bolso.js", "text/javascript"], ["/clara-pocket-store.js", "application/javascript"]
@@ -194,16 +194,63 @@ test("repair accepts only fixed messages from the Clara window and restores miss
   assert.equal(request.options.redirect, "error");
 });
 
-test("upgrade prepares the new capture before retiring the old cache", async () => {
-  const sw = harness({active:true, existing:["clara-bolso-v1"]});
+for (const previous of ["clara-bolso-v1", "clara-bolso-v2"]) test("upgrade retains offline capture from " + previous, async () => {
+  const sw = harness({active:true, existing:[previous], navigation: () => Promise.reject(new Error("offline"))});
   const reply = await sw.message({type:"CLARA_CHECK_VERSION"}, {type:"window", url:origin + "/#pocket-heading"});
   assert.equal(reply.type, version);
   assert.equal(sw.calls.length, 0);
   await sw.life("install");
   assert.equal(sw.stores.get(version).size, 4);
-  assert.ok(sw.stores.has("clara-bolso-v1"));
+  assert.ok(sw.stores.has(previous));
   await sw.life("activate");
-  assert.equal(sw.stores.has("clara-bolso-v1"), false);
+  assert.equal(sw.stores.has(previous), false);
+  assert.equal(await sw.route("/"), sw.stores.get(version).get(origin + "/bolso.html"));
+  assert.equal(await sw.route("/clara-pocket-store.js"), sw.stores.get(version).get(origin + "/clara-pocket-store.js"));
+});
+
+test("failed upgrade keeps the previous capture intact while the service is unreachable", async () => {
+  const previous = "clara-bolso-v2";
+  const sw = harness({active:true, existing:[previous], download: () => Promise.reject(new Error("offline"))});
+  const original = sw.stores.get(previous);
+  for (const url of assets.keys()) original.set(origin + url, assetResponse(origin + url));
+  await assert.rejects(sw.life("install"));
+  assert.equal(sw.stores.get(previous), original);
+  assert.equal(original.size, 4);
+  assert.equal(sw.stores.has(version), false);
+});
+
+for (const failure of ["download", "write"]) test("interrupted v3 upgrade resumes after a failed " + failure + " without touching v2", async () => {
+  const previous = "clara-bolso-v2";
+  let offline = failure === "download";
+  const sw = harness({active:true, existing:[previous, version], failPut: failure === "write" ? 2 : -1,
+    download: async request => {
+      if (offline) throw new Error("offline");
+      return assetResponse(request.url);
+    }});
+  const old = sw.stores.get(previous), partial = sw.stores.get(version);
+  for (const path of assets.keys()) old.set(origin + path, assetResponse(origin + path));
+  const original = new Map(old);
+  const html = assetResponse(origin + "/bolso.html");
+  partial.set(html.url, html);
+
+  await assert.rejects(sw.life("install"), failure === "download" ? /offline/ : /disk full/);
+  assert.equal(sw.stores.get(previous), old);
+  for (const [url, response] of original) assert.equal(old.get(url), response);
+  assert.equal(partial.get(html.url), html);
+  assert.equal(partial.size, failure === "download" ? 1 : 2);
+
+  offline = false;
+  const missing = [...assets.keys()].map(path => origin + path).filter(url => !partial.has(url));
+  sw.calls.length = 0;
+  await sw.life("install");
+  await sw.life("install");
+  assert.deepEqual(sw.calls.map(call => call.request.url), missing);
+  assert.equal(partial.size, assets.size);
+  assert.equal(partial.get(html.url), html);
+  assert.equal(sw.stores.get(previous), old);
+  await sw.life("activate");
+  assert.equal(sw.stores.has(previous), false);
+  assert.equal(await sw.route("/bolso.html"), html);
 });
 
 test("a delayed repair cannot reopen an offline cache deleted in another tab", async () => {

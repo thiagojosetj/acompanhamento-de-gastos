@@ -172,17 +172,26 @@
       requireUnchanged(snapshot.raw);
     }
 
-    async function save(rows) {
+    async function saveChecked(rows, current, recheck) {
       requireOpen();
+      requireCondition(typeof recheck === "function");
       const snapshot = state;
       const copies = validatedRows(rows);
       unchangedRows(snapshot.rows, copies);
-      await locked(async () => {
+      function checkSave() {
+        requireCondition(typeof current === "function" && current() === true, "A sessão mudou. Gravação cancelada.");
         requireCurrent(snapshot);
+      }
+      return locked(async () => {
+        checkSave();
         const raw = await encrypt(snapshot.owner, copies, snapshot.key, snapshot.salt);
-        requireCurrent(snapshot);
+        checkSave();
+        const confirmed = await recheck();
+        checkSave();
+        if (confirmed !== true) return false;
         replaceStored(snapshot.raw, raw);
         state = {...snapshot, raw, rows: copies};
+        return true;
       });
     }
 
@@ -206,7 +215,8 @@
         canonicalEnvelope(state.raw);
         return state.raw;
       },
-      save,
+      save(rows) { return saveChecked(rows, () => true, () => true); },
+      saveChecked,
       close() { state = null; },
       destroy
     });

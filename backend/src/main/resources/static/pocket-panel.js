@@ -4,7 +4,7 @@
   const field = name => document.getElementById("pocket-" + name);
   const files = ["/bolso.html", "/bolso.css", "/bolso.js", "/clara-pocket-store.js"];
   const script = "/clara-worker.js";
-  const cacheName = "clara-bolso-v2";
+  const cacheName = "clara-bolso-v3";
   const withSetupLock = task => navigator.locks.request("clara-offline-setup", {mode: "exclusive"}, task);
 
   function ourWorker(registration) {
@@ -102,20 +102,33 @@
     return ctx.current();
   }
 
-  async function clean(ctx, session, entries, body) {
-    const headers = {...await ctx.csrf(), "Content-Type": "text/csv"};
+  async function matchingCopies(ctx, body, csrf) {
+    const headers = {...csrf, "Content-Type": "text/csv", "X-Clara-Pocket": "3"};
     if (!ctx.current() || ctx.busy()) throw new Error();
-    const response = await ctx.fetchLedger("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
-    if (!response.ok || !ctx.current()) throw new Error();
+    // The last preview runs under the vault lock. Never wait indefinitely for the network there.
+    const response = await ctx.fetchLedger("/api/manual-csv/preview",
+      {method: "POST", headers, body, cache: "no-store", signal: AbortSignal.timeout(15000)});
+    if (!response.ok || response.redirected || !ctx.current()) throw new Error();
     const rows = await response.json();
-    if (!ctx.current() || !ctx.matchesCsvPreview(rows, body)) throw new Error();
-    const remaining = entries.filter((_, i) => rows[i].state !== "REPEATED");
+    if (!ctx.current() || ctx.busy() || !ctx.matchesCsvPreview(rows, body)) throw new Error();
+    return rows.map(row => row.state === "REPEATED" && row.matchesCurrent === true);
+  }
+
+  async function clean(ctx, session, entries, body) {
+    const matches = await matchingCopies(ctx, body, await ctx.csrf());
+    const remaining = entries.filter((_, i) => !matches[i]);
     const count = entries.length - remaining.length;
-    if (!count) return "Nenhum item idêntico já importado. O cofre foi preservado.";
-    if (ctx.busy() || !root.confirm("Remover do cofre " + count + " item(ns) idêntico(s) já importado(s)? " +
+    if (!count) return "Nenhum item idêntico no diário atual. O cofre foi preservado.";
+    if (!ctx.current() || ctx.busy() || !root.confirm("Remover do cofre " + count +
+        " item(ns) com data, descrição, valor e tipo iguais aos do diário? " +
         remaining.length + " ficarão no aparelho.")) return "O cofre foi preservado.";
     if (!await verify(ctx) || ctx.busy()) throw new Error();
-    await session.save(remaining);
+    const headers = await ctx.csrf();
+    const saved = await session.saveChecked(remaining, () => ctx.current() && !ctx.busy(), async () => {
+      const rechecked = await matchingCopies(ctx, body, headers);
+      return matches.every((match, i) => match === rechecked[i]);
+    });
+    if (!saved) return "Os lançamentos mudaram durante a confirmação. O cofre foi preservado. Confira novamente.";
     return "Itens já importados removidos do aparelho. Restam " + remaining.length + " no cofre.";
   }
 

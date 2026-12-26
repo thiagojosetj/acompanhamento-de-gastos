@@ -222,7 +222,7 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
     try {
       const registration = await navigator.serviceWorker?.getRegistration("/");
       if (registration?.active?.scriptURL !== location.origin + "/clara-worker.js") return;
-      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v2"});
+      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v3"});
       link.hidden = cache?.status !== 200 || cache.url !== location.origin + "/bolso.html";
     } catch { /* Login stays available when the browser blocks offline storage. */ }
   }
