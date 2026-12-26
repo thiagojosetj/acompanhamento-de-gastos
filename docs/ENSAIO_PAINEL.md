@@ -43,11 +43,15 @@ Antes do login, o Chromium lê o manifesto da Clara pelo protocolo de desenvolvi
 - O servidor grava uma categoria e o navegador perde a resposta. O teste digita outro nome antes de atualizar o mês, confere o recibo, tenta repetir a primeira com espaço adicional e cria a segunda com um envio explícito. Cada uma deve aparecer uma única vez.
 - Em 320 px, o teste edita o CSV enquanto a confirmação anterior está em andamento. Confere reimportação, conflito e o [exemplo do README](../README.md#exemplo-de-um-mês), inclusive os valores exatos do mês.
 - Em 320 px, cria uma regra fictícia e preenche os seis campos de outra. Confere que o rascunho sobrevive à tentativa de edição e às ações de desativar e reativar a primeira regra. Depois descarta o rascunho e cancela a edição.
-- Ao sair, verifica a limpeza do diário, dos relatórios, do CSV e do rascunho de recorrência.
+- Ao sair, verifica a limpeza do diário, dos relatórios, do CSV, das listas de faturas e parcelas e dos rascunhos de recorrência, cartão, fatura e compra parcelada.
 
 Para conferir também a criação de lançamentos, o ensaio em 320 px preenche um rascunho com um valor parcial, tenta editar uma linha, descarta o rascunho e cancela a edição. A quantidade de lançamentos e o total do mês devem continuar iguais.
 
 Em seguida, o ensaio interrompe a resposta de uma criação que o servidor já gravou. Outra aba confere o recibo. A primeira digita novamente o mesmo valor e atualiza o mês. As duas consultas devem retornar o recibo, a primeira aba deve conservar os campos e o descarte deve encerrar o rascunho com um único envio no total.
+
+Em 320 px, o navegador perde a resposta após a gravação de um cartão, de uma fatura e de um plano parcelado. O ensaio identifica cada etapa separadamente. Ao atualizar as listas, o painel preserva o espaço no fim do apelido do cartão, a casa decimal em edição na fatura e o valor do plano redigitado até ficar igual ao enviado.
+
+Duas abas usam a mesma sessão descartável. O navegador interrompe uma criação antes de chegar ao servidor. A segunda aba atualiza o mês e confirma a ausência do recibo. Dados diferentes são recusados sem envio. O ensaio confere um único envio explícito com a chave original, um lançamento na lista e a recuperação da confirmação na primeira aba. Nenhum identificador de operação é impresso.
 
 ### Aviso de orçamento
 

@@ -525,6 +525,122 @@ async function checkBreakdown(page) {
   await expectValue(page, "#budget-count-unset", "6");
 }
 
+async function loseFinanceResponse(page, path, form, message, expected, expectedStatus) {
+  let status;
+  await page.route(host + path, async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    status = response.status();
+    await route.abort();
+  }, { times: 1 });
+  await page.click(form + " button[type=submit]");
+  await expectText(page, message, expected);
+  assert.equal(status, expectedStatus);
+}
+
+async function checkCardDraft(page) {
+  await page.setViewportSize({ width: 320, height: 840 });
+
+  await page.fill("#card-name", "Cartão de ensaio");
+  await loseFinanceResponse(page, "/api/manual-cards/*", "#card-form", "#invoice-message", "Resultado não confirmado", 204);
+  await page.fill("#card-name", "Cartão de ensaio ");
+  await page.click("#invoice-refresh");
+  await expectText(page, "#invoice-message", "Cartão anterior confirmado");
+  const card = page.locator("#invoice-card option").filter({ hasText: "Cartão de ensaio" });
+  await card.waitFor({ state: "attached" });
+  assert.equal(await card.count(), 1);
+  assert.equal(await page.inputValue("#card-name"), "Cartão de ensaio ");
+  await checkWidth(page);
+}
+
+async function checkInvoiceDraft(page) {
+  await page.selectOption("#invoice-card", { label: "Cartão de ensaio" });
+  await page.fill("#invoice-start", "2026-10-01");
+  await page.fill("#invoice-end", "2026-10-31");
+  await page.fill("#invoice-due", "2026-11-08");
+  await page.fill("#invoice-total", "1,00");
+  await loseFinanceResponse(page, "/api/manual-invoices/*", "#invoice-form", "#invoice-message", "Resultado não confirmado", 204);
+  await page.fill("#invoice-total", "1,0");
+  await page.click("#invoice-refresh");
+  await expectText(page, "#invoice-message", "Operação anterior confirmada");
+  await expectText(page, "#invoice-list", "Cartão de ensaio");
+  assert.equal(await page.inputValue("#invoice-total"), "1,0");
+  assert.equal(await page.inputValue("#card-name"), "Cartão de ensaio ");
+  await checkWidth(page);
+}
+
+async function checkInstallmentDraft(page) {
+  await page.fill("#installment-name", "Plano de ensaio");
+  await page.fill("#installment-total", "1,00");
+  await page.fill("#installment-count", "1");
+  await page.fill("#installment-date", "2026-10-01");
+  await loseFinanceResponse(page, "/api/installment-plans", "#installment-form", "#installment-message", "Não foi possível confirmar", 201);
+  await page.fill("#installment-total", "1,0");
+  await page.fill("#installment-total", "1,00");
+  await page.click("#installment-refresh");
+  await expectText(page, "#installment-message", "Compra anterior confirmada");
+  await expectText(page, "#installment-list", "Plano de ensaio");
+  assert.equal(await page.inputValue("#installment-total"), "1,00");
+  await checkWidth(page);
+}
+
+async function checkObservedCreation(page) {
+  const other = await page.context().newPage();
+  const errors = [];
+  other.setDefaultTimeout(15000);
+  other.on("pageerror", error => errors.push(error.name));
+  other.on("response", response => { if (response.status() >= 500) errors.push(response.status()); });
+  try {
+    await other.setViewportSize({ width: 320, height: 840 });
+    await other.goto(host);
+    await other.waitForSelector("#month");
+    const description = "Capa de ensaio";
+    async function fillEntry(tab, name) {
+      await tab.fill("#date", "2026-10-14");
+      await tab.fill("#description", name);
+      await tab.fill("#amount", "1,00");
+    }
+    let original, repeated, submissions = 0;
+    await page.route(host + "/api/transactions", async route => {
+      original = await route.request().headerValue("Idempotency-Key");
+      await route.abort();
+    }, { times: 1 });
+    await other.route(host + "/api/transactions", async route => {
+      submissions++;
+      repeated = await route.request().headerValue("Idempotency-Key");
+      await route.continue();
+    });
+    await fillEntry(page, description);
+    await page.click("#submit-entry");
+    await expectText(page, "#form-message", "Resultado não confirmado");
+    assert.ok(original);
+    await expectText(other, "#form-message", "outra aba");
+    const receipt = other.waitForResponse(host + "/api/ledger-operations/" + original);
+    await other.click("#refresh-month");
+    assert.equal((await receipt).status(), 404);
+    await expectText(other, "#form-message", "Repita os mesmos dados");
+    await fillEntry(other, "Outra descrição");
+    await other.click("#submit-entry");
+    await expectText(other, "#form-message", "mesmos dados ou cancele a operação anterior");
+    assert.equal(submissions, 0);
+    await other.fill("#description", description);
+    await other.click("#submit-entry");
+    const edit = other.getByRole("button", {name:"Editar " + description, exact:true});
+    await edit.waitFor();
+    assert.equal(await edit.count(), 1);
+    assert.equal(submissions, 1);
+    assert.equal(repeated, original);
+    await checkWidth(other);
+    await expectText(page, "#form-message", "outra aba");
+    await page.click("#refresh-month");
+    await expectText(page, "#form-message", "Operação anterior confirmada");
+    await expectValue(page, "#expenses", "R$ 47,50");
+    assert.equal(await page.inputValue("#description"), "");
+    assert.deepEqual(errors, []);
+  } finally {
+    await other.close();
+  }
+}
+
 async function checkInstallmentChoices(page) {
   await page.setViewportSize({ width: 320, height: 840 });
   await page.fill("#installment-name", "Material fictício");
@@ -1685,7 +1801,7 @@ async function run() {
     await expectText(page, "#expenses", "R$");
     assert.ok(await page.isHidden(".passport-shortcut"));
     await checkSandbox(page);
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkRecurrenceDraft, checkFieldEdits]) {
+    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);
       await check(page);
     }
@@ -1697,11 +1813,12 @@ async function run() {
     await page.waitForSelector("#username");
     assert.equal(await page.locator("#ofx-rows > li").count(), 0);
     assert.deepEqual(await page.locator("#ofx-progress").evaluate(bar => [bar.value, bar.max]), [0, 1]);
-    for (const id of ["transaction-list", "account-report-list", "evolution-list", "goal-list", "csv-list"]) {
+    for (const id of ["transaction-list", "account-report-list", "evolution-list", "goal-list", "csv-list", "invoice-list", "installment-list"]) {
       assert.equal(await page.locator("#" + id + " > li").count(), 0);
     }
-    assert.equal(await page.inputValue("#csv-input"), "");
-    assert.equal(await page.inputValue("#recurrence-name"), "");
+    for (const id of ["csv-input", "recurrence-name", "card-name", "invoice-total", "installment-name", "installment-total"]) {
+      assert.equal(await page.inputValue("#" + id), "");
+    }
     assert.equal(await page.locator("#recurrence-list > li").count(), 0);
     assert.deepEqual(errors, []);
     console.log("Painel e saída conferidos em sessão descartável.");

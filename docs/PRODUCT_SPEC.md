@@ -41,6 +41,12 @@ Na lista de lançamentos, a busca por descrição ignora diferenças de maiúscu
 
 Com filtros ativos e resultados, “Subtotais da seleção” soma separadamente as despesas e compras no cartão e as receitas visíveis. O traço indica que a seleção não tem registros daquele grupo. A soma de despesas e compras é bruta. Estornos ficam fora da lista, assim como ficam fora dos subtotais as transferências, os pagamentos de fatura e os movimentos de investimento. Nenhum desses filtros altera o gasto líquido do mês.
 
+### Confirmação de cartões, faturas e planos parcelados
+
+Enquanto a aba aguarda uma confirmação, o painel compara os campos com o formulário original. A confirmação direta ou pela lista só limpa o formulário da mesma tentativa quando os campos continuam iguais. A comparação preserva espaços, centavos ainda em edição, datas incompletas e a escolha do cartão. Se você digitar ou selecionar novamente o valor original, o painel também preserva o rascunho. Cada formulário acompanha suas próprias alterações. Os campos ficam na memória da aba até a confirmação, cancelamento ou saída. Se a página recarregar, confira o registro anterior na lista antes de enviar outro. O painel não envia o novo rascunho por conta própria.
+
+Se outra aba usar a mesma chave para cadastrar um plano diferente, a atualização da lista mantém o rascunho e avisa sobre a divergência. A conferência compara o nome, o total em centavos, a quantidade de parcelas e a primeira data. Confira a compra registrada antes de enviar o rascunho como uma nova compra.
+
 ### Vínculo de compras parceladas
 
 A lista de cada parcela mostra apenas compras de cartão do mês selecionado com o valor exato da parcela e ainda livres em todos os planos. Compras diferentes com o mesmo valor continuam elegíveis. Se a lista estiver vazia, o seletor explica o motivo e o botão de vínculo fica desabilitado. Uma desvinculação confirmada libera a compra na próxima leitura. Uma operação incerta mantém o aviso e as opções de recuperação. Vincular e desvincular não alteram o gasto realizado.
@@ -100,6 +106,14 @@ Os rascunhos e as opções de recuperação são preservados. Ao confirmar um la
 “Informar saldo” abre um formulário com a conta identificada, teclado decimal, controle para inverter o sinal e seletor de data. É possível corrigir a data sem perder o valor. Abrir outra conta preserva o rascunho atual até concluir ou descartá-lo. O envio é explícito e usa a revisão do saldo consultado ao abrir o formulário. Se essa revisão mudar, o rascunho permanece disponível para conferir antes de iniciar uma nova edição. Uma tentativa pendente mantém os campos bloqueados e permite repetir o envio original ou consultar o recibo ou cancelá-la. Sair limpa os dados do formulário.
 
 Se a troca de mês interromper uma consulta de saldos, permanece a última contagem confirmada. Sem leitura anterior, a contagem fica indisponível. Uma operação pendente mantém os saldos a confirmar.
+
+### Repetir uma criação iniciada em outra aba
+
+Se uma tentativa de adicionar um lançamento não chegou ao servidor, a outra aba mostra um aviso. Atualize o mês para consultar o recibo da operação. Se a consulta confirmar que ainda não existe recibo, você pode repetir os mesmos dados da criação ou cancelar a tentativa. O painel reutiliza a chave original só após um envio explícito. Se a chave mudar, a sessão terminar ou a consulta falhar, confira a situação novamente antes de prosseguir.
+
+Na aba de origem, atualizar ou trocar o mês durante a preparação do primeiro envio pode mostrar uma tentativa ainda sem recibo. Se a consulta confirmar essa ausência e a mesma tentativa continuar pendente, o envio já solicitado prossegue uma única vez. O painel respeita o mês escolhido durante a espera.
+
+O botão “Cancelar operação não confirmada” vale apenas para a tentativa exibida naquela sessão. Se outra aba substituir ou remover a tentativa, o painel interrompe o cancelamento e pede uma atualização do mês. Essa proteção também vale para importações e outras operações do diário. Depois de atualizar, confira qual tentativa continua pendente antes de cancelar. Se o cancelamento já tiver sido enviado, atualizar o mês durante a espera permite receber o resultado da mesma tentativa. Se o lançamento já tiver sido aplicado, o painel consulta o recibo.
 
 ### Recuperação de uma edição do diário
 
