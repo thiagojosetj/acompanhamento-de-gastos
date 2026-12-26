@@ -1,9 +1,9 @@
 package br.com.acompanhamento.integration.pluggy;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -13,8 +13,13 @@ final class BoundedResponseBody implements HttpResponse.BodySubscriber<byte[]> {
     private static final int MAX_BYTES = 1_048_576;
 
     private final CompletableFuture<byte[]> result = new CompletableFuture<>();
-    private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    private byte[] bytes = new byte[0];
+    private int size;
     private Flow.Subscription subscription;
+
+    static BoundedResponseBody forResponse(HttpResponse.ResponseInfo ignored) {
+        return new BoundedResponseBody();
+    }
 
     @Override
     public CompletionStage<byte[]> getBody() {
@@ -35,14 +40,18 @@ final class BoundedResponseBody implements HttpResponse.BodySubscriber<byte[]> {
     public void onNext(List<ByteBuffer> buffers) {
         if (result.isDone()) return;
         for (ByteBuffer part : buffers) {
-            if (part.remaining() > MAX_BYTES - buffer.size()) {
+            int count = part.remaining();
+            if (count > MAX_BYTES - size) {
                 result.completeExceptionally(new IOException("Provider response too large"));
                 subscription.cancel();
                 return;
             }
-            byte[] bytes = new byte[part.remaining()];
-            part.get(bytes);
-            buffer.writeBytes(bytes);
+            int required = size + count;
+            if (required > bytes.length) {
+                bytes = Arrays.copyOf(bytes, Math.clamp(2L * bytes.length, required, MAX_BYTES));
+            }
+            part.get(bytes, size, count);
+            size = required;
         }
         subscription.request(1);
     }
@@ -54,6 +63,6 @@ final class BoundedResponseBody implements HttpResponse.BodySubscriber<byte[]> {
 
     @Override
     public void onComplete() {
-        result.complete(buffer.toByteArray());
+        result.complete(size == bytes.length ? bytes : Arrays.copyOf(bytes, size));
     }
 }

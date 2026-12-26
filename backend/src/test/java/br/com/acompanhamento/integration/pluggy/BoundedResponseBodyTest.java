@@ -22,6 +22,43 @@ class BoundedResponseBodyTest {
     private final Subscription subscription = new Subscription();
 
     @Test
+    void keepsInterleavedResponsesAndTheirFailuresSeparate() {
+        var first = BoundedResponseBody.forResponse(null);
+        var second = BoundedResponseBody.forResponse(null);
+        var other = new Subscription();
+        first.onSubscribe(subscription);
+        second.onSubscribe(other);
+
+        first.onNext(List.of(ByteBuffer.wrap(new byte[] {1})));
+        second.onNext(List.of(ByteBuffer.wrap(new byte[] {2})));
+        first.onNext(List.of(ByteBuffer.allocate(LIMIT)));
+        assertTrue(first.getBody().toCompletableFuture().isCompletedExceptionally());
+        assertEquals(1, subscription.cancellations);
+        assertFalse(second.getBody().toCompletableFuture().isDone());
+
+        second.onNext(List.of(ByteBuffer.wrap(new byte[] {3})));
+        second.onComplete();
+        assertArrayEquals(new byte[] {2, 3}, second.getBody().toCompletableFuture().getNow(null));
+        assertEquals(0, other.cancellations);
+    }
+
+    @Test
+    void copiesEachSliceBeforeThePublisherReusesItAndOmitsUnusedCapacity() {
+        body.onSubscribe(subscription);
+        var source = ByteBuffer.allocateDirect(8);
+        source.putInt(0x01020304).flip();
+        body.onNext(List.of(source.asReadOnlyBuffer()));
+        source.clear().putShort((short) 0x0506).flip();
+        body.onNext(List.of(source));
+        assertFalse(source.hasRemaining());
+        source.clear().put((byte) 7).flip();
+        body.onNext(List.of(ByteBuffer.allocate(0), source));
+        source.put(0, (byte) 8);
+        body.onComplete();
+        assertArrayEquals(new byte[] {1, 2, 3, 4, 5, 6, 7}, body.getBody().toCompletableFuture().getNow(null));
+    }
+
+    @Test
     void requestsOneBatchAtATimeAndReadsOnlyRemainingBytesInOrder() {
         var result = body.getBody().toCompletableFuture();
         body.onSubscribe(subscription);
