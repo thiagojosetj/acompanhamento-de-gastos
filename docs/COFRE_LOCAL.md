@@ -15,7 +15,8 @@ Criação, gravação e exclusão exigem uma trava exclusiva Web Locks por orige
 - `ClaraPocket.exists()` indica se existe um valor armazenado. Uma falha de leitura é um erro de indisponibilidade.
 - `ClaraPocket.create(ownerUuid, password)` cria um cofre vazio e devolve uma sessão. Nunca substitui um cofre existente.
 - `ClaraPocket.unlock(password)` desbloqueia uma sessão com a senha correta. A interface confere `belongsTo(ownerUuid)` antes de usar os registros.
-- `session.entries()` devolve cópias das linhas. `session.save(rows)` substitui a lista de forma validada. `session.destroy()` apaga o cofre vazio da própria versão.
+- `session.entries()` devolve cópias das linhas. A captura offline usa `session.save(rows)` para substituir a lista validada sem depender da rede. `session.destroy()` apaga o cofre vazio da própria versão.
+- A limpeza pelo painel usa `session.saveChecked(rows, current, recheck)`. Depois de obter a trava e cifrar a nova lista, o cofre exige que a última consulta `recheck` confirme a seleção com `true`. A função síncrona `current` e a verificação dos dados locais são repetidas ao obter a trava, após cifrar e imediatamente antes de substituir o conteúdo. Se o diário mudou, a função retorna `false` e preserva o cofre. Se a sessão mudou ou a consulta falhou, a função interrompe a gravação.
 - `session.close()` elimina as referências da sessão aos registros, ao titular e à chave. A sessão fechada não permite novas alterações e devolve lista vazia.
 
 ## Limites

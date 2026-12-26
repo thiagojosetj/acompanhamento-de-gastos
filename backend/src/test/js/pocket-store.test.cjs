@@ -34,8 +34,8 @@ function origin() {
   return {storage, failures, localStorage, locks};
 }
 
-function client(host, locks = host.locks) {
-  const context = vm.createContext({crypto: webcrypto, TextEncoder, TextDecoder,
+function client(host, locks = host.locks, crypto = webcrypto) {
+  const context = vm.createContext({crypto, TextEncoder, TextDecoder,
     localStorage: host.localStorage, navigator: {locks}});
   return vm.runInContext(source + "\n;ClaraPocket;", context);
 }
@@ -58,7 +58,7 @@ test("round trip keeps the account and financial rows encrypted in a single entr
   assert.equal(session.belongsTo(other), false);
   assert.equal(session.belongsTo(null), false);
   assert.deepEqual(rows(session), []);
-  assert.deepEqual(Object.keys(session).sort(), ["backup", "belongsTo", "close", "destroy", "entries", "save"]);
+  assert.deepEqual(Object.keys(session).sort(), ["backup", "belongsTo", "close", "destroy", "entries", "save", "saveChecked"]);
   const initial = JSON.parse(host.storage.get(storageKey));
   assert.equal(initial.version, 1);
   assert.equal(initial.salt.length, 32);
@@ -208,6 +208,97 @@ test("same-session races and close while waiting cannot commit stale edits", asy
   await assert.rejects(pending, /bloqueado/);
   assert.equal(host.storage.get(storageKey), raw);
   assert.deepEqual(rows(session), []);
+});
+
+test("a finished edit while waiting for another tab is checked under the vault lock", async () => {
+  const host = origin(), pocket = client(host);
+  const session = await pocket.create(owner, password);
+  await session.save([row(), row(2)]);
+  const original = host.storage.get(storageKey);
+  let release, edited = false, previews = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  const other = host.locks.request(storageKey, {mode:"exclusive"}, () => held);
+  const pending = session.saveChecked([row(2)], () => true, async () => {
+    previews++;
+    return !edited;
+  });
+  await Promise.resolve();
+  assert.equal(previews, 0);
+  edited = true;
+  release();
+  await other;
+  assert.equal(await pending, false);
+  assert.equal(previews, 1);
+  assert.equal(host.storage.get(storageKey), original);
+  assert.deepEqual(rows(await pocket.unlock(password)), [row(), row(2)]);
+  assert.equal(await session.saveChecked([row(2)], () => true, async () => true), true);
+  assert.deepEqual(rows(await pocket.unlock(password)), [row(2)]);
+});
+
+test("a failed final preview, a non-boolean answer or a session change never replaces the vault", async () => {
+  const host = origin(), pocket = client(host);
+  const session = await pocket.create(owner, password);
+  await session.save([row()]);
+  const original = host.storage.get(storageKey);
+  let current = true;
+  await assert.rejects(session.saveChecked([], () => current, async () => { throw new Error("offline"); }), /offline/);
+  assert.equal(await session.saveChecked([], () => current, async () => "true"), false);
+  await assert.rejects(session.saveChecked([], () => current, null));
+  await assert.rejects(session.saveChecked([], () => current, async () => {
+    current = false;
+    return true;
+  }), /sessão mudou/);
+  assert.equal(host.storage.get(storageKey), original);
+  assert.deepEqual(rows(await pocket.unlock(password)), [row()]);
+});
+
+test("canceling a cleanup while a different tab owns the lock preserves the original vault", async () => {
+  const host = origin();
+  const pocket = client(host);
+  const session = await pocket.create(owner, password);
+  await session.save([row(), row(2)]);
+  const original = host.storage.get(storageKey);
+  let release, current = true;
+  const held = new Promise(resolve => { release = resolve; });
+  const other = host.locks.request(storageKey, {mode:"exclusive"}, () => held);
+  const pending = session.saveChecked([row(2)], () => current, async () => true);
+  current = false;
+  release();
+  await other;
+  await assert.rejects(pending, /sessão mudou/);
+  assert.equal(host.storage.get(storageKey), original);
+  assert.deepEqual(rows(session), [row(), row(2)]);
+  // A fully current request may still complete after the canceled one.
+  await session.saveChecked([row(2)], () => true, async () => true);
+  assert.deepEqual(rows(await pocket.unlock(password)), [row(2)]);
+});
+
+test("the final cleanup check runs after encryption and rejects an invalid confirmation", async () => {
+  const host = origin();
+  let current = true, cancel = false;
+  const crypto = {
+    getRandomValues: bytes => webcrypto.getRandomValues(bytes),
+    subtle: {
+      importKey: (...args) => webcrypto.subtle.importKey(...args),
+      deriveKey: (...args) => webcrypto.subtle.deriveKey(...args),
+      async encrypt(...args) {
+        const bytes = await webcrypto.subtle.encrypt(...args);
+        if (cancel) current = false;
+        return bytes;
+      }
+    }
+  };
+  const session = await client(host, host.locks, crypto).create(owner, password);
+  await session.save([row()]);
+  const original = host.storage.get(storageKey);
+  cancel = true;
+  await assert.rejects(session.saveChecked([], () => current, async () => true), /sessão mudou/);
+  assert.equal(current, false);
+  for (const invalid of [null, true, () => 1, () => Promise.resolve(true)]) {
+    await assert.rejects(session.saveChecked([], invalid, async () => true));
+  }
+  assert.equal(host.storage.get(storageKey), original);
+  assert.deepEqual(rows(await client(host).unlock(password)), [row()]);
 });
 
 test("storage exceptions and missing locks do not alter stored data", async () => {

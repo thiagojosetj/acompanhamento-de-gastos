@@ -18,7 +18,7 @@ O campo é obrigatório e constante no formato de seis colunas. Misturar os form
 
 ## Prévia e confirmação
 
-A prévia verifica a existência da conta do titular autenticado. Para a conta inexistente ou alheia, devolve HTTP 404 sem distinguir esses casos. No formato de seis colunas, as respostas das linhas incluem `accountId` com o valor solicitado, inclusive no estado `REPEATED` ou `CONFLICT`. Isso representa a seleção do lote. O vínculo atual de um movimento repetido pode ser diferente da seleção. O formato de cinco colunas permanece com os mesmos sete campos na prévia.
+A prévia verifica a existência da conta do titular autenticado. Para a conta inexistente ou alheia, devolve HTTP 404 sem distinguir esses casos. No formato de seis colunas, as respostas das linhas incluem `accountId` com o valor solicitado, inclusive no estado `REPEATED` ou `CONFLICT`. Isso representa a seleção do lote. O vínculo atual de um movimento repetido pode ser diferente da seleção. No formato de cinco colunas, a prévia omite `accountId`. Em ambos, o [indicador de igualdade atual](PREVIA_EM_LOTE.md) das linhas `REPEATED` compara data, descrição, valor e tipo.
 
 A confirmação de uma nova operação revalida e bloqueia a conta do mesmo titular contra remoção concorrente até o fim da transação. Somente os registros `NEW` recebem `account_id` no momento da inserção. Registros `REPEATED` mantêm o vínculo e a revisão existentes, inclusive quando continuam sem conta ou quando o novo lote seleciona outra conta. Um conflito posterior reverte também as linhas novas inseridas durante aquela confirmação.
 

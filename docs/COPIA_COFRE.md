@@ -6,7 +6,7 @@ O painel confere a versão do worker ativo antes de declarar a captura pronta. S
 2. No novo aparelho, entre no mesmo diário. Abra **Captura offline → Preparar neste aparelho**. Em um navegador sem cofre, escolha **Já tenho uma cópia do cofre**, selecione o arquivo e informe a senha da cópia.
 3. Confira as pendências depois de recuperar. Uma cópia antiga pode conter anotações já importadas ou descartadas. A recuperação conserva os identificadores. Confira a prévia e deixe de fora o que não desejar. O diário não recebe nenhuma anotação até a etapa de revisão.
 
-Uma cópia do cofre não substitui a cópia do diário no Windows. A tela de captura passou a usar o cache de arquivos públicos `clara-bolso-v2`. O armazenamento do cofre continua compatível com a primeira versão. Em uma atualização, feche as abas antigas e prepare novamente se necessário.
+O diário no Windows e o cofre do aparelho precisam de cópias separadas. A tela de captura usa o cache de arquivos públicos `clara-bolso-v3`. O armazenamento do cofre continua compatível com a primeira versão. Em uma atualização, feche as abas antigas e prepare novamente se necessário.
 
 O módulo local permite exportar o envelope cifrado de uma sessão aberta e atual por `session.backup()`. O retorno é uma string ASCII no mesmo formato do armazenamento. O limite em bytes está em `ClaraPocket.backupLimit`.
 

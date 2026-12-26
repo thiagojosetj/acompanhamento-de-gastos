@@ -1,6 +1,8 @@
 # Importar uma planilha do banco
 
-Em **Extrato bancário OFX**, abra **Importar planilha CSV do banco**. Escolha um arquivo UTF-8 CSV ou TSV de até 64 KiB e 200 movimentos. O leitor aceita cabeçalho e separadores vírgula, ponto e vírgula ou tabulação.
+Em **Extrato bancário OFX**, abra **Importar planilha CSV do banco**. Escolha um arquivo CSV ou TSV de até 64 KiB e 200 movimentos. Use cabeçalho e separe as colunas por vírgula, ponto e vírgula ou tabulação.
+
+O padrão é UTF-8. Para Windows-1252 ou títulos antes do cabeçalho, confira as [opções avançadas de leitura](LEITURA_BANCARIA.md). Se mudar uma opção com a revisão aberta, cancele o descarte para manter suas escolhas.
 
 Escolha o banco, a origem e as colunas de data, descrição, valor em reais e identificador. Quando não houver identificador estável, selecione **Sem identificador**. Informe um apelido ASCII de até 32 caracteres e mantenha o mesmo apelido para a mesma conta ou cartão. Confira o sinal das compras no cartão antes de escolher a origem. O arquivo deve conter somente movimentos em BRL, sem saldos.
 

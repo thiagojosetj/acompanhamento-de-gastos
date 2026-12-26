@@ -222,7 +222,7 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
     try {
       const registration = await navigator.serviceWorker?.getRegistration("/");
       if (registration?.active?.scriptURL !== location.origin + "/clara-worker.js") return;
-      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v2"});
+      const cache = await caches.match("/bolso.html", {cacheName: "clara-bolso-v3"});
       link.hidden = cache?.status !== 200 || cache.url !== location.origin + "/bolso.html";
     } catch { /* Login stays available when the browser blocks offline storage. */ }
   }
@@ -3607,15 +3607,24 @@ byId("sheet-file").addEventListener("change", async () => {
       " movimento(s) para conferir. Escolha explicitamente o banco, a origem e cada coluna.";
   } catch (error) { if (current()) message.textContent = sheetError(error); }
 });
-for (const id of ["sheet-encoding", "sheet-skip-lines"]) {
-  const changed = () => {
+function changeSheetOptions() {
+  if (!sheetReadOptions || sameSheetOptions(sheetReadOptions)) {
     updateSheetOptionsNotice();
-    if (!sheetReadOptions || sameSheetOptions(sheetReadOptions)) return;
-    clearOfx({keepSheetReadOptions: true});
-    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
-  };
-  byId(id).addEventListener("input", changed);
-  byId(id).addEventListener("change", changed);
+    return;
+  }
+  if (sheetReviewValues && !byId("ofx-actions").hidden &&
+      !window.confirm("Alterar as opções de leitura e descartar a planilha e as escolhas da revisão?")) {
+    byId("sheet-encoding").value = sheetReadOptions.encoding;
+    byId("sheet-skip-lines").value = String(sheetReadOptions.skipLines);
+    updateSheetOptionsNotice();
+    return;
+  }
+  clearOfx({keepSheetReadOptions: true});
+  byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+}
+for (const id of ["sheet-encoding", "sheet-skip-lines"]) {
+  byId(id).addEventListener("input", changeSheetOptions);
+  byId(id).addEventListener("change", changeSheetOptions);
 }
 const sheetFields = ["sheet-bank", "sheet-source", "sheet-alias", "sheet-date", "sheet-description", "sheet-amount", "sheet-id"];
 for (const id of sheetFields) {
@@ -3638,8 +3647,7 @@ for (const id of sheetFields) {
 byId("sheet-review").addEventListener("click", async () => {
   if (!sheetTable) return;
   if (!sameSheetOptions(sheetReadOptions)) {
-    clearOfx({keepSheetReadOptions: true});
-    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+    changeSheetOptions();
     return;
   }
   const readOptions = sheetReadOptions;
@@ -3700,6 +3708,7 @@ byId("ofx-file").addEventListener("change", async () => {
       ENCODING: "Confira a codificação declarada do arquivo. Use UTF-8 ou Windows-1252.",
       DATE: "Confira as datas e o período do extrato.",
       FITID: "Falta um identificador único ou há identificadores repetidos.",
+      CARD_ISSUER: "O cartão tem identificação parcial e o arquivo não informa o emissor nem a chave. Confira os lançamentos manualmente ou use um OFX com identificação do emissor.",
       AMOUNT: "O valor ou o sinal diverge do tipo de movimento. Confira os centavos.",
       DESCRIPTION: "Confira as descrições. Use até 120 caracteres sem aspas ou vírgulas.",
       CRYPTO: "Use o acesso privado HTTPS ou o endereço local do aplicativo."
@@ -3909,6 +3918,7 @@ function matchesCsvPreview(rows, body) {
   return rows.every((row, index) => {
     if (!row || !["NEW", "REPEATED", "CONFLICT"].includes(row.state)
         || typeof row.possibleDuplicate !== "boolean" || (row.possibleDuplicate && row.state !== "NEW")
+        || (row.state === "REPEATED" ? typeof row.matchesCurrent !== "boolean" : row.matchesCurrent !== undefined)
         || typeof row.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(row.id) || ids.has(row.id)
         || typeof row.date !== "string" || !validBalanceDate(row.date)
         || typeof row.description !== "string" || !row.description || row.description.length > 120 || /[,"]/.test(row.description)
@@ -3980,7 +3990,7 @@ byId("csv-preview").addEventListener("click", async () => {
   try {
     const key = "gastos-ledger-operation:" + owner;
     const pending = localStorage.getItem(key);
-    const headers = {...await csrf(), "Content-Type": "text/csv"};
+    const headers = {...await csrf(), "Content-Type": "text/csv", "X-Clara-Pocket": "3"};
     if (!current()) return;
     const response = await fetchLedger("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
     if (!current()) return;
@@ -3998,7 +4008,8 @@ byId("csv-preview").addEventListener("click", async () => {
     }
     const items = rows.map((row, index) => {
       const item = document.createElement("li");
-      const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
+      const state = row.state === "NEW" ? "novo" : row.state === "CONFLICT" ? "conflito"
+        : row.matchesCurrent ? "já importado" : "já importado · lançamento alterado no diário";
       item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
       if (row.accountId) {
         item.textContent += row.state === "NEW"
@@ -4029,7 +4040,13 @@ byId("csv-preview").addEventListener("click", async () => {
       return item;
     });
     byId("csv-list").replaceChildren(...items);
-    if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
+    if (rows.some((row) => row.state === "CONFLICT")) {
+      const card = rows.some(row => row.state === "CONFLICT" && /^ofx_card_[a-f0-9]{32}(?:_[a-f0-9]{32})?$/.test(row.id));
+      byId("csv-message").textContent = card
+        ? "Confira o cartão e o histórico antes de importar. O movimento pode ter sido importado sem identificação do emissor, alterado ou excluído. Deixe de fora as linhas em conflito."
+        : "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar.";
+      return;
+    }
     if (!canConfirm) { byId("csv-message").textContent = "Há uma operação pendente. Atualize o mês ou retome o conteúdo original antes de importar."; return; }
     const duplicates = rows.some(row => row.possibleDuplicate);
     const requiresAcknowledgement = duplicates && !pending;

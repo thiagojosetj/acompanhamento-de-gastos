@@ -1,7 +1,7 @@
 /* Offline pocket only. The authenticated application always uses the network. */
 "use strict";
 
-const CACHE_NAME = "clara-bolso-v2";
+const CACHE_NAME = "clara-bolso-v3";
 const OWN_CACHE = /^clara-bolso-v[0-9]+$/;
 const NETWORK_TIMEOUT_MS = 4000;
 const ASSETS = new Map([
@@ -75,17 +75,13 @@ function repairAssets() {
 }
 
 async function installAssets() {
-  // An update must be able to activate even when the old cache was evicted.
-  // Leave recovery to the explicit setup request after activation.
-  if (self.registration?.active && !await caches.has("clara-bolso-v1") && !await completeCache()) return;
-  // Version names are immutable. An existing complete cache belongs to that version.
-  // Never overwrite it while a worker of that version could still be serving clients.
+  // With no previous cache, leave repair of the active version to explicit setup.
+  if (self.registration?.active && !await caches.has("clara-bolso-v1")
+      && !await caches.has("clara-bolso-v2")) return;
   if (await caches.has(CACHE_NAME)) {
     if (await completeCache()) return;
-    // A fresh registration can recover an orphaned cache after explicit setup.
-    // Never repair an active version as a side effect of an update.
-    if (!self.registration?.active) return repairAssets();
-    throw new Error("Offline cache incomplete");
+    // Resume an interrupted upgrade or fresh setup. Keep older caches until activation.
+    return repairAssets();
   }
   const downloaded = await Promise.all(Array.from(ASSETS.keys(), async path => {
     const request = assetRequest(path), response = await fetch(request);

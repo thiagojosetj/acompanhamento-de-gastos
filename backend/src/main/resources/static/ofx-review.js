@@ -19,13 +19,19 @@
   function csv(rows, types) {
     if (!Array.isArray(rows) || !rows.length || rows.length > 200 || types.length !== rows.length)
       throw new Error("Confira a lista de movimentos.");
-    const result = ["id,date,description,amount_minor,kind"], ids = new Set();
+    const result = ["id,date,description,amount_minor,kind"], ids = new Set(), cardVersions = new Map();
     if (rows.some(row => row.id.startsWith("ofx_card_")) && rows.some(row => !row.id.startsWith("ofx_card_")))
       throw new Error("Confira um extrato por vez.");
     rows.forEach((row, index) => {
-      const type = types[index], card = /^ofx_card_[a-f0-9]{32}$/.test(row.id);
-      if (!choices(row.type, card).includes(type)) throw new Error("Escolha o tratamento de cada movimento.");
+      const type = types[index], card = /^(ofx_card_[a-f0-9]{32})(?:_[a-f0-9]{32})?$/.exec(row.id);
+      if (!choices(row.type, Boolean(card)).includes(type)) throw new Error("Escolha o tratamento de cada movimento.");
       if (type === "SKIP") return;
+      if (card) {
+        const legacy = card[1], qualified = legacy !== row.id;
+        if (cardVersions.has(legacy) && cardVersions.get(legacy) !== qualified)
+          throw new Error("Confira o histórico do cartão antes de combinar movimentos com e sem emissor.");
+        cardVersions.set(legacy, qualified);
+      }
       if (!(card || /^ofx_[a-f0-9]{32}$/.test(row.id)) || ids.has(row.id) || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
           || !row.description || row.description.length > 120 || /[\x00-\x1f\x7f",]/.test(row.description)
           || row.description.trim() !== row.description || !/^-?[1-9][0-9]{0,10}$/.test(row.amountMinor)
