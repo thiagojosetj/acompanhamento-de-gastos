@@ -7256,3 +7256,98 @@ test("a different conclusive receipt releases the collided key without erasing t
   await app.load(); assert.equal(storage.size,0);assert.equal(document.getElementById("category-name").value,"rascunho sintético");
   assert.match(document.getElementById("form-message").textContent,/já usado por outra operação/);
 });
+
+function consultationHarness() {
+  const controls = new Map(); let created = 0;
+  function element() {
+    return {value: "", hidden: false, disabled: false, listeners: {}, children: [], textContent: "",
+      addEventListener(type, handler) { this.listeners[type] = handler; },
+      replaceChildren(...children) { this.children = children; },
+      append(...children) { this.children.push(...children); },
+      setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}};
+  }
+  const document = {getElementById(id) { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); },
+    createElement() { created++; return element(); }};
+  const isolated = testContext({document, fetch: () => new Promise(() => {}), URLSearchParams});
+  const app = vm.runInContext(source + `
+    ({assignmentFilter, suspendAssignmentFilters, clearTransactionFilters, applyTransactionFilters, renderTransactions, showLogin,
+      setRows(rows) { monthTransactions = rows; },
+      setCatalogs(a, c) { accounts = a; categories = c; byId("filter-account").disabled = false; byId("filter-category").disabled = false; },
+      setMonth(m) { filterMonth = m; },
+      suspended(id) { return suspendedFilters.get(id); }})
+  `, isolated);
+  return {app, get: id => document.getElementById(id), count: () => created};
+}
+
+for (const id of ["filter-account", "filter-category"]) test(`${id} survives unavailable catalogs until restored or cleared`, () => {
+  const {app, get} = consultationHarness();
+  app.setRows([]); app.setMonth("2026-01");
+  const entries = [{id: "synthetic-a", name: "A"}];
+  const refresh = values => app.assignmentFilter(id, values, e => e.name, "Todas", "Nenhuma");
+  refresh(entries); get(id).value = "synthetic-a";
+  refresh(null);
+  assert.equal(get(id).disabled, true);
+  assert.equal(app.suspended(id), "synthetic-a");
+  assert.equal(get("filter-summary").hidden, true);
+  refresh(entries); assert.equal(get(id).value, "synthetic-a");
+  app.suspendAssignmentFilters(); refresh(null); app.clearTransactionFilters();
+  assert.doesNotMatch(get(id).children[0].textContent, /suspenso/);
+  refresh(entries);
+  assert.equal(get(id).value, ""); assert.equal(app.suspended(id), undefined);
+  get(id).value = "synthetic-a"; app.suspendAssignmentFilters(); refresh(null);
+  refresh([{id: "synthetic-b", name: "B"}]); assert.equal(get(id).value, "");
+});
+
+test("search reuses rows within a catalog version and rebuilds after catalog changes", () => {
+  const {app, get, count} = consultationHarness();
+  const rows = Array.from({length: 250}, (_, i) => ({id: String(i), description: "Synthetic " + i,
+    date: "2026-01-01", kind: "EXPENSE", status: "CONFIRMED", revision: 0, amountMinor: 100,
+    accountId: null, categoryId: null}));
+  app.setMonth("2026-01"); app.setRows(rows); app.setCatalogs([], []);
+  app.applyTransactionFilters();
+  const first = get("transaction-list").children[0], second = get("transaction-list").children[1], before = count();
+  get("search-transactions").value = "Synthetic 1"; app.applyTransactionFilters();
+  assert.equal(get("transaction-list").children[0], second);
+  assert.equal(get("transaction-list").children.length, 111);
+  assert.equal(get("filter-spending").textContent, "R$ 111,00");
+  assert.equal(count(), before);
+  get("search-transactions").value = ""; app.applyTransactionFilters();
+  assert.equal(get("transaction-list").children[0], first);
+  assert.equal(get("transaction-list").children.length, 250);
+  assert.ok(before >= 250 * 12);
+  assert.equal(count(), before);
+  app.setCatalogs([], []); app.applyTransactionFilters();
+  assert.notEqual(get("transaction-list").children[0], first);
+  assert.ok(count() > before);
+});
+
+test("changing month and signing out clear suspended selections", () => {
+  const {app, get} = consultationHarness();
+  const entries = [{id: "synthetic-a", name: "A"}];
+  for (const id of ["filter-account", "filter-category"]) {
+    app.setRows([]); app.setMonth("2026-01");
+    const refresh = values => app.assignmentFilter(id, values, e => e.name, "Todas", "Nenhuma");
+    refresh(entries); get(id).value = "synthetic-a"; app.suspendAssignmentFilters(); refresh(null);
+    app.clearTransactionFilters(); app.setMonth("2026-02"); refresh(entries);
+    assert.equal(get(id).value, "");
+    get(id).value = "synthetic-a"; app.suspendAssignmentFilters(); refresh(null);
+    app.showLogin(); app.setRows([]); refresh(entries);
+    assert.equal(get(id).value, ""); assert.equal(app.suspended(id), undefined);
+  }
+});
+
+test("available filters still summarize while an assignment filter is suspended", () => {
+  const {app, get} = consultationHarness();
+  app.setMonth("2026-01");
+  app.setRows(["Café", "Chá"].map((description, i) => ({id: String(i), description, date: "2026-01-01",
+    kind: "EXPENSE", status: "CONFIRMED", revision: 0, amountMinor: 100, accountId: "a", categoryId: null})));
+  app.setCatalogs([], []);
+  app.assignmentFilter("filter-account", [{id: "a"}], () => "A", "Todas", "Nenhuma");
+  get("filter-account").value = "a";
+  app.assignmentFilter("filter-account", null, () => "A", "Todas", "Nenhuma");
+  assert.match(get("filter-account").children[0].textContent, /suspenso/);
+  get("search-transactions").value = "cafe"; app.applyTransactionFilters();
+  assert.equal(get("filter-summary").hidden, false);
+  assert.equal(get("filter-spending").textContent, "R$ 1,00");
+  assert.match(get("filter-note").textContent, /suspensos/);
+});

@@ -97,6 +97,13 @@ let pendingFinanceForm = null;
 let monthTransactions = null;
 let filterMonth = null;
 const suspendedFilters = new Map();
+const unavailableFilters = {"filter-account": "Contas indisponíveis", "filter-category": "Categorias indisponíveis"};
+// Rows belong to one list and one set of confirmed catalog and session values.
+let transactionRows = new WeakMap(), rowContext = null, rowWrites = 0;
+function invalidateTransactionRows() {
+  transactionRows = new WeakMap();
+  rowContext = null;
+}
 
 function localDate() {
   const now = new Date();
@@ -241,6 +248,7 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
 }
 
 function showLogin() {
+  invalidateTransactionRows();
   passport?.reset();
   if (typeof CustomEvent !== "undefined") document.dispatchEvent?.(new CustomEvent("clara:login"));
   if (typeof ofxVersion !== "undefined") clearOfx();
@@ -593,7 +601,15 @@ function renderTransactions(items) {
   const categoryChoices = byId("filter-category").disabled ? null : categories;
   const accountChoices = byId("filter-account").disabled ? null : accounts;
   const renderedVersion = requestVersion;
+  const context = [requestVersion, sessionVersion, monthTransactions, categoryChoices, accountChoices,
+    [...uncertainCategories].sort().join("|"), [...uncertainAccounts].sort().join("|"),
+    ledgerRefreshRequired, ledgerExternalResolved];
+  if (!rowContext || context.some((value, index) => value !== rowContext[index])) {
+    invalidateTransactionRows();
+    rowContext = context;
+  }
   const nodes = items.map((item) => {
+    if (!rowWrites && transactionRows.has(item)) return transactionRows.get(item);
     if (typeof item.id !== "string" && typeof item.id !== "number") throw new Error("Identificador de lançamento inválido.");
     if (typeof item.description !== "string" || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !Object.hasOwn(kinds, item.kind) || item.status !== "CONFIRMED" || !Number.isSafeInteger(item.revision) || item.revision < 0) throw new Error("Dados de lançamento inválidos.");
     const row = document.createElement("li");
@@ -686,6 +702,7 @@ function renderTransactions(items) {
       byId("description").focus();
     });
     row.append(icon, details, amount, edit, remove);
+    if (!rowWrites) transactionRows.set(item, row);
     return row;
   });
   list.replaceChildren(...nodes);
@@ -698,6 +715,10 @@ function renderTransactions(items) {
 }
 
 function clearTransactionFilters() {
+  for (const id of suspendedFilters.keys()) {
+    const option = byId(id).children?.[0];
+    if (option) option.textContent = unavailableFilters[id];
+  }
   suspendedFilters.clear();
   for (const id of ["search-transactions", "filter-kind", "filter-account", "filter-category"]) {
     byId(id).value = "";
@@ -715,11 +736,12 @@ function suspendAssignmentFilters() {
   }
 }
 
-function assignmentFilter(id, entries, label, all, none, unavailable) {
+function assignmentFilter(id, entries, label, all, none) {
   if (monthTransactions === null) return;
   const select = byId(id);
   const selected = suspendedFilters.get(id) || select.value;
-  suspendedFilters.delete(id);
+  if (entries === null && select.value) suspendedFilters.set(id, select.value);
+  if (entries !== null) suspendedFilters.delete(id);
   const option = (value, text) => {
     const node = document.createElement("option");
     node.value = value;
@@ -727,7 +749,7 @@ function assignmentFilter(id, entries, label, all, none, unavailable) {
     return node;
   };
   select.disabled = entries === null;
-  const options = entries === null ? [option("", unavailable)] :
+  const options = entries === null ? [option("", unavailableFilters[id] + (selected ? " · filtro suspenso" : ""))] :
     [option("", all), option("none", none), ...entries.map(entry => option(entry.id, label(entry)))];
   select.replaceChildren(...options);
   select.value = options.some(entry => entry.value === selected) ? selected : "";
@@ -736,13 +758,13 @@ function assignmentFilter(id, entries, label, all, none, unavailable) {
 
 function refreshAccountFilter() {
   assignmentFilter("filter-account", accounts, entry => (entry.kind === "WALLET" ? "Carteira" : "Conta") + " · " + entry.name,
-    "Todas as contas", "Sem conta informada", "Contas indisponíveis");
+    "Todas as contas", "Sem conta informada");
   refreshCsvAccounts();
 }
 
 function refreshCategoryFilter() {
   assignmentFilter("filter-category", categories, entry => (entry.parentId ? "Subcategoria" : "Categoria") + " · " + categoryLabel(entry),
-    "Todas as categorias", "Não categorizado", "Categorias indisponíveis");
+    "Todas as categorias", "Não categorizado");
 }
 
 function searchableDescription(text) {
@@ -772,7 +794,8 @@ function renderFilterSummary(items) {
   }
   byId("filter-spending").textContent = spending ? formatBigCents(spending) : "—";
   byId("filter-income").textContent = income ? formatBigCents(income) : "—";
-  byId("filter-note").textContent = "Estornos, transferências, pagamentos de fatura e investimentos não entram nos subtotais.";
+  const suspended = suspendedFilters.size ? " Filtros de conta ou categoria suspensos não são aplicados enquanto o catálogo estiver indisponível." : "";
+  byId("filter-note").textContent = "Estornos, transferências, pagamentos de fatura e investimentos não entram nos subtotais." + suspended;
   byId("filter-summary").hidden = false;
 }
 
@@ -789,7 +812,7 @@ function applyTransactionFilters() {
     && (!category || (!uncertainCategories.has(String(item.id)) && matches(category, item.categoryId)))
   );
   renderTransactions(filtered);
-  if (filtered.length && (query || kind || account || category) && !suspendedFilters.size) renderFilterSummary(filtered);
+  if (filtered.length && (query || kind || account || category)) renderFilterSummary(filtered);
   else clearFilterSummary();
 }
 
@@ -1226,6 +1249,7 @@ function showLedgerSessionChanged() {
 
 // Invalidate immediately on input, even if the user returns to the same value before change.
 function clearMonth(message, dueCount = "A confirmar") {
+  invalidateTransactionRows();
   closeFieldEdit("section");
   requestVersion++;
   const month = byId("month").value;
@@ -3178,7 +3202,14 @@ async function sendLedger(url, method, body, extraHeaders, session, owner, prepa
   return fetchLedger(url, {method, headers, body, cache: "no-store"});
 }
 
-async function writeLedgerOperation(action, payload, {onRejected, validatePending, onApplied, formIdentity} = {}) {
+async function writeLedgerOperation(action, payload, options = {}) {
+  invalidateTransactionRows();
+  rowWrites++;
+  try { return await writeLedgerOperationUncached(action, payload, options); }
+  finally { rowWrites--; invalidateTransactionRows(); }
+}
+
+async function writeLedgerOperationUncached(action, payload, {onRejected, validatePending, onApplied, formIdentity} = {}) {
   if (!ledgerOwnerToken || !navigator.locks) throw new Error("Atualize o mês em navegador com envio seguro entre abas.");
   const retry = action === "CREATE" && ledgerRefreshRequired && externalEntryNotice?.missingReceipt
     ? externalEntryNotice : null;
