@@ -137,6 +137,35 @@ async function checkAccounts(page, expected) {
   assert.deepEqual(Object.fromEntries(amounts), expected);
 }
 
+async function checkSectionRequests(context) {
+  const page = await context.newPage();
+  const counts = {refunds: 0, transfers: 0};
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/refunds/candidates") counts.refunds++;
+    if (path === "/api/transfers") counts.transfers++;
+  });
+  try {
+    await page.goto(host);
+    await expectText(page, "#expenses", "R$");
+    await expectText(page, "#refund-status", "ao se aproximar");
+    await expectText(page, "#transfer-status", "ao se aproximar");
+    assert.deepEqual(counts, {refunds: 0, transfers: 0});
+
+    await page.locator("#refund-heading").scrollIntoViewIfNeeded();
+    await page.waitForSelector("#refund-original option", {state: "attached"});
+    assert.deepEqual(counts, {refunds: 1, transfers: 0});
+    await page.locator("#transfer-heading").evaluate(node => node.focus({preventScroll: true}));
+    await page.waitForSelector("#transfer-first option", {state: "attached"});
+    await page.locator("#transfer-heading").scrollIntoViewIfNeeded();
+    await page.focus("#refund-heading");
+    await page.focus("#transfer-heading");
+    assert.deepEqual(counts, {refunds: 1, transfers: 1});
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkSandbox(page) {
   await page.setViewportSize({width: 320, height: 850});
   await page.click("#sandbox-status");
@@ -454,6 +483,39 @@ async function checkCategoryReceipt(page) {
   for (const name of ["Passagens fictícias", "Livros fictícios"]) {
     assert.equal(await page.locator("#category-list > li").locator("span").filter({ hasText: name }).count(), 1);
   }
+  await checkWidth(page);
+}
+
+async function checkTransferPaging(page) {
+  const first = "31000000-0000-4000-8000-000000000201";
+  const second = "31000000-0000-4000-8000-000000000001";
+  await page.focus("#transfer-heading");
+  await page.selectOption("#transfer-first", first);
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/transfers?candidateOffset=200&linkOffset=0", async route => {
+    await hold;
+    await route.continue();
+  }, {times: 1});
+  try {
+    await page.click("#transfer-candidates-next");
+    assert.ok(await page.isDisabled("#transfer-first"));
+    assert.ok(await page.isDisabled("#transfer-second"));
+    assert.ok(await page.isDisabled("#transfer-link"));
+  } finally {
+    release();
+  }
+  await page.selectOption("#transfer-second", second);
+  assert.equal(await page.inputValue("#transfer-first"), first);
+  await page.click("#transfer-link");
+  const link = page.locator("#transfer-list > li").filter({hasText: first});
+  await link.waitFor();
+  assert.match(await link.innerText(), /Transferência fictícia 1 /);
+  assert.match(await link.innerText(), /R\$\s63,20/);
+  await link.getByRole("button", {name:"Desfazer vínculo"}).click();
+  await page.waitForFunction(() => document.querySelector("#transfer-list").childElementCount === 0
+    && !document.querySelector("#transfer-candidates-next").disabled);
+  await page.selectOption("#transfer-first", first);
   await checkWidth(page);
 }
 
@@ -1873,8 +1935,9 @@ async function run() {
     await page.waitForSelector("#month");
     await expectText(page, "#expenses", "R$");
     assert.ok(await page.isHidden(".passport-shortcut"));
+    await checkSectionRequests(context);
     await checkSandbox(page);
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
+    for (const check of [checkFilters, checkTransition, checkTransferPaging, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);
       await check(page);
     }

@@ -23,4 +23,11 @@ INSERT INTO manual_categories(id, owner_id, name, parent_id) VALUES
 ('20000000-0000-0000-0000-000000000004','qa-ui','Casa / Obras',NULL),
 ('20000000-0000-0000-0000-000000000005','qa-ui','Obras / Materiais','20000000-0000-0000-0000-000000000003'),
 ('20000000-0000-0000-0000-000000000006','qa-ui','Materiais','20000000-0000-0000-0000-000000000004');
+-- Both ends of this synthetic transfer are on different candidate pages.
+INSERT INTO manual_transactions(id, owner_id, occurred_on, description, amount_minor, kind, account_id)
+SELECT ('31000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid,
+       'qa-ui', DATE '2024-01-01' + i, 'Transferência fictícia ' || i, 6320, 'OWN_TRANSFER',
+       CASE WHEN i = 1 THEN '10000000-0000-0000-0000-000000000002'::uuid
+            ELSE '10000000-0000-0000-0000-000000000001'::uuid END
+FROM generate_series(1, 201) AS i;
 COMMIT;

@@ -40,6 +40,7 @@ Antes do login, o Chromium lê o manifesto da Clara pelo protocolo de desenvolvi
 - Em 360 px, dois titulares fictícios ficam separados. A navegação por teclado exibe o foco no mês. O teste usa filtros individuais e combinados de texto, tipo, conta e categoria, inclusive nomes com barras e lançamentos sem vínculo.
 - Em 320 px, alterar a formatação do valor de uma meta já confirmada deve manter uma única meta na lista. O teste atrasa a confirmação de uma edição enquanto a pessoa troca o nome e apaga temporariamente o alvo. A edição seguinte precisa gravar o novo valor. Um conflito simulado seguido de cancelamento confirmado mantém os campos para conferência.
 - Na busca por “cafe”, a linha de “Café” permanece no painel com os mesmos controles. Uma interrupção simulada de rede ao listar contas suspende o filtro, desabilita o vínculo e mantém o subtotal dos critérios disponíveis. O ensaio confere a restauração, repete a falha e limpa a seleção antes da recuperação.
+- Com 201 transferências de teste, o ensaio atrasa a segunda página, verifica o bloqueio dos seletores, associa um movimento da primeira página ao da segunda e desfaz o vínculo.
 - A mudança de dezembro para janeiro atrasa a resposta da lista de contas. As atribuições aguardam o catálogo atual. O estorno de janeiro reduz o gasto da conta da compra de dezembro.
 - O teste vincula a compra de cartão do exemplo à segunda parcela de um plano fictício. Confere se a primeira parcela fica sem opções e volta a oferecer a mesma compra após a desvinculação. O total realizado do mês permanece igual.
 - Em 360 e 1.280 px, o relatório de três meses distingue o mês sem registros. A tela separa saldo informado, vencimentos sem total, composição dos gastos e limites por categoria. O teste verifica o foco claro sobre o cartão escuro e simula um conflito ao remover um limite. Confere a recarga após rejeição definitiva e a recuperação manual se a resposta de cancelamento também falhar.
@@ -55,6 +56,8 @@ Em seguida, o ensaio interrompe a resposta de uma criação que o servidor já g
 Em 320 px, o navegador perde a resposta após a gravação de um cartão, de uma fatura e de um plano parcelado. O ensaio identifica cada etapa separadamente. Ao atualizar as listas, o painel preserva o espaço no fim do apelido do cartão, a casa decimal em edição na fatura e o valor do plano redigitado até ficar igual ao enviado.
 
 Duas abas usam a mesma sessão descartável. O navegador interrompe uma criação antes de chegar ao servidor. A segunda aba atualiza o mês e confirma a ausência do recibo. Dados diferentes são recusados sem envio. O ensaio confere um único envio explícito com a chave original, um lançamento na lista e a recuperação da confirmação na primeira aba. Nenhum identificador de operação é impresso.
+
+Em outra aba de 360 px, o ensaio conta os pedidos de originais para estorno e de transferências. Confere zero pedidos no topo com o resumo visível, uma consulta ao aproximar a seção de estornos e outra ao focar o título de transferências sem rolar a página. Voltar aos títulos mantém uma consulta por lista.
 
 ### Aviso de orçamento
 

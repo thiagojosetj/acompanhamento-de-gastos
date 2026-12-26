@@ -37,6 +37,8 @@ Ao abrir o histórico de uma meta, o foco vai ao título do histórico e retorna
 
 ### Filtros mensais do diário
 
+O resumo e os estornos registrados aparecem com o mês. O painel consulta os originais para estorno e os vínculos de transferências separadamente quando cada seção chega a 300 px da área visível ou recebe foco. Sem suporte à observação de visibilidade, a consulta é imediata. Os botões de paginação consultam a página solicitada diretamente.
+
 Na lista de lançamentos, a busca por descrição ignora diferenças de maiúsculas e acentos. Ela pode ser combinada com tipo, conta ou carteira e categoria exata. Escolher a categoria principal não inclui subcategorias. Quando há barras ou aspas nos nomes, a tela distingue cada parte com aspas e indica a categoria principal após “em”. Durante a atualização do mês, cada seletor de vínculo aguarda o catálogo correspondente. “Sem conta informada” e “Não categorizado” selecionam apenas lançamentos sem aquela atribuição. Se a consulta de uma lista falhar, o filtro correspondente fica indisponível. O contador acompanha os resultados e os totais continuam considerando o mês inteiro. “Limpar filtros”, trocar o mês ou sair encerra a seleção. Os estornos continuam em uma seção separada.
 
 Com filtros ativos e resultados, “Subtotais da seleção” soma separadamente as despesas e compras no cartão e as receitas visíveis. O traço indica que a seleção não tem registros daquele grupo. A soma de despesas e compras é bruta. Estornos ficam fora da lista, assim como ficam fora dos subtotais as transferências, os pagamentos de fatura e os movimentos de investimento. Nenhum desses filtros altera o gasto líquido do mês.
@@ -132,6 +134,10 @@ A pessoa pode colar o conteúdo ou escolher um arquivo local. O arquivo é lido 
 Ao confirmar, a pessoa ainda pode editar o texto. A tela identifica o resultado do lote anterior e exige nova prévia para o texto editado. Uma rejeição com cancelamento confirmado é definitiva. Se a resposta se perder, a pessoa pode atualizar o mês para consultar o recibo, reapresentar o conteúdo original ou cancelar a tentativa pendente. A nova prévia sozinha não envia outra gravação.
 
 A prévia vale apenas para a tentativa consultada. Uma repetição explícita usa a mesma chave e o mesmo conteúdo. Se a tentativa for confirmada, cancelada ou substituída, inclusive em outra aba, a tela descarta a prévia e orienta a próxima conferência sem apagar o texto. Antes de gravar, o aplicativo verifica novamente se a tentativa continua a mesma.
+
+### Transferências em páginas diferentes
+
+Ao consultar a página seguinte, as duas escolhas ficam bloqueadas até a resposta. Um lançamento selecionado em outra página continua disponível. Se reaparecer com revisão, identificação da conta, data, valor ou descrição diferentes, ou se constar em um vínculo da página, a seleção afetada é desfeita e o painel pede nova conferência. Uma resposta incompleta não habilita ações. A gravação revalida os dados e os vínculos no servidor.
 
 ### Conferência do estorno manual
 
