@@ -20,7 +20,9 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PassportClientTest {
     private static final UUID ITEM = UUID.fromString("11111111-1111-4111-8111-111111111111");
@@ -37,9 +40,12 @@ class PassportClientTest {
     private static final UUID CONSENT = UUID.fromString("44444444-4444-4444-8444-444444444444");
     private static final Instant NOW = Instant.parse("2026-12-22T15:00:00Z");
     private static final String WINDOW = "&dateFrom=2026-11-23&dateTo=2026-12-22";
-    private static final List<String> METADATA_REQUESTS = List.of("/auth", "/items/" + ITEM, "/consents?itemId=" + ITEM);
+    private static final String CONSENTS_PATH = "/consents?itemId=" + ITEM;
+    private static final String ACCOUNTS_PATH = "/accounts?itemId=" + ITEM;
+    private static final List<String> METADATA_REQUESTS = List.of("/auth", "/items/" + ITEM, CONSENTS_PATH);
     private final ObjectMapper mapper = new ObjectMapper();
     private final List<String> requests = new ArrayList<>();
+    private final Map<String, ObjectNode> numberedResponses = new ConcurrentHashMap<>();
     private HttpServer server;
     private ObjectNode item;
     private ObjectNode consent;
@@ -320,6 +326,107 @@ class PassportClientTest {
         assertThrows(RuntimeException.class, () -> fetch("btg"));
         otherConsent.put("createdAt", "2026-12-01T00:00:00Z").put("itemId", CARD.toString());
         assertThrows(RuntimeException.class, () -> fetch("btg"));
+    }
+
+    private ObjectNode consentOnSecondPage() {
+        var newer = consent.deepCopy().put("id", "66666666-6666-4666-8666-666666666666")
+                .put("createdAt", "2026-12-01T00:00:00Z");
+        numberedResponses.put(CONSENTS_PATH, page(List.of(consent)).put("totalPages", 2).put("total", 2));
+        numberedResponses.put(CONSENTS_PATH + "&page=2", page(List.of(newer)).put("page", 2).put("totalPages", 2).put("total", 2));
+        return newer;
+    }
+
+    @Test
+    void readsBothAccountPagesAndRechecksEveryConsentPageBeforeReturning() {
+        consentOnSecondPage();
+        consent.put("revokedAt", "2026-11-30T00:00:00Z");
+        accounts = page(List.of(account(BANK, "BANK"))).put("totalPages", 2).put("total", 2);
+        numberedResponses.put(ACCOUNTS_PATH + "&page=2", page(List.of(account(CARD, "CREDIT")))
+                .put("page", 2).put("totalPages", 2).put("total", 2));
+
+        var result = fetch("btg");
+        assertEquals(2, result.size());
+        assertFalse(result.getFirst().card());
+        assertTrue(result.getLast().card());
+        assertEquals(List.of("/auth", "/items/" + ITEM, CONSENTS_PATH, CONSENTS_PATH + "&page=2",
+                ACCOUNTS_PATH, ACCOUNTS_PATH + "&page=2", "/v2/transactions?accountId=" + BANK + WINDOW,
+                "/v2/transactions?accountId=" + CARD + WINDOW, "/items/" + ITEM,
+                CONSENTS_PATH, CONSENTS_PATH + "&page=2"), requests);
+        assertTrue(headersCorrect);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsTheLatestConsentRevokedOnPageTwoEvenDuringTheFinalCheck(boolean revokeOnRecheck) {
+        var newer = consentOnSecondPage();
+        if (revokeOnRecheck) {
+            beforeResponse = () -> {
+                if (itemReads == 2) newer.put("revokedAt", NOW.toString());
+            };
+        } else {
+            newer.put("revokedAt", NOW.toString());
+        }
+        var failure = assertThrows(PassportClient.ReadFailure.class, () -> fetch("btg"));
+        assertEquals(PassportClient.NextStep.CONSENT, failure.nextStep());
+        assertEquals(revokeOnRecheck, requests.contains(ACCOUNTS_PATH));
+        assertEquals(revokeOnRecheck ? 2 : 1, itemReads);
+        assertEquals(CONSENTS_PATH + "&page=2", requests.getLast());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void acceptsEmptyAccountListsWithoutFetchingTransactions(int pages) {
+        accounts = page(List.of()).put("totalPages", pages);
+        assertTrue(fetch("btg").isEmpty());
+        assertEquals(List.of("/auth", "/items/" + ITEM, CONSENTS_PATH, ACCOUNTS_PATH,
+                "/items/" + ITEM, CONSENTS_PATH), requests);
+    }
+
+    @Test
+    void allowsExactlyTwentyPagesAndTwoHundredConsentsInAMetadataCheck() {
+        var expected = new ArrayList<>(METADATA_REQUESTS);
+        for (int index = 1; index <= 20; index++) {
+            var rows = new ArrayList<ObjectNode>();
+            for (int offset = 1; offset <= 10; offset++) {
+                int number = (index - 1) * 10 + offset;
+                rows.add(consent.deepCopy().put("id", new UUID(0, number).toString())
+                        .put("createdAt", NOW.minusSeconds(201 - number).toString()));
+            }
+            String path = index == 1 ? CONSENTS_PATH : CONSENTS_PATH + "&page=" + index;
+            if (index > 1) expected.add(path);
+            numberedResponses.put(path, page(rows).put("page", index).put("totalPages", 20).put("total", 200));
+        }
+        assertEquals(PassportClient.Access.BOTH, client().checkAccess("btg", ITEM, "synthetic-id", "synthetic-secret"));
+        assertEquals(expected, requests);
+    }
+
+    @Test
+    void rejectsMoreThanTwoHundredConsentsBeforeReadingAnotherPage() {
+        numberedResponses.put(CONSENTS_PATH, page(List.of(consent)).put("totalPages", 2).put("total", 201));
+        var failure = assertThrows(PassportClient.ReadFailure.class, () -> fetch("btg"));
+        assertEquals("Incomplete page sequence", failure.getMessage());
+        assertEquals(METADATA_REQUESTS, requests);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1,0", "0,1", "1,-1", "2,0", "21,1", "1,11"})
+    void rejectsInvalidPageCountsAndTotalsBeforeRequestingMoreAccounts(int pages, int total) {
+        accounts = page(List.of()).put("totalPages", pages).put("total", total);
+        var failure = assertThrows(PassportClient.ReadFailure.class, () -> fetch("btg"));
+        assertEquals("Incomplete page sequence", failure.getMessage());
+        assertEquals(List.of("/auth", "/items/" + ITEM, CONSENTS_PATH, ACCOUNTS_PATH), requests);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1,2,2,1,Incomplete page sequence", "2,1,2,1,Incomplete page sequence",
+            "2,2,1,0,Incomplete page sequence", "2,2,2,0,Incomplete item list", "2,2,2,2,Item limit exceeded"})
+    void rejectsInconsistentSecondPagesBeforeReadingAnyMovements(int index, int pages, int total, int count, String reason) {
+        accounts = page(List.of(account(BANK, "BANK"))).put("totalPages", 2).put("total", 2);
+        var rows = List.of(account(CARD, "CREDIT"), account(BANK, "BANK")).subList(0, count);
+        numberedResponses.put(ACCOUNTS_PATH + "&page=2", page(rows).put("page", index).put("totalPages", pages).put("total", total));
+        var failure = assertThrows(PassportClient.ReadFailure.class, () -> fetch("btg"));
+        assertEquals(reason, failure.getMessage());
+        assertEquals(List.of("/auth", "/items/" + ITEM, CONSENTS_PATH, ACCOUNTS_PATH, ACCOUNTS_PATH + "&page=2"), requests);
     }
 
     @Test
@@ -664,20 +771,23 @@ class PassportClientTest {
             body = mapper.createObjectNode().put("apiKey", oversized ? "x".repeat(1_048_577) : "synthetic-token");
         } else {
             headersCorrect &= "GET".equals(exchange.getRequestMethod()) && "synthetic-token".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"));
-            if (path.equals("/items/" + ITEM)) {
+            var numbered = numberedResponses.get(path);
+            if (numbered != null) {
+                body = numbered;
+            } else if (path.equals("/items/" + ITEM)) {
                 body = item.deepCopy();
                 if (++itemReads == 2) {
                     if (changeItemAfter) body.put("lastUpdatedAt", "2026-12-22T12:01:00Z");
                     if (partialAfter) body.putObject("statusDetail").putObject("transactions").put("isUpdated", false);
                 }
-            } else if (path.equals("/consents?itemId=" + ITEM)) {
+            } else if (path.equals(CONSENTS_PATH)) {
                 ObjectNode selected = consent.deepCopy();
                 if (++consentReads == 2 && revokeAfter) selected.put("revokedAt", NOW.toString());
                 if (thirdConsent != null) body = page(reverseConsentOrder
                         ? List.of(otherConsent, thirdConsent, selected) : List.of(selected, otherConsent, thirdConsent));
                 else if (otherConsent == null) body = page(List.of(selected));
                 else body = page(consentReads == 1 ? List.of(selected, otherConsent) : List.of(otherConsent, selected));
-            } else if (path.equals("/accounts?itemId=" + ITEM)) body = accounts;
+            } else if (path.equals(ACCOUNTS_PATH)) body = accounts;
             else if (path.startsWith("/v2/transactions?accountId=" + BANK)) body = path.contains("&after=") ? nextPage : bankMovements;
             else if (path.equals("/v2/transactions?accountId=" + CARD + WINDOW)) body = cardMovements;
             else { code = 404; body = mapper.createObjectNode(); }
