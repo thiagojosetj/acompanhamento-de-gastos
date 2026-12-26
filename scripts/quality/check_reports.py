@@ -1,11 +1,59 @@
 """Check fresh local Surefire and PIT outputs before accepting the gate."""
 from collections import Counter
 from pathlib import Path
+import stat
 import sys
+import tempfile
 from xml.etree import ElementTree as ET
 
 
 PIT_STATES = ("KILLED", "SURVIVED", "NO_COVERAGE", "TIMED_OUT")
+REPORTS = {"java": ("surefire-reports", "TEST-*.xml"), "pit": ("pit-reports", "mutations.xml")}
+
+
+def filesystem_ms(directory):
+    # A closed file samples the same clock as the XML, including on Windows.
+    # Keep it beside target because Maven clean removes target itself.
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as marker:
+        path = Path(marker.name)
+    try:
+        return path.stat().st_mtime_ns // 1_000_000
+    finally:
+        path.unlink()
+
+
+def plain_entry(path, expected):
+    info = path.lstat()
+    return expected(info.st_mode) and not (
+        hasattr(info, "st_file_attributes") and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def report_paths(target, stage):
+    folder, pattern = REPORTS[stage]
+    directory = target / folder
+    for parent in (target.parent, target, directory):
+        try:
+            if not plain_entry(parent, stat.S_ISDIR):
+                raise ValueError("Invalid report directory.")
+        except FileNotFoundError:
+            return []
+    paths = [entry for entry in directory.iterdir() if entry.match(pattern)]
+    if any(not plain_entry(entry, stat.S_ISREG) for entry in paths):
+        raise ValueError("Invalid report file.")
+    return paths
+
+
+def mark_step(target, stage):
+    if not plain_entry(target.parent, stat.S_ISDIR):
+        raise ValueError("Invalid report root.")
+    if stage != "end":
+        if stage not in REPORTS:
+            raise ValueError("Unknown report step.")
+        # At the filesystem's resolution an old file can share the start tick.
+        # Never remove a directory or another step's output.
+        for path in report_paths(target, stage):
+            path.unlink()
+    return filesystem_ms(target.parent)
 
 
 def number(value):
@@ -79,10 +127,13 @@ def check_reports(target, java_start, java_end, pit_start, pit_end):
     if not 0 <= java_start <= java_end <= pit_start <= pit_end:
         raise ValueError("Invalid report windows.")
     tests = sum(check_suite(read_root(path, "testsuite", java_start, java_end))
-                for path in (target / "surefire-reports").glob("TEST-*.xml"))
+                for path in report_paths(target, "java"))
     if not tests:
         raise ValueError("No Java tests reported.")
-    root = read_root(target / "pit-reports" / "mutations.xml", "mutations", pit_start, pit_end)
+    pit_files = report_paths(target, "pit")
+    if len(pit_files) != 1:
+        raise ValueError("Missing PIT report.")
+    root = read_root(pit_files[0], "mutations", pit_start, pit_end)
     counts = Counter(mutation_status(row) for row in root)
     if not counts:
         raise ValueError("No mutations reported.")
@@ -91,6 +142,11 @@ def check_reports(target, java_start, java_end, pit_start, pit_end):
 
 def main():
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--mark":
+            # Cleanup is scoped to this checkout, never a caller-supplied path.
+            target = Path(__file__).resolve().parents[2] / "backend" / "target"
+            print(mark_step(target, sys.argv[2]))
+            return
         target, java_start, java_end, pit_start, pit_end = sys.argv[1:]
         tests, counts = check_reports(Path(target), int(java_start), int(java_end), int(pit_start), int(pit_end))
     except (OSError, ValueError):
