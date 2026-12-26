@@ -78,15 +78,11 @@ public final class PassportClient {
     }
 
     public Snapshot fetch(String bank, UUID itemId, String clientId, String clientSecret, Runnable check) {
-        if (bank == null || !CONNECTORS.containsKey(bank) || itemId == null || !credential(clientId)
-                || !credential(clientSecret) || check == null) throw failure("Missing configuration");
-        if ("http".equals(base.getScheme()) && (!"synthetic-id".equals(clientId) || !"synthetic-secret".equals(clientSecret))) {
-            throw failure("Test configuration must be synthetic");
-        }
+        if (check == null) throw failure("Missing configuration");
+        requireConfiguration(bank, itemId, clientId, clientSecret);
         try {
             Budget budget = new Budget(check, nanoTime);
-            String credentials = mapper.writeValueAsString(Map.of("clientId", clientId, "clientSecret", clientSecret));
-            String apiKey = text(request("/auth", null, credentials, budget), "apiKey");
+            String apiKey = authenticate(clientId, clientSecret, budget);
             Authorization before = authorization(bank, itemId, apiKey, budget);
             budget.expiresAt = before.expiresAt();
             LocalDate end = LocalDate.now(clock.withZone(ZoneId.of("America/Sao_Paulo")));
@@ -104,6 +100,44 @@ public final class PassportClient {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             throw failure("Read unavailable");
         }
+    }
+
+    /** Checks current provider metadata without retrieving accounts or transactions. */
+    Access checkAccess(String bank, UUID itemId, String clientId, String clientSecret) {
+        try {
+            requireConfiguration(bank, itemId, clientId, clientSecret);
+            Budget budget = new Budget(() -> { }, nanoTime);
+            String apiKey = authenticate(clientId, clientSecret, budget);
+            Authorization current = authorization(bank, itemId, apiKey, budget);
+            budget.remainingNanos();
+            requireValid(current.expiresAt());
+            Set<String> products = current.products();
+            if (products.contains("ACCOUNTS") && products.contains("CREDIT_CARDS")) return Access.BOTH;
+            return products.contains("ACCOUNTS") ? Access.ACCOUNT : Access.CARD;
+        } catch (ReadFailure error) {
+            return switch (error.nextStep()) {
+                case CONSENT -> Access.CONSENT;
+                case CONNECTION -> Access.CONNECTION;
+                case TRY_LATER -> Access.TRY_LATER;
+                case null -> Access.UNAVAILABLE;
+            };
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            return Access.UNAVAILABLE;
+        }
+    }
+
+    private void requireConfiguration(String bank, UUID itemId, String clientId, String clientSecret) {
+        if (bank == null || !CONNECTORS.containsKey(bank) || itemId == null || !credential(clientId)
+                || !credential(clientSecret)) throw failure("Missing configuration");
+        if ("http".equals(base.getScheme()) && (!"synthetic-id".equals(clientId) || !"synthetic-secret".equals(clientSecret))) {
+            throw failure("Test configuration must be synthetic");
+        }
+    }
+
+    private String authenticate(String clientId, String clientSecret, Budget budget) throws IOException, InterruptedException {
+        String credentials = mapper.writeValueAsString(Map.of("clientId", clientId, "clientSecret", clientSecret));
+        return text(request("/auth", null, credentials, budget), "apiKey");
     }
 
     private static boolean credential(String value) {
@@ -480,6 +514,7 @@ public final class PassportClient {
         @Override public String toString() { return "Movement[redacted]"; }
     }
     public enum NextStep { CONSENT, CONNECTION, TRY_LATER }
+    enum Access { ACCOUNT, CARD, BOTH, CONSENT, CONNECTION, TRY_LATER, UNAVAILABLE }
 
     static final class ReadFailure extends RuntimeException {
         private static final long serialVersionUID = 1L;

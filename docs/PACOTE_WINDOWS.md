@@ -4,14 +4,18 @@ O ZIP entrega a aplicação, as ferramentas do PostgreSQL 17, os iniciadores e u
 
 ## Usar um pacote montado
 
+Para ensaiar sem chaves, abra `Testar-Bancos.html`. Se já autorizou conexões pessoais no Passport, a [verificação opcional](VERIFICAR_PASSPORT.md) fica em `Verificar-Bancos.cmd`. Ela usa o JDK 21 e o JAR do pacote em um terminal privado. Exige confirmação, não inicia o PostgreSQL e não compartilha a seleção com os iniciadores do diário. O teste local do pacote confere que uma entrada redirecionada encerra a verificação antes de abrir o servidor.
+
 Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui.html**. Execute os comandos com duplo clique no Explorador. Não altere a pasta de dados e não envie cópias pelo GitHub. Nenhuma etapa exige informar senhas pelo chat.
 
 | Objetivo | Arquivo |
 | --- | --- |
 | Começar vazio e apagar os testes ao encerrar | `Abrir-Clara.cmd` |
 | Ensaiar contas fictícias e a agenda sem iniciar o diário | [Testar-Bancos.html](ENSAIO_OFFLINE.md) |
+| Conferir HTTPS, entrada, consulta fictícia e saída pelo telefone | [Configurar-Celular.html](ACESSO_REMOTO.md#diário-persistente-do-pacote-windows) |
 | Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
 | Voltar ao diário persistente | `Abrir-Diario.cmd` |
+| Conferir as permissões do Passport sem abrir o diário | `Verificar-Bancos.cmd` |
 | Consultar os bancos no PC | `Abrir-Bancos.cmd` |
 | Conferir os requisitos locais para acesso pelo celular | `Verificar-Celular.cmd` |
 | Abrir o diário no celular sem consultar os bancos | `Abrir-Celular.cmd` |
@@ -36,6 +40,8 @@ Na raiz do repositório, informe um caminho de saída novo em uma pasta já exis
 python -B scripts/local/test_package_windows.py
 python -B scripts/local/package-windows.py --postgres ..\postgresql-17.12-4-windows-x64-binaries.zip --output ..\Clara-Windows.zip
 ```
+
+O montador exige a classe `PassportCheckConsole` no pacote Java do Pluggy para que o atalho `Verificar-Bancos.cmd` tenha o console correspondente. Se a classe faltar, gere novamente o JAR de produção a partir dos fontes atuais antes de repetir a montagem.
 
 O montador seleciona arquivos explícitos dos iniciadores, guia, CSV e JAR. Compila a ferramenta de cópias e confere os iniciadores Java. O PostgreSQL vem com as licenças do servidor e das ferramentas. A saída não deve conter banco inicializado, login, senha, backup ou dados pessoais. O script não baixa arquivos nem substitui uma saída existente.
 
