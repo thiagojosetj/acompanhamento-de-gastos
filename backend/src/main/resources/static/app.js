@@ -247,8 +247,12 @@ if (typeof window !== "undefined" && window.matchMedia && window.addEventListene
   document.addEventListener("clara:login", findCapture);
 }
 
-function showLogin() {
+function showLogin(announce = true) {
   invalidateTransactionRows();
+  if (suspendedPanel) {
+    suspendedPanel = null;
+    document.documentElement.hidden = false;
+  }
   passport?.reset();
   if (typeof CustomEvent !== "undefined") document.dispatchEvent?.(new CustomEvent("clara:login"));
   if (typeof ofxVersion !== "undefined") clearOfx();
@@ -270,7 +274,7 @@ function showLogin() {
   byId("refund-amount").value = ""; byId("refund-date").value = "";
   refundAmountTouched = false; refundConfirmedNotice = false;
   clearTransfers("");
-  if (!closingFromTab && ledgerOwnerToken) bankTab?.postMessage("session-ended");
+  if (announce && ledgerOwnerToken) notifyTabs("session-ended");
   resetSandbox();
   byId("csv-input").value = "";
   byId("csv-account").value = "";
@@ -369,6 +373,8 @@ function showLogin() {
   byId("loading").hidden = true;
   globalMessage.hidden = true;
   loginForm.reset();
+  byId("login-message").textContent = "";
+  loginForm.querySelector("button").disabled = false;
   entryForm.reset();
   initialEntryDate = null;
   externalEntryNotice = null;
@@ -439,14 +445,82 @@ function showError(message) {
   globalMessage.hidden = false;
 }
 
-let bankVersion = 0, bankTimer, bankUntil = 0, bankMode = "", closingFromTab = false;
-const bankTab = typeof BroadcastChannel === "function" ? new BroadcastChannel("clara-sandbox-reset") : null;
+let bankVersion = 0, bankTimer, bankUntil = 0, bankMode = "";
+const logoutSignal = "clara-session-ended";
+let bankTab = null;
+try {
+  if (typeof BroadcastChannel === "function") bankTab = new BroadcastChannel("clara-sandbox-reset");
+} catch { /* Storage events can still reach other tabs. */ }
+
+const receivedLogouts = new Set();
+function notifyTabs(message) {
+  // The same opaque ID lets a slower second delivery be ignored even after login.
+  let id = null;
+  if (message === "session-ended" && typeof window !== "undefined") {
+    try { id = crypto.randomUUID(); }
+    catch { /* Even without randomUUID, the previous logout signal remains usable. */ }
+  }
+  if (bankTab) {
+    try { bankTab.postMessage(id ? "session-ended:" + id : message); }
+    catch { /* A closed channel must not interrupt local cleanup. */ }
+  }
+  if (message === "session-ended" && typeof window !== "undefined") {
+    try {
+      localStorage.setItem(logoutSignal, id || message);
+      localStorage.removeItem(logoutSignal);
+    }
+    catch { /* Storage may also be disabled. */ }
+  }
+}
+
+function sessionActiveOrLoading() {
+  return authenticated || ledgerOwnerToken || loginView.hidden || loginForm.querySelector("button").disabled;
+}
+
+function receiveLogout(id) {
+  if (id !== "session-ended") {
+    if (!/^[0-9a-f-]{36}$/.test(id) || receivedLogouts.has(id)) return;
+    receivedLogouts.add(id);
+    if (receivedLogouts.size > 64) receivedLogouts.delete(receivedLogouts.values().next().value);
+  }
+  if (sessionActiveOrLoading()) showLogin(false);
+}
 if (bankTab) bankTab.onmessage = event => {
-  if (event.data === "session-ended") {
-    closingFromTab = true;
-    try { showLogin(); } finally { closingFromTab = false; }
-  } else if (event.data === "clear") resetSandbox();
+  if (event.data === "session-ended") receiveLogout(event.data);
+  else if (typeof event.data === "string" && event.data.startsWith("session-ended:")) receiveLogout(event.data.slice("session-ended:".length));
+  else if (event.data === "clear") resetSandbox();
 };
+
+let suspendedPanel = null;
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", event => {
+    if (event.key === logoutSignal && event.newValue) receiveLogout(event.newValue);
+  });
+  window.addEventListener("pagehide", event => {
+    if (!event.persisted || !sessionActiveOrLoading()) return;
+    suspendedPanel = {owner: ledgerOwnerToken, session: sessionVersion};
+    document.documentElement.hidden = true;
+  });
+  window.addEventListener("pageshow", async event => {
+    if (!event.persisted || !suspendedPanel) return;
+    const panel = suspendedPanel;
+    let confirmed = false;
+    try {
+      if (panel.owner && authenticated) {
+        const response = await fetch("/api/ledger-operations/context", {
+          cache: "no-store", redirect: "error", headers: {"X-Ledger-Context": panel.owner},
+          signal: AbortSignal.timeout(10000)
+        });
+        confirmed = response.ok && (await response.json()).ownerToken === panel.owner;
+      }
+    } catch { /* Require a new login when the current account cannot be confirmed. */ }
+    if (panel !== suspendedPanel) return;
+    if (!confirmed || panel.session !== sessionVersion || panel.owner !== ledgerOwnerToken) showLogin(false);
+    suspendedPanel = null;
+    document.documentElement.hidden = false;
+  });
+}
+
 function resetSandbox(message = "") {
   bankVersion++;
   if (bankTimer) clearTimeout(bankTimer);
@@ -516,7 +590,7 @@ async function bankAction(action) {
   byId("sandbox-status").disabled = true;
   byId("sandbox-query").disabled = true;
   message.textContent = "Aguarde…";
-  if (revoke) bankTab?.postMessage("clear");
+  if (revoke) notifyTabs("clear");
   try {
     const response = action === "status" ? await fetchLedger("/api/sandbox/status", {cache: "no-store"})
       : await send("/api/sandbox/" + (revoke ? "consent" : action), revoke ? "DELETE" : "POST");
@@ -590,6 +664,7 @@ async function send(url, method, body, contentType, extraHeaders = {}) {
   const headers = {...await csrf(), ...extraHeaders};
   if (contentType) headers["Content-Type"] = contentType;
   const options = {method, headers, body, cache: "no-store"};
+  if ((url === "/login" || url === "/logout") && session !== sessionVersion) throw new Error("Sessão alterada.");
   if (url === "/login" || url === "/logout") return fetch(url, options);
   if (session !== sessionVersion || owner !== ledgerOwnerToken) throw new Error("Sessão alterada.");
   return fetchLedger(url, options);
@@ -1243,7 +1318,8 @@ function renderMonthlyCategories(data, month, reconciled) {
 }
 
 function showLedgerSessionChanged() {
-  showLogin();
+  // The session can still be valid for a different owner in another tab.
+  showLogin(false);
   byId("login-message").textContent = "A sessão mudou. Entre novamente para conferir seus lançamentos.";
 }
 
@@ -3133,6 +3209,7 @@ byId("category-form").addEventListener("submit", async (event) => {
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const session = sessionVersion;
   const button = loginForm.querySelector("button");
   const message = byId("login-message");
   message.textContent = "";
@@ -3140,21 +3217,30 @@ loginForm.addEventListener("submit", async (event) => {
   try {
     const body = new URLSearchParams({username: byId("username").value, password: byId("password").value});
     const response = await send("/login", "POST", body, "application/x-www-form-urlencoded;charset=UTF-8");
+    if (session !== sessionVersion) return;
     if (response.status === 401) throw new Error("Usuário ou senha inválidos.");
     if (!response.ok) throw new Error("Não foi possível entrar. Tente novamente.");
     byId("password").value = "";
     await loadMonth();
-  } catch (error) { message.textContent = error.message || "Não foi possível entrar. Tente novamente."; }
-  finally { button.disabled = false; }
+  } catch (error) {
+    if (session === sessionVersion) message.textContent = error.message || "Não foi possível entrar. Tente novamente.";
+  } finally {
+    if (session === sessionVersion) button.disabled = false;
+  }
 });
 
 byId("logout").addEventListener("click", async () => {
   if (submissionInProgress) return;
+  const session = sessionVersion;
   try {
     const response = await send("/logout", "POST");
+    if (session !== sessionVersion) return;
     if (!response.ok && response.status !== 401) throw new Error("Não foi possível sair. Tente novamente.");
-    showLogin();
-  } catch (error) { showError(error.message || "Não foi possível sair. Tente novamente."); }
+    showLogin(false);
+    notifyTabs("session-ended");
+  } catch (error) {
+    if (session === sessionVersion) showError("Não foi possível sair. Tente novamente.");
+  }
 });
 
 function ledgerHasPendingOperation() {

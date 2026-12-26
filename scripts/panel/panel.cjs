@@ -192,21 +192,72 @@ async function checkSandbox(page) {
   await page.click("#sandbox-status");
   await page.click("#sandbox-query");
   await expectText(page, "#sandbox-results", "47,50");
+  // Exercise the persisted history events deterministically even when automation disables BFCache.
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+    if (!document.documentElement.hidden) throw Error("Painel exposto ao suspender.");
+    window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+  });
+  await page.waitForSelector("#expenses");
+  await expectText(page, "#sandbox-results", "47,50");
   const other = await page.context().newPage();
+  const historyPage = await page.context().newPage();
+  const historyErrors = [];
+  historyPage.on("pageerror", error => historyErrors.push(error.name));
   try {
+    await historyPage.addInitScript(() => {
+      window.addEventListener("pageshow", event => {
+        window.testHistory = !event.persisted ? "reload" : document.documentElement.hidden ? "guarded" : "exposed";
+      }, true);
+    });
+    await historyPage.goto(host);
+    await expectText(historyPage, "#expenses", "R$");
+    await historyPage.goto(host + "/bolso.html");
+    await returnToLedger(historyPage, "#app-view");
+    await expectText(historyPage, "#expenses", "R$");
+    await historyPage.goto(host + "/bolso.html");
+    await other.addInitScript(() => {
+      Object.defineProperty(window, "BroadcastChannel", {value: undefined});
+    });
     await other.goto(host);
     await expectText(other, "#expenses", "R$");
     await other.click("#logout");
     await other.waitForSelector("#username");
     await page.waitForSelector("#username");
     assert.equal(await page.textContent("#sandbox-results"), "");
+    await returnToLedger(historyPage, "#login-view");
+    assert.ok(await historyPage.isHidden("#app-view"));
+    assert.equal(await historyPage.locator("#transaction-list > li").count(), 0);
+    assert.deepEqual(historyErrors, []);
+
+    // Reverse the direction: only the receiving tab lacks BroadcastChannel.
+    await page.fill("#username", "qa-ui");
+    await page.fill("#password", password);
+    await page.press("#password", "Enter");
+    await expectText(page, "#expenses", "R$");
+    await other.reload();
+    await expectText(other, "#expenses", "R$");
+    await page.click("#logout");
+    await page.waitForSelector("#username");
+    await other.waitForSelector("#username");
+    assert.equal(await other.textContent("#expenses"), "—");
   } finally {
+    await historyPage.close();
     await other.close();
   }
   await page.fill("#username", "qa-ui");
   await page.fill("#password", password);
   await page.press("#password", "Enter");
   await expectText(page, "#expenses", "R$");
+}
+
+async function returnToLedger(page, target) {
+  await page.evaluate(() => history.back());
+  await page.waitForURL(host + "/", {waitUntil: "commit"});
+  await page.waitForSelector(target);
+  const mode = await page.evaluate(() => window.testHistory);
+  assert.ok(mode === "reload" || mode === "guarded");
+  console.log("Histórico do painel conferido com " + (mode === "guarded" ? "restauração nativa." : "recarga."));
 }
 
 async function checkMobileNavigation(page) {
@@ -1797,7 +1848,7 @@ async function checkPassportClock(browser) {
 
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
-  const browser = await chromium.launch({ ...engine, headless: true });
+  const browser = await chromium.launch({ ...engine, headless: true, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
   try {
     const context = await browser.newContext({
       viewport: { width: 360, height: 850 }, locale: "pt-BR", serviceWorkers: "block",
