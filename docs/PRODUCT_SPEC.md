@@ -135,6 +135,10 @@ Ao confirmar, a pessoa ainda pode editar o texto. A tela identifica o resultado 
 
 A prévia vale apenas para a tentativa consultada. Uma repetição explícita usa a mesma chave e o mesmo conteúdo. Se a tentativa for confirmada, cancelada ou substituída, inclusive em outra aba, a tela descarta a prévia e orienta a próxima conferência sem apagar o texto. Antes de gravar, o aplicativo verifica novamente se a tentativa continua a mesma.
 
+### Transferências em páginas diferentes
+
+Ao consultar a página seguinte, as duas escolhas ficam bloqueadas até a resposta. Um lançamento selecionado em outra página continua disponível. Se reaparecer com revisão, identificação da conta, data, valor ou descrição diferentes, ou se constar em um vínculo da página, a seleção afetada é desfeita e o painel pede nova conferência. Uma resposta incompleta não habilita ações. A gravação revalida os dados e os vínculos no servidor.
+
 ### Conferência do estorno manual
 
 Antes de informar data e valor, a pessoa escolhe uma despesa ou compra no cartão. O resumo exibe tipo, data, descrição completa, referência, valor original, valor já estornado e saldo disponível para estorno. Um texto longo deve quebrar linha em telas pequenas. A seleção pelo teclado atualiza a área de estado. Enquanto a página de originais estiver incompleta ou indisponível, a interface bloqueia o envio com uma referência incerta. O servidor volta a calcular o limite ao gravar.

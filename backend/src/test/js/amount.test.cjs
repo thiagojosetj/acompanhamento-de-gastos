@@ -5106,6 +5106,89 @@ test("CSV pending after reload can be canceled and another tab reconciles cancel
   await a.app.load(); assert.notEqual(a.document.getElementById("expenses").textContent, "—");
 });
 
+function transferPageFixture() {
+  const controls = new Map(), reads = [], writes = [];
+  function element() {
+    return {value: "", hidden: false, disabled: false, textContent: "", children: [], listeners: {},
+      replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); },
+      addEventListener(type, callback) { this.listeners[type] = callback; }, setAttribute() {}, reset() {}, focus() {},
+      querySelector() { return {disabled: false}; }};
+  }
+  const get = id => { if (!controls.has(id)) controls.set(id, element()); return controls.get(id); };
+  const fetch = url => new Promise(resolve => { if (url.startsWith("/api/transfers?")) reads.push(resolve); });
+  const context = testContext({document:{getElementById:get, createElement:element}, fetch, writes});
+  const app = vm.runInContext(source + `
+    ledgerOwnerToken = "${testOwnerToken}";
+    writeLedgerOperation = async (action, payload) => { writes.push(action); return false; };
+    ({load: loadTransfers, pending() { ledgerRefreshRequired = true; }, clear: () => clearTransfers("Atualizando")})
+  `, context);
+  const push = async payload => {
+    reads.shift()({ok: true, json: async () => payload});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const row = id => ({id, date:"2026-02-10", description:"Sintético", accountName:id, amountMinor:100, revision:0});
+  const page = {candidates:[row("a"), row("b")], links:[], moreCandidates:true, moreLinks:false};
+  const link = {id:"link", firstId:"c", firstDescription:"Compra", firstDate:"2026-02-01", firstAccount:"Origem",
+    secondId:"d", secondDescription:"Crédito", secondDate:"2026-02-01", secondAccount:"Destino", amountMinor:100};
+  return {app, page, link, writes, push, get};
+}
+
+test("transfer pagination suspends edits and discards a choice that changed revision", async () => {
+  const {app, page, link, get, push, writes} = transferPageFixture();
+  app.load(); await push({...page, links:[link]});
+  const oldButton = get("transfer-list").children[0].children[1];
+  get("transfer-first").value = "a"; get("transfer-second").value = "b";
+  get("transfer-candidates-next").listeners.click();
+  assert.ok(get("transfer-first").disabled && get("transfer-second").disabled);
+  assert.ok(get("transfer-link").disabled);
+  assert.equal(get("transfer-list").children.length, 0);
+  await oldButton.listeners.click();
+  assert.deepEqual(writes, []);
+  await push({...page, candidates:[{...page.candidates[0], revision:1}], moreCandidates:false});
+  assert.equal(get("transfer-first").value, "");
+  assert.equal(get("transfer-second").value, "b");
+  assert.equal(get("transfer-first").disabled, false);
+  assert.match(get("transfer-status").textContent, /selecione novamente/i);
+  await get("transfer-link").listeners.click();
+  assert.deepEqual(writes, []);
+});
+
+test("an original linked on another page cannot be selected again", async () => {
+  const {app, page, link, get, push} = transferPageFixture();
+  app.load(); await push(page);
+  get("transfer-first").value = "a"; get("transfer-second").value = "b";
+  get("transfer-candidates-next").listeners.click();
+  await push({...page, candidates:[], links:[{...link, firstId:"b"}], moreCandidates:false});
+  assert.equal(get("transfer-first").value, "a");
+  assert.equal(get("transfer-second").value, "");
+  assert.equal(get("transfer-second").children.some(item => item.value === "b"), false);
+});
+
+for (const reason of ["duplicate", "revision", "date", "amount", "account", "link", "member", "more", "oversized", "pending", "stale"]) {
+  test("transfer controls stay unavailable after " + reason, async () => {
+    const {app, page, link, get, push, writes} = transferPageFixture();
+    app.load();
+    switch (reason) {
+      case "duplicate": page.candidates.push(page.candidates[0]); break;
+      case "revision": page.candidates[0].revision = -1; break;
+      case "date": page.candidates[1].date = "2026-02-30"; break;
+      case "amount": page.candidates[0].amountMinor = 0; break;
+      case "account": page.candidates[0].accountName = ""; break;
+      case "link": page.links = [link, link]; break;
+      case "member": page.links = [{...link, secondId:"b"}]; break;
+      case "more": page.moreLinks = "false"; break;
+      case "oversized": page.candidates = Array.from({length:201}, (_, i) => ({...page.candidates[0], id:String(i)})); break;
+      case "pending": app.pending(); break;
+      case "stale": app.clear(); break;
+    }
+    await push(page);
+    assert.equal(get("transfer-first").children.length, 0);
+    assert.ok(get("transfer-second").disabled && get("transfer-link").disabled);
+    assert.equal(get("transfer-list").children.length, 0);
+    assert.deepEqual(writes, []);
+  });
+}
+
 test("transfer candidates stay selected across pages and link without direction", async () => {
   const controls = new Map(), sent = [];
   function element() { return {value: "", hidden: false, listeners: {}, children: [], textContent: "", addEventListener(type, handler) { this.listeners[type] = handler; }, replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); }, setAttribute() {}, focus() {}, querySelector() { return {disabled: false}; }, reset() {}}; }

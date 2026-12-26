@@ -1914,30 +1914,81 @@ byId("refund-amount").addEventListener("input", () => {
   updateRefundSubmit();
 });
 
+function suspendTransferControls() {
+  for (const id of ["transfer-first", "transfer-second", "transfer-link", "transfer-candidates-prev",
+    "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(id).disabled = true;
+  byId("transfer-list").replaceChildren();
+}
+
+function checkedTransferMembers(snapshot) {
+  const invalid = () => { throw new Error("Não foi possível conferir os vínculos."); };
+  const text = value => typeof value === "string" && value.trim().length > 0;
+  const amount = value => Number.isSafeInteger(value) && value > 0 && value <= 99999999999;
+  if (!Array.isArray(snapshot?.candidates) || snapshot.candidates.length > 200
+      || !Array.isArray(snapshot.links) || snapshot.links.length > 200
+      || typeof snapshot.moreCandidates !== "boolean" || typeof snapshot.moreLinks !== "boolean") invalid();
+  const linked = new Set(), linkIds = new Set(), candidateIds = new Set();
+  for (const link of snapshot.links) {
+    if (!text(link?.id) || linkIds.has(link.id) || !amount(link.amountMinor)) invalid();
+    linkIds.add(link.id);
+    for (const side of ["first", "second"]) {
+      const id = link[side + "Id"], date = link[side + "Date"];
+      if (!text(id) || linked.has(id) || !text(date) || !validBalanceDate(date)
+          || !text(link[side + "Description"]) || !text(link[side + "Account"])) invalid();
+      linked.add(id);
+    }
+  }
+  for (const item of snapshot.candidates) {
+    if (!text(item?.id) || linked.has(item.id) || candidateIds.has(item.id)
+        || !text(item.description) || !text(item.accountName) || !text(item.date) || !validBalanceDate(item.date)
+        || !amount(item.amountMinor) || !Number.isSafeInteger(item.revision) || item.revision < 0) invalid();
+    candidateIds.add(item.id);
+  }
+  return linked;
+}
+
 function clearTransfers(message) {
   cancelTransferLoad?.();
   cancelTransferLoad = null;
   transferVersion++; transferCandidates = [];
   transferCandidateOffset = 0; transferLinkOffset = 0; transferFirst = null; transferSecond = null;
   byId("transfer-first").replaceChildren(); byId("transfer-second").replaceChildren();
-  byId("transfer-list").replaceChildren(); byId("transfer-link").disabled = true;
-  for (const id of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(id).disabled = true;
+  suspendTransferControls();
   byId("transfer-status").textContent = message;
 }
 
 async function loadTransfers() {
   const version = ++transferVersion, session = sessionVersion, owner = ledgerOwnerToken;
-  if (pendingAccountMutations.size || ledgerHasPendingOperation()) { byId("transfer-status").textContent = "Vínculos indisponíveis enquanto a operação não puder ser confirmada."; return; }
+  const current = () => version === transferVersion && session === sessionVersion && owner === ledgerOwnerToken;
+  const blocked = () => !owner || pendingAccountMutations.size || ledgerHasPendingOperation();
+  const unavailable = "Vínculos indisponíveis enquanto a operação não puder ser confirmada.";
+  if (blocked()) { clearTransfers(unavailable); return; }
+  suspendTransferControls();
+  byId("transfer-status").textContent = "Carregando vínculos…";
   try {
     const response = await fetchLedger(`/api/transfers?candidateOffset=${transferCandidateOffset}&linkOffset=${transferLinkOffset}`, {cache: "no-store"});
-    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
+    if (!current()) return;
     if (response.status === 401) { showLogin(); return; }
     if (!response.ok) throw new Error("Vínculos indisponíveis. Atualize o mês.");
     const snapshot = await response.json();
-    if (version !== transferVersion || session !== sessionVersion || owner !== ledgerOwnerToken) return;
-    if (!Array.isArray(snapshot.candidates) || !Array.isArray(snapshot.links)) throw new Error("Não foi possível conferir os vínculos.");
+    if (!current()) return;
+    if (blocked()) { clearTransfers(unavailable); return; }
+    const linked = checkedTransferMembers(snapshot);
     transferCandidates = [...snapshot.candidates];
-    for (const selected of [transferFirst, transferSecond]) if (selected && !transferCandidates.some((row) => row.id === selected.id)) transferCandidates.push(selected);
+    let changed = false;
+    function retain(selected) {
+      if (!selected) return null;
+      const latest = transferCandidates.find(row => row.id === selected.id);
+      if (linked.has(selected.id) || (latest && ["revision", "date", "amountMinor", "accountName", "description"]
+          .some(field => selected[field] !== latest[field]))) {
+        changed = true;
+        return null;
+      }
+      if (!latest) transferCandidates.push(selected);
+      return latest || selected;
+    }
+    transferFirst = retain(transferFirst);
+    transferSecond = retain(transferSecond);
     for (const id of ["transfer-first", "transfer-second"]) {
       const select = byId(id); select.replaceChildren();
       const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Selecione um lançamento"; select.append(placeholder);
@@ -1947,6 +1998,7 @@ async function loadTransfers() {
         select.append(option);
       }
       select.value = (id === "transfer-first" ? transferFirst : transferSecond)?.id || "";
+      select.disabled = transferCandidates.length === 0;
     }
     byId("transfer-list").replaceChildren();
     for (const link of snapshot.links) {
@@ -1954,6 +2006,7 @@ async function loadTransfers() {
       label.textContent = `${link.firstDate} · ${link.firstDescription} (${link.firstAccount}, ${link.firstId}) ↔ ${link.secondDate} · ${link.secondDescription} (${link.secondAccount}, ${link.secondId}) · ${formatCents(link.amountMinor)}`;
       button.type = "button"; button.textContent = "Desfazer vínculo";
       button.addEventListener("click", async () => {
+        if (button.disabled || !current() || blocked()) return;
         button.disabled = true;
         try { const ok = await writeLedgerOperation("TRANSFER_UNLINK", {action: "TRANSFER_UNLINK", linkId: link.id}); if (session !== sessionVersion) return; if (ok) await loadMonth(); else byId("transfer-status").textContent = "Resultado não confirmado; atualize o mês ou cancele a operação pendente."; }
         catch (error) { if (session === sessionVersion) { byId("transfer-status").textContent = error.message || "Não foi possível desfazer o vínculo."; try { if (version === transferVersion && !localStorage.getItem(`gastos-ledger-operation:${ledgerOwnerToken}`)) button.disabled = false; } catch (ignored) { /* Refresh when storage cannot be checked. */ } } }
@@ -1965,11 +2018,16 @@ async function loadTransfers() {
     byId("transfer-candidates-next").disabled = !snapshot.moreCandidates;
     byId("transfer-links-prev").disabled = transferLinkOffset === 0;
     byId("transfer-links-next").disabled = !snapshot.moreLinks;
-    byId("transfer-status").textContent = "Selecione os dois lançamentos e confirme a associação. Datas e direção não são inferidas.";
-  } catch (error) { if (version === transferVersion && session === sessionVersion) clearTransfers(error.message || "Vínculos indisponíveis."); }
+    byId("transfer-status").textContent = changed
+      ? "Um lançamento mudou ou já foi vinculado. Confira os dados e selecione novamente."
+      : "Selecione os dois lançamentos e confirme a associação. Datas e direção não são inferidas.";
+  } catch {
+    if (current()) clearTransfers("Não foi possível conferir os vínculos. Atualize o mês.");
+  }
 }
 
 byId("transfer-link").addEventListener("click", async () => {
+  if (byId("transfer-link").disabled || pendingAccountMutations.size || ledgerHasPendingOperation()) return;
   const first = transferCandidates.find((row) => row.id === byId("transfer-first").value);
   const second = transferCandidates.find((row) => row.id === byId("transfer-second").value);
   if (!first || !second || first.id === second.id) { byId("transfer-status").textContent = "Selecione dois lançamentos diferentes."; return; }
@@ -1994,8 +2052,6 @@ for (const [id, direction, candidates] of [["transfer-candidates-prev", -1, true
     transferSecond = transferCandidates.find((row) => row.id === byId("transfer-second").value) || null;
     if (candidates) transferCandidateOffset = Math.max(0, transferCandidateOffset + direction * 200);
     else transferLinkOffset = Math.max(0, transferLinkOffset + direction * 200);
-    byId("transfer-link").disabled = true;
-    for (const key of ["transfer-candidates-prev", "transfer-candidates-next", "transfer-links-prev", "transfer-links-next"]) byId(key).disabled = true;
     loadTransfers();
   });
 }

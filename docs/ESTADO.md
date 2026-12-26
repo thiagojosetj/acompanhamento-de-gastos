@@ -4,6 +4,18 @@
 
 A referência de trabalho é `main`. O GitHub ainda usa `docs/fundacao` como branch padrão. Confira a [rotina do Jira](JIRA.md) em cada computador e use a cópia limpa de `main` para avançar por `--ff-only`. Preserve os trabalhos locais. A CI confere a chave da tarefa no título. O agente que entrega registra os resultados e relê as tarefas pelo acesso pessoal daquele computador.
 
+### Consultas, importações e sessão
+
+O [PR #114](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/114) entrou em `5ab9db0`. A evolução de doze meses passou de 24 consultas a uma. Os filtros mantêm seleções que ainda existem após recuperar o catálogo. Com o [PR #115](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/115) em `3cc86d2`, a confirmação de 200 movimentos sem conta passou de 1.406 a 10 instruções JDBC para novos e de 206 a 7 para repetidos. As contagens vêm de ensaios sintéticos.
+
+Depois de atualizar a Clara, recarregue todas as abas que já estavam abertas. A saída avisa outras abas da mesma origem pelo canal de mensagens e por um aviso local temporário quando disponíveis. A página suspensa exige nova conferência do titular. Ao voltar pelo histórico, o Edge recarregou a página. O ensaio simulou também a restauração direta da memória.
+
+O [PR #116](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/116) unifica a criação de leitores independentes para as respostas HTTP. No ensaio de 64 blocos de 16 KiB, as alocações da thread caíram de 4,18 MB para 2,08 MB. Essa medida se limita à leitura em memória, com dados fictícios. A [documentação do leitor](PLUGGY.md) descreve o limite de 1 MiB por resposta.
+
+A GAST-75 adia a busca de candidatos até a aproximação ou o foco na seção. A GAST-76 protege as escolhas na paginação de transferências. Em 360 px, o [ensaio do painel](ENSAIO_PAINEL.md) passou com as consultas por seção, o vínculo entre páginas e seu desfazimento. Para identificar a versão das entregas, confira o primeiro pai da `main` e os registros de revisão e CI nas tarefas do Jira.
+
+### Histórico da auditoria
+
 Na retomada, a base local recebeu 180 commits até `0ae8d7f`. O histórico de #25 a #104 está conciliado em GAST-51 e GAST-64 a GAST-70. Os PRs [#105](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/105), [#106](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/106), [#107](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/107) e [#108](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/108) integraram a conferência de consentimento, o relógio de teste, o comando do Windows e o guia do celular. O [#109](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/109) acrescentou o procedimento compartilhado do Jira e o [#110](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/110) corrigiu a verificação dos relatórios em Windows e Linux.
 
 O [#111](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/111) revalida a permissão ao preparar movimentos e cobre revogação e paginação. O [#112](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/112) entrou em `1b51084` com a regra de emissor no OFX, a confirmação das opções da planilha e a limpeza do cofre após conferir os lançamentos atuais. Recarregue as abas antigas antes de usar o cofre. Os ensaios usam dados fictícios.
@@ -18,7 +30,7 @@ A entrega de GAST-53 (`a43bc74`) e GAST-54 (`ac5a393`) preserva rascunhos de car
 
 **Para continuar neste chat**
 
-> Confira a versão da main e o épico GAST-1. Comece pela próxima evidência da GAST-3 e depois siga a GAST-5. Registre e releia cada resultado confirmado antes de concluir a tarefa.
+> Confira a main e o épico GAST-1. Retome a GAST-3 pela existência de uma cópia disponível para restaurar. Peça somente o resultado da próxima etapa, sem solicitar o arquivo. Após o aceite, siga a GAST-5 no telefone. Registre e releia no Jira apenas os resultados confirmados.
 
 ## Conferência opcional no Windows em 25/12/2026
 

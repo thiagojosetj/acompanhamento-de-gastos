@@ -486,6 +486,39 @@ async function checkCategoryReceipt(page) {
   await checkWidth(page);
 }
 
+async function checkTransferPaging(page) {
+  const first = "31000000-0000-4000-8000-000000000201";
+  const second = "31000000-0000-4000-8000-000000000001";
+  await page.focus("#transfer-heading");
+  await page.selectOption("#transfer-first", first);
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/transfers?candidateOffset=200&linkOffset=0", async route => {
+    await hold;
+    await route.continue();
+  }, {times: 1});
+  try {
+    await page.click("#transfer-candidates-next");
+    assert.ok(await page.isDisabled("#transfer-first"));
+    assert.ok(await page.isDisabled("#transfer-second"));
+    assert.ok(await page.isDisabled("#transfer-link"));
+  } finally {
+    release();
+  }
+  await page.selectOption("#transfer-second", second);
+  assert.equal(await page.inputValue("#transfer-first"), first);
+  await page.click("#transfer-link");
+  const link = page.locator("#transfer-list > li").filter({hasText: first});
+  await link.waitFor();
+  assert.match(await link.innerText(), /Transferência fictícia 1 /);
+  assert.match(await link.innerText(), /R\$\s63,20/);
+  await link.getByRole("button", {name:"Desfazer vínculo"}).click();
+  await page.waitForFunction(() => document.querySelector("#transfer-list").childElementCount === 0
+    && !document.querySelector("#transfer-candidates-next").disabled);
+  await page.selectOption("#transfer-first", first);
+  await checkWidth(page);
+}
+
 async function checkTransition(page) {
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -1904,7 +1937,7 @@ async function run() {
     assert.ok(await page.isHidden(".passport-shortcut"));
     await checkSectionRequests(context);
     await checkSandbox(page);
-    for (const check of [checkFilters, checkTransition, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
+    for (const check of [checkFilters, checkTransition, checkTransferPaging, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
       console.log("Executando " + check.name);
       await check(page);
     }
