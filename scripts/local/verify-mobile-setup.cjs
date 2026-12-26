@@ -36,6 +36,8 @@ async function verify(folder) {
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.type()); });
     await page.goto(start);
+    assert.match(await page.locator("body").textContent(),
+      /consulte o lançamento fictício.*Volte ao perfil pessoal.*recuperação em destino novo.*original intacto.*Abrir-Bancos-Celular\.cmd.*certificado antes do login/s);
     await page.getByRole("link", {name: "Abra o roteiro interativo para usar os bancos no celular"}).click();
     assert.equal(page.url(), setup);
 
