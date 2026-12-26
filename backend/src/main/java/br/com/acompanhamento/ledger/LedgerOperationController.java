@@ -116,7 +116,7 @@ public class LedgerOperationController {
     }
 
     static void lock(JdbcTemplate jdbc, String owner, UUID id) {
-        LedgerWriteIsolation.lock(jdbc, owner + ":" + id, 2);
+        LedgerWriteIsolation.lockRequests(jdbc, owner, java.util.List.of(id));
     }
     record Context(UUID ownerToken) { }
     record Receipt(String status, String action, UUID transactionId) { }

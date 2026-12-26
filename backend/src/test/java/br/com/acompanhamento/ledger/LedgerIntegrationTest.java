@@ -3824,7 +3824,7 @@ class LedgerIntegrationTest {
         assertCardConflict(alice, cardRows(current, original));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, alice));
         var manual = cardRows(original + "_note", original + "_" + "g".repeat(32), original + "x" + "b".repeat(32),
-                original.replace('_', 'x'), current + "1");
+                original + "_" + "A".repeat(32), original + "_" + "1".repeat(31), original.replace('_', 'x'), current + "1");
         manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-manual", manual);
         assertEquals("NEW", manualCsvService.preview(alice, cardRows(original)).getFirst().state());
         assertEquals("NEW", manualCsvService.preview(alice, cardRows(current)).getFirst().state());
@@ -3857,6 +3857,45 @@ class LedgerIntegrationTest {
             assertEquals(List.of(204, 409), statuses.stream().sorted().toList());
         }
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, alice));
+    }
+
+    @Test
+    void csvApplicationRoundTripsDoNotScaleWithTheNumberOfRows() throws Exception {
+        int[] single = measureCsvApplication(1);
+        int[] full = measureCsvApplication(200);
+        org.junit.jupiter.api.Assertions.assertTrue(single[0] <= 10 && single[1] <= 7);
+        assertEquals(single[0], full[0]);
+        assertEquals(single[1], full[1]);
+    }
+
+    private int[] measureCsvApplication(int size) throws Exception {
+        var rows = java.util.stream.IntStream.range(0, size).mapToObj(i -> new ManualCsv.Row(
+                "bulk_" + i, java.time.LocalDate.of(2026, 1, 1), "Synthetic " + i, 100L + i,
+                Transaction.Kind.EXPENSE)).toList();
+        var statements = new java.util.concurrent.atomic.AtomicInteger();
+        try (var database = jdbc.getDataSource().getConnection()) {
+            database.setAutoCommit(false);
+            try {
+                var counted = countingJdbc(database, statements);
+                var service = new ManualCsvService(counted, new LedgerRepository(counted));
+                var initial = UUID.randomUUID();
+                var replay = UUID.randomUUID();
+                service.apply(alice, initial, "synthetic", rows);
+                int fresh = statements.getAndSet(0);
+                service.apply(alice, replay, "synthetic", rows);
+                int repeated = statements.get();
+                assertEquals(size, counted.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, alice));
+                assertEquals(size, counted.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Integer.class, alice));
+                assertEquals(2, counted.queryForObject("""
+                        SELECT count(*) FROM ledger_operations o
+                        JOIN manual_csv_rows c ON c.owner_id = o.owner_id AND c.transaction_id = o.transaction_id
+                        WHERE o.owner_id = ? AND o.id IN (?, ?) AND c.external_id = 'bulk_0' AND o.status = 'APPLIED'
+                        """, Integer.class, alice, initial, replay));
+                return new int[]{fresh, repeated};
+            } finally {
+                database.rollback();
+            }
+        }
     }
 
     private static String entry(String kind, long amount) {

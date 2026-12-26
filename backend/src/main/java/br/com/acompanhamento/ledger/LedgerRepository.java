@@ -3,11 +3,15 @@ package br.com.acompanhamento.ledger;
 import br.com.acompanhamento.domain.Transaction;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -27,13 +31,13 @@ public class LedgerRepository {
     @org.springframework.transaction.annotation.Transactional
     public UUID insert(UUID id, UUID requestId, String owner, LocalDate date, String description,
             long amountMinor, Transaction.Kind kind, UUID accountId) {
-        // Imported rows also receive request IDs; reserve that identity under the same lock.
+        // Individual creates and imported rows use the same request identity lock.
         LedgerOperationController.lock(jdbc, owner, requestId);
         LedgerOperationController.rejectOtherReservations(jdbc, owner, requestId, "none");
         Boolean unavailable = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ledger_operations WHERE owner_id = ? AND id = ? "
                 + "AND (status <> 'APPLIED' OR action IS DISTINCT FROM 'CREATE'))", Boolean.class, owner, requestId);
         if (Boolean.TRUE.equals(unavailable)) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         jdbc.update("INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor, kind, "
                 + "original_occurred_on, original_description, original_amount_minor, original_kind, account_id) "
@@ -45,7 +49,7 @@ public class LedgerRepository {
                     if (rs.getTimestamp("deleted_at") != null || !date.equals(rs.getObject("original_occurred_on", LocalDate.class))
                             || !description.equals(rs.getString("original_description")) || amountMinor != rs.getLong("original_amount_minor")
                             || !kind.name().equals(rs.getString("original_kind"))) {
-                        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+                        throw new ResponseStatusException(HttpStatus.CONFLICT);
                     }
                     return rs.getObject("id", UUID.class);
                 }, owner, requestId);
@@ -128,10 +132,10 @@ public class LedgerRepository {
                 + "ON l.owner_id = c.owner_id AND l.capture_id = c.id WHERE c.owner_id = s.owner_id "
                 + "AND c.source_id = s.id AND l.manual_transaction_id = ? AND l.unlinked_at IS NULL) "
                 + "ORDER BY s.id FOR UPDATE OF s", (rs, row) -> rs.getObject(1, UUID.class), owner, id);
-        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
-        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         boolean linkedInstallment = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id));
-        if (linkedInstallment) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        if (linkedInstallment) throw new ResponseStatusException(HttpStatus.CONFLICT);
         int updated = jdbc.update("UPDATE manual_transactions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ? AND deleted_at IS NULL", id, owner);
         if (updated == 0) return false;
         jdbc.update("UPDATE reconciliation_links SET unlinked_at = GREATEST(linked_at, clock_timestamp()) "
@@ -147,16 +151,71 @@ public class LedgerRepository {
                 + "WHERE id = ? AND owner_id = ? AND deleted_at IS NULL FOR UPDATE",
                 (rs, row) -> rs.getLong("revision"), id, owner);
         if (revisions.isEmpty()) return false;
-        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
-        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM manual_refunds WHERE owner_id = ? AND original_id = ? AND voided_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM transfer_members WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id))) throw new ResponseStatusException(HttpStatus.CONFLICT);
         boolean linked = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reconciliation_links "
                 + "WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM installment_links WHERE owner_id = ? AND manual_transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_items WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL) OR EXISTS (SELECT 1 FROM manual_invoice_payments WHERE owner_id = ? AND transaction_id = ? AND unlinked_at IS NULL)", Boolean.class, owner, id, owner, id, owner, id, owner, id));
         if (revisions.get(0) != revision || linked || revision == Long.MAX_VALUE) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         jdbc.update("UPDATE manual_transactions SET occurred_on = ?, description = ?, amount_minor = ?, kind = ?, revision = revision + 1 "
                 + "WHERE id = ? AND owner_id = ?", date, description, amountMinor, kind.name(), id, owner);
         return true;
+    }
+
+    record ImportRow(UUID id, UUID requestId, ManualCsv.Row row) {
+        @Override public String toString() { return "ImportRow[redacted]"; }
+    }
+
+    /** Called under the import lock, in the same transaction as the receipt. */
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    void insertImports(String owner, UUID operation, List<ImportRow> pending) {
+        var requests = pending.stream().map(ImportRow::requestId).toList();
+        if (requests.contains(operation) || new java.util.HashSet<>(requests).size() != requests.size()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        LedgerWriteIsolation.lockRequests(jdbc, owner, requests);
+        // A separate statement sees reservations committed while the locks were being acquired.
+        rejectReservedImports(owner, requests);
+
+        var parameters = new ArrayList<Object>();
+        for (var item : pending) {
+            var row = item.row();
+            Collections.addAll(parameters, item.id(), item.requestId(), row.id(), row.date(), row.description(),
+                    row.amountMinor(), row.kind().name(), row.accountId());
+        }
+        parameters.add(owner);
+        String values = String.join(", ", Collections.nCopies(pending.size(),
+                "(?::uuid, ?::uuid, ?::text, ?::date, ?::text, ?::bigint, ?::text, ?::uuid)"));
+        int written = jdbc.update("""
+                WITH input_rows(id, request_id, external_id, occurred_on, description, amount_minor, kind, account_id)
+                    AS (VALUES %s),
+                created AS (
+                    INSERT INTO manual_transactions (id, request_id, owner_id, occurred_on, description, amount_minor,
+                            kind, original_occurred_on, original_description, original_amount_minor, original_kind, account_id)
+                    SELECT id, request_id, ?, occurred_on, description, amount_minor, kind,
+                           occurred_on, description, amount_minor, kind, account_id
+                    FROM input_rows
+                    RETURNING id, owner_id
+                )
+                INSERT INTO manual_csv_rows (owner_id, external_id, transaction_id)
+                SELECT c.owner_id, i.external_id, c.id FROM created c JOIN input_rows i USING (id)
+                """.formatted(values), parameters.toArray());
+        if (written != pending.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+    }
+
+    private void rejectReservedImports(String owner, List<UUID> requests) {
+        String values = String.join(", ", Collections.nCopies(requests.size(), "(?::uuid)"));
+        var parameters = new ArrayList<Object>(requests);
+        Collections.addAll(parameters, owner, owner, owner, owner);
+        Boolean reserved = jdbc.queryForObject("""
+                WITH proposed(id) AS (VALUES %s)
+                SELECT EXISTS (SELECT 1 FROM proposed p JOIN category_operation_reservations r ON r.operation_id = p.id WHERE r.owner_id = ?)
+                    OR EXISTS (SELECT 1 FROM proposed p JOIN budget_operation_reservations r ON r.operation_id = p.id WHERE r.owner_id = ?)
+                    OR EXISTS (SELECT 1 FROM proposed p JOIN ledger_operations o ON o.id = p.id WHERE o.owner_id = ?)
+                    OR EXISTS (SELECT 1 FROM proposed p JOIN manual_transactions t ON t.request_id = p.id WHERE t.owner_id = ?)
+                """.formatted(values), Boolean.class, parameters.toArray());
+        if (!Boolean.FALSE.equals(reserved)) throw new ResponseStatusException(HttpStatus.CONFLICT);
     }
 
     public record Entry(UUID id, LocalDate date, String description, long amountMinor, Transaction.Kind kind, Transaction.Status status, long revision, UUID categoryId, UUID accountId,

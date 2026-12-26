@@ -475,6 +475,67 @@ class LedgerWriteVisibilityTest {
         return jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(hashtextextended(?, ?))", Boolean.class, key, namespace);
     }
 
+    private LedgerRepository.ImportRow importRow(String externalId, UUID request) {
+        var row = new ManualCsv.Row(externalId, DATE, "synthetic", 100, Transaction.Kind.EXPENSE);
+        return new LedgerRepository.ImportRow(UUID.randomUUID(), request, row);
+    }
+
+    @Test
+    void importsKeepEachGeneratedOperationLockUntilTheBatchCommits() {
+        var rows = ManualCsv.parse("id,date,description,amount_minor,kind\n"
+                + "first,2026-12-01,Synthetic,123,EXPENSE\nsecond,2026-12-02,Synthetic,200,INCOME");
+        var requests = new java.util.ArrayList<UUID>();
+        committed(() -> {
+            imports.apply(owner, UUID.randomUUID(), "synthetic", rows);
+            requests.addAll(jdbc.queryForList("SELECT request_id FROM manual_transactions WHERE owner_id = ?", UUID.class, owner));
+            assertEquals(2, requests.size());
+            assertNotEquals(requests.get(0), requests.get(1));
+            committed(() -> requests.forEach(id -> assertEquals(Boolean.FALSE, tryLock(owner + ":" + id, 2))));
+        });
+        committed(() -> requests.forEach(id -> assertEquals(Boolean.TRUE, tryLock(owner + ":" + id, 2))));
+    }
+
+    @Test
+    void aReservedImportLineRejectsTheWholeGroupWithoutConsumingTheReservation() {
+        var category = UUID.randomUUID();
+        var create = new CategoryOperationService.Input("CATEGORY_CREATE", null, null, "reserved", null);
+        categoryOperations.reserve(category, create, principal);
+        UUID root = categories.create(new CategoryController.CategoryName("root", null), principal).getBody().id();
+        var limit = new BudgetOperationService.Input("2026-12", root, 200L, null);
+        UUID budget = UUID.randomUUID();
+        budgetOperations.reserve(budget, limit, principal);
+        UUID canceled = UUID.randomUUID();
+        operations.cancel(canceled, principal);
+        UUID legacy = UUID.randomUUID();
+        repository.insert(UUID.randomUUID(), legacy, owner, DATE, "synthetic", 100, Transaction.Kind.EXPENSE);
+        UUID operation = UUID.randomUUID();
+        UUID fresh = UUID.randomUUID();
+        for (UUID blocked : java.util.List.of(category, budget, canceled, legacy, operation, fresh)) {
+            var batch = java.util.List.of(importRow("first", fresh), importRow("second", blocked));
+            assertStatus(409, () -> committed(() -> repository.insertImports(owner, operation, batch)));
+        }
+        assertEquals(create, categoryOperations.reserved(category, principal));
+        assertEquals(limit, budgetOperations.reserved(budget, principal));
+        assertEquals(1, count("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", owner));
+        assertEquals(0, count("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", owner));
+        assertNoReceipt(operation);
+    }
+
+    @Test
+    void importedRequestsCannotUseAnOutdatedSnapshotOrAnotherOwnersReservation() {
+        UUID reserved = UUID.randomUUID();
+        var create = new CategoryOperationService.Input("CATEGORY_CREATE", null, null, "reserved", null);
+        var batch = java.util.List.of(importRow("first", UUID.randomUUID()), importRow("second", reserved));
+        rejectStaleWrite(() -> count("SELECT count(*) FROM category_operation_reservations WHERE owner_id = ? AND operation_id = ?", owner, reserved),
+                () -> categoryOperations.reserve(reserved, create, principal),
+                () -> repository.insertImports(owner, UUID.randomUUID(), batch));
+        assertEquals(0, count("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", owner));
+        String other = "synthetic-" + UUID.randomUUID();
+        committed(() -> repository.insertImports(other, UUID.randomUUID(), batch));
+        assertEquals(2, count("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", other));
+        assertEquals(create, categoryOperations.reserved(reserved, principal));
+    }
+
     @Test
     void directRepositoryInsertKeepsItsReservationLockUntilTheRowIsWritten() {
         jdbc.execute("""
