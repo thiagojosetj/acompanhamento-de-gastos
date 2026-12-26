@@ -2712,23 +2712,29 @@ function mockEntryDefaults(document) {
   };
 }
 
-async function newEntryDraftPanel({lose = false, failAt = 0} = {}) {
+async function newEntryDraftPanel({lose = false, failAt = 0, receiptStatus = null, beforeHeaders, initialOperation, cancelResponse} = {}) {
   const item = {id:"00000000-0000-4000-8000-000000000012", description:"Existente", amountMinor:550,
     kind:"EXPENSE", date:"2026-12-02", status:"CONFIRMED", revision:3};
   let creates = 0, loads = 0;
-  const listeners = [];
+  const listeners = [], posts = [];
+  const saved = new Map();
+  if (initialOperation) saved.set("gastos-ledger-operation:" + testOwnerToken, initialOperation);
   const window = {addEventListener(type, f) { if (type === "storage") listeners.push(f); }};
-  const {document, app, storage} = ledgerSessionApp(async (url, options) => {
+  const {document, app, storage, sent} = ledgerSessionApp(async (url, options) => {
     if (url === "/api/transactions" && options.method === "POST") {
       creates++;
+      posts.push({id:options.headers["Idempotency-Key"], owner:options.headers["X-Ledger-Context"], body:JSON.parse(options.body)});
       if (lose) throw new Error("lost reply");
       return {ok:true, status:201};
     }
     if (url.startsWith("/api/ledger-operations/")) {
+      if (url.endsWith("/cancel") && options.method === "PUT") return cancelResponse ? cancelResponse() : {ok:true, status:204};
+      const status = typeof receiptStatus === "function" ? receiptStatus(url) : receiptStatus;
+      if (status) return {ok:false, status};
       return {ok:true, json:async () => ({status:"APPLIED", action:"CREATE"})};
     }
     return {ok:false, status:404};
-  }, new Map(), {window, monthResponse:async () => ++loads === failAt ? {ok:false, status:503} : ({ok:true, json:async () => ({
+  }, saved, {window, crypto:webcrypto, beforeHeaders, monthResponse:async () => ++loads === failAt ? {ok:false, status:503} : ({ok:true, json:async () => ({
     month:"2026-12", currency:"BRL", ownerToken:testOwnerToken, expensesMinor:550, incomeMinor:0,
     transactions:[item], refunds:[], expensesByCategory:[], budgets:[]
   })})});
@@ -2748,7 +2754,7 @@ async function newEntryDraftPanel({lose = false, failAt = 0} = {}) {
     else storage.delete(key);
     for (const notify of listeners) notify({key, oldValue, newValue});
   };
-  return {get, app, type, storage, otherTab, creates:() => creates,
+  return {get, app, type, storage, otherTab, posts, sent, creates:() => creates,
     submit:() => form.listeners.submit({preventDefault() {}}),
     edit:() => get("transaction-list").children[0].children[3].listeners.click(),
     discard:() => get("cancel-edit").listeners.click()};
@@ -2865,9 +2871,9 @@ for (const [field, partial, restored] of [
   });
 }
 
-async function entryWithMatchingNotice() {
+async function entryWithMatchingNotice(options) {
   const first = await newEntryDraftPanel({lose:true});
-  const second = await newEntryDraftPanel();
+  const second = await newEntryDraftPanel(options);
   for (const panel of [first, second]) {
     panel.type("description", "Primeira");
     panel.type("amount", "1,00");
@@ -2876,6 +2882,503 @@ async function entryWithMatchingNotice() {
   await first.submit();
   second.otherTab([...first.storage.values()][0]);
   return second;
+}
+
+test("observed creation still requires its receipt after storage is cleared without a key event", async () => {
+  const reads = [];
+  let status = 404;
+  const panel = await entryWithMatchingNotice({receiptStatus:url => { reads.push(url); return status; }});
+  const request = [...panel.storage.values()][0].split(":")[1];
+  await panel.app.month();
+  panel.storage.clear();
+  await panel.app.month();
+  await panel.submit();
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.get("description").value, "Primeira");
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  assert.deepEqual(reads, Array(2).fill("/api/ledger-operations/" + request));
+  status = null;
+  await panel.app.month();
+  assert.equal(panel.get("description").value, "");
+  assert.equal(panel.creates(), 0);
+});
+
+test("observed creation cannot send before the storage event and receipt lookup", async () => {
+  const first = await entryWithMatchingNotice();
+  const panel = await newEntryDraftPanel({receiptStatus:404});
+  panel.type("description", "Primeira");
+  panel.type("amount", "1,00");
+  panel.type("date", "2026-12-04");
+  const [key, operation] = [...first.storage.entries()][0];
+  panel.storage.set(key, operation);
+  await panel.submit();
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.storage.get(key), operation);
+  assert.match(panel.get("form-message").textContent, /Atualize o mês/);
+  await panel.app.month();
+  await panel.submit();
+  assert.equal(panel.creates(), 1);
+  assert.equal(panel.posts[0].id, operation.split(":")[1]);
+});
+
+for (const stage of ["digest", "headers"]) {
+  for (const change of ["new", "removed", "replaced"]) {
+    test("creation checks its original key during " + stage + " when " + change, async () => {
+      const key = "gastos-ledger-operation:" + testOwnerToken;
+      const different = "CREATE:00000000-0000-4000-8000-000000000099:" + "a".repeat(64);
+      const replace = () => change === "removed" ? panel.storage.clear() : panel.storage.set(key, different);
+      let checking = false;
+      const panel = await newEntryDraftPanel({lose:true, beforeHeaders() {
+        if (checking && stage === "headers") replace();
+      }});
+      panel.type("description", "Primeira");
+      panel.type("amount", "1,00");
+      panel.type("date", "2026-12-04");
+      if (change !== "new") await panel.submit();
+      const count = panel.creates();
+      checking = true;
+      const attempt = panel.submit();
+      if (stage === "digest") replace();
+      await attempt;
+      assert.equal(panel.creates(), count);
+      assert.deepEqual([...panel.storage.values()], change === "removed" ? [] : [different]);
+      assert.equal(panel.get("description").value, "Primeira");
+      assert.match(panel.get("form-message").textContent, /Atualize o mês/);
+    });
+  }
+}
+
+for (const scenario of ["refresh", "month change", "pending", "unavailable", "replaced", "logout"]) {
+  test("a fresh creation during CSRF handles a receipt lookup on " + scenario, async () => {
+    let release, complete;
+    const posts = [];
+    const {app, document, sent, storage} = ledgerSessionApp(async (url, options) => {
+      if (url === "/api/transactions" && options.method === "POST") {
+        posts.push(options.headers["Idempotency-Key"]);
+        return {ok:true, status:201};
+      }
+      if (url.startsWith("/api/ledger-operations/") && scenario === "pending") {
+        return new Promise(resolve => { complete = () => resolve({ok:false, status:404}); });
+      }
+      return {ok:false, status:scenario === "unavailable" ? 503 : 404};
+    }, new Map(), {beforeHeaders:() => new Promise(resolve => { release = resolve; })});
+    const get = id => document.getElementById(id);
+    mockEntryDefaults(document);
+    const saving = submitNovemberEntry(get);
+    await waitForTestCallback(() => release);
+    const [key, operation] = [...storage][0];
+    const id = operation.split(":")[1];
+    const month = scenario === "month change" ? "2027-01" : "2026-12";
+    get("month").value = month;
+    const refresh = scenario === "month change" ? get("month").listeners.change() : get("refresh-month").listeners.click();
+    if (scenario === "pending") await waitForTestCallback(() => complete);
+    else await refresh;
+    assert.equal(sent.filter(item => item.url === "/api/ledger-operations/" + id).length, 1);
+    const replaced = "CREATE:00000000-0000-4000-8000-000000000098:" + "a".repeat(64);
+    if (scenario === "replaced") storage.set(key, replaced);
+    if (scenario === "logout") { app.logout(); app.session(testOwnerToken); }
+    release();
+    await saving;
+    if (complete) { complete(); await refresh; }
+    if (scenario === "refresh" || scenario === "month change") {
+      assert.deepEqual(posts, [id]);
+      assert.equal(storage.size, 0);
+      assert.equal(get("month").value, month);
+      assert.equal(get("description").value, "");
+      assert.equal(get("ledger-cancel-pending").hidden, true);
+    } else {
+      assert.deepEqual(posts, []);
+      assert.equal(storage.get(key), scenario === "replaced" ? replaced : operation);
+      if (scenario !== "logout") assert.equal(get("description").value, "Almoço");
+    }
+  });
+}
+
+test("a receipt error blocks even the originating tab until a fresh lookup", async () => {
+  let status = 503;
+  const panel = await newEntryDraftPanel({lose:true, receiptStatus:() => status});
+  panel.type("description", "Primeira");
+  panel.type("amount", "1,00");
+  panel.type("date", "2026-12-04");
+  await panel.submit();
+  assert.equal(panel.creates(), 1);
+  await panel.app.month();
+  await panel.submit();
+  assert.equal(panel.creates(), 1);
+  assert.equal(panel.get("amount").value, "1,00");
+  status = 404;
+  await panel.app.month();
+  await panel.submit();
+  assert.equal(panel.creates(), 2);
+  assert.deepEqual(panel.posts[1], panel.posts[0]);
+});
+
+test("a fresh creation during CSRF cannot reuse a removed and restored reservation after a new 404", async () => {
+  let release;
+  const panel = await newEntryDraftPanel({receiptStatus:404,
+    beforeHeaders:() => new Promise(resolve => { release = resolve; })});
+  const sending = submitNovemberEntry(panel.get);
+  await waitForTestCallback(() => release);
+  const [key, original] = [...panel.storage][0];
+  panel.otherTab(null);
+  panel.otherTab(original);
+  await panel.app.month();
+  release();
+  await sending;
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.storage.get(key), original);
+  assert.equal(panel.get("description").value, "Almoço");
+});
+
+test("a failed header lookup keeps a creation visibly pending until cancellation", async () => {
+  let fail = true;
+  const panel = await newEntryDraftPanel({receiptStatus:404, beforeHeaders() {
+    if (fail) throw new Error("Unavailable");
+  }});
+  panel.type("description", "Primeira");
+  panel.type("amount", "1,00");
+  panel.type("date", "2026-12-04");
+  await panel.submit();
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.storage.size, 1);
+  assert.equal(panel.get("ledger-cancel-pending").hidden, false);
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  fail = false;
+  await panel.get("ledger-cancel-pending").listeners.click();
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.get("description").value, "Primeira");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+});
+
+test("observed creation retries only its original key after a missing receipt", async () => {
+  const panel = await entryWithMatchingNotice({receiptStatus:404});
+  await panel.submit();
+  assert.equal(panel.creates(), 0);
+  assert.match(panel.get("form-message").textContent, /Atualize o mês/);
+  assert.equal(panel.get("cancel-edit").hidden, true);
+  await panel.app.month();
+  assert.equal(panel.creates(), 0);
+  const operation = [...panel.storage.values()][0];
+  panel.type("description", "Outra");
+  await panel.submit();
+  assert.equal(panel.creates(), 0);
+  assert.match(panel.get("form-message").textContent, /mesmos dados/);
+  assert.equal(panel.get("description").value, "Outra");
+  panel.type("description", "Primeira");
+  await panel.submit();
+  assert.equal(panel.creates(), 1);
+  assert.equal(panel.posts[0].id, operation.split(":")[1]);
+  assert.equal(panel.posts[0].owner, testOwnerToken);
+  assert.deepEqual(panel.posts[0].body, {date:"2026-12-04", description:"Primeira", amountMinor:100, kind:"EXPENSE"});
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.get("description").value, "");
+});
+
+test("observed creation retains the same key through another lost retry", async () => {
+  const panel = await entryWithMatchingNotice({receiptStatus:404, lose:true});
+  const operation = [...panel.storage.values()][0];
+  await panel.app.month();
+  await panel.submit();
+  await panel.submit();
+  assert.deepEqual(panel.posts.map(post => post.id), [operation.split(":")[1], operation.split(":")[1]]);
+  assert.equal([...panel.storage.values()][0], operation);
+  assert.equal(panel.get("description").value, "Primeira");
+});
+
+for (const initialStatus of [404, 503]) {
+  test("a tab opened after a creation needs a current receipt check, initial status " + initialStatus, async () => {
+    const original = await newEntryDraftPanel({lose:true});
+    original.type("description", "Primeira");
+    original.type("amount", "1,00");
+    original.type("date", "2026-12-04");
+    await original.submit();
+    const operation = [...original.storage.values()][0];
+    let status = initialStatus;
+    const panel = await newEntryDraftPanel({initialOperation:operation, receiptStatus:() => status});
+    panel.type("description", "Primeira");
+    panel.type("amount", "1,00");
+    panel.type("date", "2026-12-04");
+    status = 503;
+    await panel.app.month();
+    await panel.submit();
+    assert.equal(panel.creates(), 0);
+    assert.equal(panel.get("amount").value, "1,00");
+    assert.equal([...panel.storage.values()][0], operation);
+    status = 404;
+    await panel.app.month();
+    assert.equal(panel.creates(), 0);
+    await panel.submit();
+    assert.deepEqual(panel.posts.map(post => post.id), [operation.split(":")[1]]);
+    assert.equal(panel.storage.size, 0);
+  });
+}
+
+test("observed creation resolves the tab's own earlier submission before retry", async () => {
+  const seen = [];
+  let firstId;
+  const panel = await newEntryDraftPanel({lose:true, receiptStatus:url => {
+    const id = url.split("/").at(-1);
+    seen.push(id);
+    return id === firstId ? null : 404;
+  }});
+  panel.type("description", "Antiga");
+  panel.type("amount", "2,00");
+  panel.type("date", "2026-12-04");
+  await panel.submit();
+  firstId = panel.posts[0].id;
+  panel.otherTab(null);
+  const other = await newEntryDraftPanel({lose:true});
+  other.type("description", "Nova");
+  other.type("amount", "2,00");
+  other.type("date", "2026-12-04");
+  await other.submit();
+  const operation = [...other.storage.values()][0];
+  panel.otherTab(operation);
+  panel.type("description", "Nova");
+  await panel.app.month();
+  const currentId = operation.split(":")[1];
+  assert.deepEqual(seen, [firstId, currentId]);
+  assert.equal(panel.creates(), 1);
+  assert.equal(panel.get("description").value, "Nova");
+  await panel.submit();
+  assert.deepEqual(panel.posts.map(post => post.id), [firstId, currentId]);
+  assert.equal([...panel.storage.values()][0], operation);
+});
+
+test("observed creation keeps new typing when an older receipt arrives after retry", async () => {
+  const prior = await newEntryDraftPanel({lose:true});
+  prior.type("description", "Anterior");
+  prior.type("amount", "2,00");
+  prior.type("date", "2026-12-05");
+  await prior.submit();
+  const oldKey = [...prior.storage.values()][0];
+  const seen = [];
+  const panel = await entryWithMatchingNotice({receiptStatus:url => {
+    const id = url.split("/").at(-1);
+    seen.push(id);
+    if (id !== oldKey.split(":")[1]) return 404;
+    panel.type("description", "Anterior ");
+    panel.type("amount", "2,00");
+    panel.type("date", "2026-12-05");
+    return null;
+  }});
+  const current = [...panel.storage.values()][0];
+  panel.otherTab(oldKey);
+  panel.otherTab(null);
+  panel.otherTab(current);
+  await panel.app.month();
+  await panel.submit();
+  assert.deepEqual(panel.posts.map(post => post.id), [current.split(":")[1]]);
+  assert.deepEqual(seen, [current.split(":")[1], oldKey.split(":")[1]]);
+  assert.equal(panel.get("description").value, "Anterior ");
+  assert.equal(panel.get("amount").value, "2,00");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+});
+
+test("observed creation checks the shared key first and still reads the earlier receipt", async () => {
+  const seen = [];
+  const prior = "00000000-0000-4000-8000-000000000098";
+  const panel = await entryWithMatchingNotice({receiptStatus:url => {
+    const id = url.split("/").at(-1);
+    seen.push(id);
+    return id === prior ? null : 404;
+  }});
+  const operation = [...panel.storage.values()][0];
+  panel.otherTab("CREATE:" + prior + ":" + "a".repeat(64));
+  panel.otherTab(null);
+  panel.otherTab(operation);
+  await panel.app.month();
+  await panel.submit();
+  const id = operation.split(":")[1];
+  assert.deepEqual(panel.posts.map(post => post.id), [id]);
+  assert.deepEqual(seen, [id, prior]);
+  assert.equal(panel.storage.size, 0);
+});
+
+for (const replace of [false, true]) {
+  test("observed creation checks storage after preparing request headers, replace=" + replace, async () => {
+    const other = "CREATE:00000000-0000-4000-8000-000000000099:" + "a".repeat(64);
+    let panel;
+    panel = await entryWithMatchingNotice({receiptStatus:404, beforeHeaders() {
+      if (replace) panel.otherTab(other);
+      else panel.storage.clear();
+    }});
+    await panel.app.month();
+    await panel.submit();
+    assert.equal(panel.creates(), 0);
+    assert.equal(panel.get("description").value, "Primeira");
+    assert.deepEqual([...panel.storage.values()], replace ? [other] : []);
+    assert.match(panel.get("form-message").textContent, /Atualize o mês/);
+  });
+}
+
+test("observed creation still rejects other operations and clears a confirmed cancellation", async () => {
+  const panel = await entryWithMatchingNotice({receiptStatus:404});
+  await panel.app.month();
+  await assert.rejects(panel.app.write("DELETE", {action:"DELETE"}), /Atualize o mês/);
+  assert.equal(panel.storage.size, 1);
+  await panel.get("ledger-cancel-pending").listeners.click();
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.get("description").value, "Primeira");
+  assert.equal(panel.get("cancel-edit").hidden, false);
+});
+
+for (const timing of ["after a storage event", "before the storage event", "during header lookup"]) {
+  test("ledger cancellation never targets a replacement " + timing, async () => {
+    const key = "gastos-ledger-operation:" + testOwnerToken;
+    const replacement = "CREATE:00000000-0000-4000-8000-000000000098:" + "a".repeat(64);
+    let onHeaders;
+    const panel = await entryWithMatchingNotice({receiptStatus:404, beforeHeaders:() => onHeaders?.()});
+    await panel.app.month();
+    const cancel = panel.get("ledger-cancel-pending");
+    assert.equal(cancel.hidden, false);
+    if (timing === "after a storage event") panel.otherTab(replacement);
+    else if (timing === "before the storage event") panel.storage.set(key, replacement);
+    else onHeaders = () => panel.storage.set(key, replacement);
+    await cancel.listeners.click();
+    assert.equal(panel.sent.some(request => request.url.endsWith("/cancel")), false);
+    assert.equal(panel.storage.get(key), replacement);
+    assert.equal(cancel.hidden, true);
+    assert.match(panel.get("form-message").textContent, /Atualize o mês/);
+    assert.equal(panel.get("description").value, "Primeira");
+    onHeaders = null;
+    await panel.app.month();
+    assert.equal(cancel.hidden, false);
+    await cancel.listeners.click();
+    assert.deepEqual(panel.sent.filter(request => request.url.endsWith("/cancel")).map(request => request.url),
+      ["/api/ledger-operations/" + replacement.split(":")[1] + "/cancel"]);
+    assert.equal(panel.storage.size, 0);
+  });
+}
+
+for (const outcome of ["canceled", "applied", "replaced", "removed", "reappeared", "logout"]) {
+  test("ledger cancellation reconciles a refreshed receipt after sending when " + outcome, async () => {
+    let release, applied = false;
+    const panel = await entryWithMatchingNotice({receiptStatus:() => applied ? null : 404,
+      cancelResponse:() => new Promise(resolve => { release = resolve; })});
+    await panel.app.month();
+    const [key, pending] = [...panel.storage][0];
+    const cancel = panel.get("ledger-cancel-pending");
+    const sending = cancel.listeners.click();
+    await waitForTestCallback(() => release);
+    const replacement = "CREATE:00000000-0000-4000-8000-000000000098:" + "b".repeat(64);
+    if (outcome === "replaced") panel.otherTab(replacement);
+    if (outcome === "removed") panel.otherTab(null);
+    if (outcome === "reappeared") { panel.otherTab(null); panel.otherTab(pending); }
+    if (outcome === "logout") { panel.app.logout(); panel.app.session(testOwnerToken); }
+    if (outcome !== "removed" && outcome !== "logout") await panel.app.month();
+    applied = outcome === "applied";
+    release({ok:!applied, status:applied ? 409 : 204});
+    await sending;
+    assert.deepEqual(panel.sent.filter(request => request.method === "PUT").map(request => request.url),
+      ["/api/ledger-operations/" + pending.split(":")[1] + "/cancel"]);
+    assert.equal(panel.creates(), 0);
+    if (outcome === "canceled" || applied) {
+      assert.equal(panel.storage.size, 0);
+      assert.equal(cancel.hidden, true);
+      assert.equal(panel.get("description").value, applied ? "" : "Primeira");
+      assert.match(panel.get("form-message").textContent, applied ? /confirmada/ : /cancelada/);
+    } else {
+      assert.equal(panel.storage.get(key), outcome === "replaced" ? replacement : outcome === "removed" ? undefined : pending);
+      assert.doesNotMatch(panel.get("form-message").textContent, /Operação cancelada/);
+      if (outcome === "replaced") assert.equal(cancel.hidden, false);
+    }
+  });
+}
+
+test("ledger cancellation requires the original button before sending even after another 404", async () => {
+  let release;
+  const panel = await entryWithMatchingNotice({receiptStatus:404,
+    beforeHeaders:() => new Promise(resolve => { release = resolve; })});
+  await panel.app.month();
+  const original = [...panel.storage];
+  const sending = panel.get("ledger-cancel-pending").listeners.click();
+  await waitForTestCallback(() => release);
+  await panel.app.month();
+  release();
+  await sending;
+  assert.equal(panel.sent.some(request => request.url.endsWith("/cancel")), false);
+  assert.deepEqual([...panel.storage], original);
+  assert.equal(panel.get("ledger-cancel-pending").hidden, false);
+});
+
+test("ledger cancellation rechecks the displayed operation after waiting for the lock", async () => {
+  const key = "gastos-ledger-operation:" + testOwnerToken;
+  const old = "DELETE:" + testOwnerToken + ":" + "a".repeat(64);
+  const next = "IMPORT:" + testOwnerToken + ":" + "b".repeat(64);
+  let resume;
+  const navigator = {locks:{request:(_name, _options, callback) => new Promise((resolve, reject) => {
+    resume = () => callback({}).then(resolve, reject);
+  })}};
+  const panel = ledgerSessionApp(async () => ({ok:false, status:404}), new Map([[key, old]]), {navigator});
+  await panel.app.month();
+  const cancel = panel.document.getElementById("ledger-cancel-pending");
+  assert.equal(cancel.hidden, false);
+  const click = cancel.listeners.click();
+  panel.storage.set(key, next);
+  await resume();
+  await click;
+  assert.equal(panel.sent.some(request => request.method === "PUT"), false);
+  assert.equal(panel.storage.get(key), next);
+  assert.equal(cancel.hidden, true);
+});
+
+test("ledger cancellation stops after logout during header lookup even for the same owner", async () => {
+  let onHeaders;
+  const panel = await entryWithMatchingNotice({receiptStatus:404, beforeHeaders:() => onHeaders?.()});
+  await panel.app.month();
+  const original = [...panel.storage];
+  onHeaders = () => { panel.app.logout(); panel.app.session(testOwnerToken); };
+  await panel.get("ledger-cancel-pending").listeners.click();
+  assert.equal(panel.sent.some(request => request.method === "PUT"), false);
+  assert.deepEqual([...panel.storage], original);
+  assert.equal(panel.get("ledger-cancel-pending").hidden, true);
+});
+
+test("observed creation does not restore a key removed while preparing the retry", async () => {
+  const panel = await entryWithMatchingNotice({receiptStatus:404});
+  await panel.app.month();
+  const pending = panel.submit();
+  panel.storage.clear();
+  await pending;
+  assert.equal(panel.creates(), 0);
+  assert.equal(panel.storage.size, 0);
+  assert.equal(panel.get("amount").value, "1,00");
+});
+
+test("observed creation needs a valid receipt lookup and the same session", async () => {
+  for (const receiptStatus of [401, 403, 503]) {
+    const panel = await entryWithMatchingNotice({receiptStatus});
+    const before = [...panel.storage.entries()];
+    await panel.app.month();
+    await panel.submit();
+    assert.deepEqual([...panel.storage.entries()], before);
+    assert.equal(panel.creates(), 0);
+  }
+});
+
+for (const change of ["removed", "replaced", "notice", "stale", "logout"]) {
+  test("observed creation discards permission to retry when " + change, async () => {
+    const opt = {status:404};
+    const panel = await entryWithMatchingNotice({receiptStatus:() => opt.status});
+    await panel.app.month();
+    const [key, operation] = [...panel.storage.entries()][0];
+    if (change === "removed") panel.storage.clear();
+    if (change === "replaced") panel.storage.set(key, operation.replace(operation.split(":")[1], "00000000-0000-4000-8000-000000000099"));
+    if (change === "notice") panel.otherTab(null);
+    if (change === "stale") {
+      opt.status = 503;
+      await panel.app.month();
+    }
+    if (change === "logout") panel.app.logout();
+    const after = [...panel.storage.entries()];
+    await panel.submit();
+    assert.equal(panel.creates(), 0);
+    assert.deepEqual([...panel.storage.entries()], after);
+    if (change !== "logout") assert.equal(panel.get("description").value, "Primeira");
+  });
 }
 
 test("a change event without new input still clears the matching entry on another tab's receipt", async () => {
@@ -4109,6 +4612,7 @@ function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}
       return save();
     }
     if (url.endsWith("/cancel")) return {ok: true, status: 204};
+    if (url.startsWith("/api/ledger-operations/") && extra.receipt === null) return {ok:false, status:404};
     if (url.startsWith("/api/ledger-operations/") && extra.receipt) return {ok: true, json: async () => extra.receipt};
     return {ok: false, status: 503};
   }, new Map(), {window: {addEventListener(type, callback) { if (type === "storage") listeners.push(callback); }, confirm: () => true}, TextDecoder, ...extra});
@@ -4218,9 +4722,10 @@ async function pendingCsv(id = "00000000-0000-4000-8000-000000000071") {
 }
 
 for (const resolution of ["cancel", "APPLIED", "CANCELED"]) test("CSV requires a new preview after " + resolution, async () => {
-  const receipt = {status: resolution, action: resolution === "APPLIED" ? "IMPORT" : null};
+  const receipt = resolution === "cancel" ? null : {status: resolution, action: resolution === "APPLIED" ? "IMPORT" : null};
   const {app, field, preview, apply, cancel, writes, storage} = csvPanel([csvFirst, csvSecond], undefined, {receipt});
   storage.set(csvKey, await pendingCsv());
+  if (resolution === "cancel") await app.month();
   await preview();
   assert.equal(field("apply").disabled, false);
   if (resolution === "cancel") await cancel();
@@ -4256,8 +4761,9 @@ test("CSV receipt recovery replaces the lost result without leaving old rows", a
 test("CSV cancellation during the preview digest invalidates the delayed result", async () => {
   let finish;
   const crypto = {subtle: {digest: (...args) => new Promise(resolve => { finish = () => resolve(webcrypto.subtle.digest(...args)); })}};
-  const {field, preview, cancel, storage} = csvPanel([csvFirst, csvSecond], undefined, {crypto});
+  const {app, field, preview, cancel, storage} = csvPanel([csvFirst, csvSecond], undefined, {crypto, receipt:null});
   storage.set(csvKey, await pendingCsv());
+  await app.month();
   const reading = preview();
   await waitForTestCallback(() => finish);
   await cancel();
@@ -5140,7 +5646,10 @@ function ledgerSessionApp(handler, storage = new Map(), extra = {}) {
   const app = refundSelectionApp(() => ({ok: true, json: async () => ({candidates: refundRows(), more: false})}), {
     customAccountCommitment: true, localStorage, ...extra,
     fetch: async (url, options) => {
-      if (url === "/api/csrf") return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+      if (url === "/api/csrf") {
+        if (extra.beforeHeaders) await extra.beforeHeaders();
+        return {ok: true, json: async () => ({headerName: "X-CSRF", token: "synthetic"})};
+      }
       sent.push({url, method: options.method, context: options.headers?.["X-Ledger-Context"], csrf: options.headers?.["X-CSRF"]});
       if (url.includes("/refund-commitment?")) {
         return {ok: true, json: async () => ({commitment: "a".repeat(96)})};
@@ -5310,9 +5819,15 @@ for (const action of ["purchase", "card", "link", "cancelCard", "cancelLink", "c
       ["gastos-installment-link:" + later, "PUT:" + id + ":" + "b".repeat(64)],
       ["gastos-ledger-operation:" + later, "DELETE:" + id + ":" + "c".repeat(64)]
     ]);
+    if (action === "cancelLedger") otherKeys.set("gastos-ledger-operation:" + testOwnerToken, "DELETE:" + id + ":" + "d".repeat(64));
     const storage = action.startsWith("cancel") ? new Map(otherKeys) : new Map();
-    const a = ledgerSessionApp(async () => ({ok: false, status: 500}), storage, {navigator});
+    const a = ledgerSessionApp(async () => ({ok: false, status: 404}), storage, {navigator});
     a.app.session(testOwnerToken);
+    if (action === "cancelLedger") {
+      await a.app.month();
+      assert.equal(a.document.getElementById("ledger-cancel-pending").hidden, false);
+      a.sent.length = 0;
+    }
     const actions = {
       purchase: () => a.app.purchase({name: "synthetic", count: 2, totalMinor: 1000, firstDate: "2026-12-01"}),
       card: () => a.app.finance("CARD", null, {name: "synthetic"}),

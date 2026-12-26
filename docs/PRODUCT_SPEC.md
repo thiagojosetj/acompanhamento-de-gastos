@@ -107,6 +107,14 @@ Os rascunhos e as opções de recuperação são preservados. Ao confirmar um la
 
 Se a troca de mês interromper uma consulta de saldos, permanece a última contagem confirmada. Sem leitura anterior, a contagem fica indisponível. Uma operação pendente mantém os saldos a confirmar.
 
+### Repetir uma criação iniciada em outra aba
+
+Se uma tentativa de adicionar um lançamento não chegou ao servidor, a outra aba mostra um aviso. Atualize o mês para consultar o recibo da operação. Se a consulta confirmar que ainda não existe recibo, você pode repetir os mesmos dados da criação ou cancelar a tentativa. O painel reutiliza a chave original só após um envio explícito. Se a chave mudar, a sessão terminar ou a consulta falhar, confira a situação novamente antes de prosseguir.
+
+Na aba de origem, atualizar ou trocar o mês durante a preparação do primeiro envio pode mostrar uma tentativa ainda sem recibo. Se a consulta confirmar essa ausência e a mesma tentativa continuar pendente, o envio já solicitado prossegue uma única vez. O painel respeita o mês escolhido durante a espera.
+
+O botão “Cancelar operação não confirmada” vale apenas para a tentativa exibida naquela sessão. Se outra aba substituir ou remover a tentativa, o painel interrompe o cancelamento e pede uma atualização do mês. Essa proteção também vale para importações e outras operações do diário. Depois de atualizar, confira qual tentativa continua pendente antes de cancelar. Se o cancelamento já tiver sido enviado, atualizar o mês durante a espera permite receber o resultado da mesma tentativa. Se o lançamento já tiver sido aplicado, o painel consulta o recibo.
+
 ### Recuperação de uma edição do diário
 
 Se a confirmação da edição chegar ao atualizar o mês, um formulário inalterado volta ao modo de criação. Os dados digitados após a perda da resposta permanecem na edição, inclusive um espaço ao final da descrição, a edição dos centavos ou um campo de valor ou data ainda em branco. O próximo envio explícito usa a revisão que corresponde à alteração confirmada, sem assumir a versão mais recente de outra aba. Abrir uma linha durante a edição mantém o rascunho até a pessoa salvar ou cancelar. A confirmação de um lançamento novo em outra aba não limpa uma edição em andamento, mesmo se os campos coincidirem.
