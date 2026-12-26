@@ -145,3 +145,9 @@ A revisão mostra valores e datas desconhecidos, divergências e limitações da
 
 ## Aceite inicial
 Com dados sintéticos, registrar/editar movimentações e categorias, exibir totais consistentes e transparência de fonte e data, distinguir transferências e cartão, e informar indisponibilidade. Integração real e recursos avançados só são declarados entregues após teste real documentado. Nenhum histórico prévio é necessário.
+
+### Filtros durante indisponibilidade dos catálogos
+
+Ao atualizar o mesmo mês, uma seleção de conta ou categoria fica suspensa enquanto seu catálogo estiver indisponível. Os subtotais usam somente os filtros disponíveis e avisam sobre os filtros suspensos. Sem filtros ativos, os subtotais ficam ocultos. Quando o catálogo voltar, a seleção é restaurada se ainda existir. Limpar filtros, mudar de mês ou sair da sessão remove a seleção suspensa.
+
+A busca reaproveita as linhas da mesma lista e dos mesmos catálogos confirmados. Mudanças de sessão, catálogo, vínculos incertos ou operações invalidam essas linhas.

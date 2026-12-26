@@ -333,8 +333,11 @@ async function checkFilters(page) {
   assert.equal(await rows.count(), 1);
   assert.match(await rows.first().innerText(), /Bilhete/);
   await page.click("#clear-filters");
+  const coffee = await rows.filter({hasText: "Café"}).elementHandle();
   await page.fill("#search-transactions", "cafe");
   assert.equal(await rows.count(), 1);
+  assert.ok(await coffee.evaluate(row => row === document.querySelector("#transaction-list > li")));
+  await coffee.dispose();
   await page.selectOption("#filter-kind", "EXPENSE");
   await page.selectOption("#filter-account", "10000000-0000-0000-0000-000000000001");
   await page.selectOption("#filter-category", "20000000-0000-0000-0000-000000000001");
@@ -342,7 +345,26 @@ async function checkFilters(page) {
   assert.match(await rows.first().innerText(), /Café/);
   await expectValue(page, "#filter-spending", "R$ 45,00");
   await expectValue(page, "#expenses", "R$ 75,00");
+  const account = await page.inputValue("#filter-account");
+  await page.route(host + "/api/accounts", route => route.abort("failed"), {times: 1});
+  await page.click("#refresh-month");
+  await expectText(page, "#filter-account", "filtro suspenso");
+  await expectText(page, "#filter-note", "suspensos");
+  assert.ok(await page.isDisabled("#filter-account"));
+  assert.ok(await rows.first().locator("select").nth(1).isDisabled());
+  await expectValue(page, "#filter-spending", "R$ 45,00");
+  await page.click("#refresh-month");
+  await page.waitForFunction(id => document.querySelector("#filter-account").value === id, account);
+  assert.ok(await rows.first().locator("select").nth(1).isEnabled());
+  await expectValue(page, "#filter-spending", "R$ 45,00");
+  await page.route(host + "/api/accounts", route => route.abort("failed"), {times: 1});
+  await page.click("#refresh-month");
+  await expectText(page, "#filter-account", "filtro suspenso");
   await page.click("#clear-filters");
+  await expectValue(page, "#filter-account", "Contas indisponíveis");
+  await page.click("#refresh-month");
+  await page.waitForFunction(() => ["account", "category"].every(type => !document.querySelector("#filter-" + type).disabled));
+  assert.equal(await page.inputValue("#filter-account"), "");
   assert.ok(await page.isHidden("#filter-summary"));
   assert.equal(await rows.count(), 5);
   await page.selectOption("#filter-account", "none");
@@ -1837,6 +1859,7 @@ async function run() {
 }
 
 run().catch(error => {
-  console.error("Falha no navegador. " + error.name);
+  const line = error.stack?.match(/panel\.cjs:(\d+):\d+/)?.[1];
+  console.error("Falha no navegador. " + error.name + (line ? " em panel.cjs, linha " + line : ""));
   process.exitCode = 1;
 });

@@ -63,6 +63,27 @@ public class LedgerRepository {
                 owner, month.atDay(1), month.plusMonths(1).atDay(1));
     }
 
+    /** Grouped amounts stay numeric until the domain checks the long range. */
+    public record EvolutionAmount(YearMonth month, String kind, java.math.BigDecimal amount) {
+        @Override public String toString() { return "EvolutionAmount[redacted]"; }
+    }
+
+    public List<EvolutionAmount> findEvolutionAmounts(String owner, LocalDate start, LocalDate endExclusive) {
+        return jdbc.query("""
+                SELECT date_trunc('month', occurred_on::timestamp)::date AS month, kind, sum(amount_minor) AS amount
+                FROM manual_transactions
+                WHERE owner_id = ? AND occurred_on >= ? AND occurred_on < ? AND deleted_at IS NULL
+                GROUP BY 1, 2
+                UNION ALL
+                SELECT date_trunc('month', occurred_on::timestamp)::date AS month, 'REFUND' AS kind, sum(amount_minor) AS amount
+                FROM manual_refunds
+                WHERE owner_id = ? AND occurred_on >= ? AND occurred_on < ? AND voided_at IS NULL
+                GROUP BY 1
+                """, (rs, row) -> new EvolutionAmount(YearMonth.from(rs.getObject("month", LocalDate.class)),
+                        rs.getString("kind"), rs.getBigDecimal("amount")),
+                owner, start, endExclusive, owner, start, endExclusive);
+    }
+
     public List<Budget> findBudgets(String owner, YearMonth month) {
         return jdbc.query("SELECT c.id, c.name, c.parent_id, p.name AS parent_name, b.amount_minor, b.revision "
                 + "FROM manual_categories c LEFT JOIN manual_categories p ON p.owner_id = c.owner_id AND p.id = c.parent_id "

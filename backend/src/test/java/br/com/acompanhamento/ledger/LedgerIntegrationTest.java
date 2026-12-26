@@ -378,6 +378,73 @@ class LedgerIntegrationTest {
         org.junit.jupiter.api.Assertions.assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM manual_goal_history WHERE owner_id = ? AND goal_id = ?", Integer.class, alice, id));
     }
 
+    private static JdbcTemplate countingJdbc(java.sql.Connection database, java.util.concurrent.atomic.AtomicInteger statements) {
+        var counted = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                java.sql.Connection.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> {
+                    if (java.util.Set.of("prepareStatement", "createStatement", "prepareCall").contains(method.getName())) statements.incrementAndGet();
+                    try { return method.invoke(database, args); }
+                    catch (java.lang.reflect.InvocationTargetException error) { throw error.getCause(); }
+                });
+        var source = new org.springframework.jdbc.datasource.SingleConnectionDataSource(counted, true);
+        return new JdbcTemplate(source);
+    }
+
+    @Test
+    void evolutionUsesOneQueryAndMatchesPreviousMonthlyCalculations() throws Exception {
+        var start = java.time.YearMonth.of(2026, 1);
+        var purchase = UUID.randomUUID();
+        jdbc.update("INSERT INTO manual_transactions (id, owner_id, occurred_on, description, amount_minor, kind) VALUES "
+                + "(?, ?, '2026-01-01', 'synthetic', 100, 'CARD_PURCHASE'), "
+                + "(?, ?, '2026-01-31', 'synthetic', 200, 'INCOME'), "
+                + "(?, ?, '2026-02-01', 'synthetic', 30, 'OWN_TRANSFER'), "
+                + "(?, ?, '2026-03-01', 'synthetic', 900, 'EXPENSE'), "
+                + "(?, ?, '2026-04-01', 'synthetic', 800, 'EXPENSE'), "
+                + "(?, ?, '2025-12-31', 'synthetic', 90, 'EXPENSE'), "
+                + "(?, ?, '2026-12-31', 'synthetic', 45, 'INCOME'), "
+                + "(?, ?, '2027-01-01', 'synthetic', 321, 'INCOME')",
+                purchase, alice, UUID.randomUUID(), alice, UUID.randomUUID(), alice,
+                UUID.randomUUID(), bob, UUID.randomUUID(), alice,
+                UUID.randomUUID(), alice, UUID.randomUUID(), alice, UUID.randomUUID(), alice);
+        jdbc.update("UPDATE manual_transactions SET deleted_at = now() WHERE owner_id = ? AND occurred_on = '2026-04-01'", alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_CREATE", purchase, 0L,
+                java.time.LocalDate.of(2026, 3, 1), 60L, null), () -> alice);
+        UUID voided = UUID.randomUUID();
+        refundService.apply(voided, new RefundService.Input("REFUND_CREATE", purchase, 0L,
+                java.time.LocalDate.of(2026, 4, 1), 40L, null), () -> alice);
+        refundService.apply(UUID.randomUUID(), new RefundService.Input("REFUND_DELETE", null, null, null, null, voided), () -> alice);
+
+        var statements = new java.util.concurrent.atomic.AtomicInteger();
+        try (var database = jdbc.getDataSource().getConnection()) {
+            var repository = new LedgerRepository(countingJdbc(database, statements));
+            var service = new MonthlyEvolutionService(repository);
+            var one = service.report(alice, start, start);
+            assertEquals(1, statements.getAndSet(0));
+            var report = service.report(alice, start, start.plusMonths(11));
+            assertEquals(1, statements.getAndSet(0));
+            assertEquals(1, one.months().size());
+            assertEquals(12, report.months().size());
+            assertEquals(one.months().get(0), report.months().get(0));
+            assertEquals("45", report.months().get(11).incomeMinor());
+            var brl = java.util.Currency.getInstance("BRL");
+            for (int i = 0; i < 12; i++) {
+                var month = start.plusMonths(i);
+                var entries = repository.findMonth(alice, month);
+                var refunds = repository.findRefunds(alice, month).stream().filter(r -> !r.voided()).toList();
+                var totals = br.com.acompanhamento.domain.MonthlyTotals.calculateWithRefunds(month, brl,
+                        entries.stream().map(e -> new Transaction(e.date(), e.amountMinor(), brl, e.kind(), Transaction.Status.CONFIRMED)).toList(),
+                        refunds.stream().map(LedgerRepository.Refund::amountMinor).toList());
+                var actual = report.months().get(i);
+                assertEquals(!entries.isEmpty() || !refunds.isEmpty(), actual.hasRecords());
+                assertEquals(actual.hasRecords() ? Long.toString(totals.expensesMinor()) : null, actual.expensesMinor());
+                assertEquals(actual.hasRecords() ? Long.toString(totals.incomeMinor()) : null, actual.incomeMinor());
+            }
+            assertEquals(24, statements.get());
+            assertEquals("-60", report.months().get(2).expensesMinor());
+            assertEquals(false, report.months().get(3).hasRecords());
+            assertEquals("900", new MonthlyEvolutionService(repository).report(bob, start, start.plusMonths(2)).months().get(2).expensesMinor());
+        }
+    }
+
     @Test
     void monthlyEvolutionDistinguishesAbsentZeroAndRefundOnlyMonths() throws Exception {
         mvc.perform(get("/api/evolution?start=2026-01&end=2026-04")).andExpect(status().isUnauthorized());
@@ -1159,14 +1226,7 @@ class LedgerIntegrationTest {
         // Count JDBC statements in the isolated connection rather than relying on SQL text or a timing threshold.
         var statements = new java.util.concurrent.atomic.AtomicInteger();
         try (var database = jdbc.getDataSource().getConnection()) {
-            var counted = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
-                    java.sql.Connection.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> {
-                        if (java.util.Set.of("prepareStatement", "createStatement", "prepareCall").contains(method.getName())) statements.incrementAndGet();
-                        try { return method.invoke(database, args); }
-                        catch (java.lang.reflect.InvocationTargetException error) { throw error.getCause(); }
-                    });
-            var source = new org.springframework.jdbc.datasource.SingleConnectionDataSource(counted, true);
-            var service = new ManualCsvService(new JdbcTemplate(source), ledger);
+            var service = new ManualCsvService(countingJdbc(database, statements), ledger);
             assertEquals(java.util.List.of(), service.preview(alice, java.util.List.of()));
             assertEquals(0, statements.get());
             assertEquals(expected, service.preview(alice, rows));
