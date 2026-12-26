@@ -93,10 +93,15 @@ function fixture(t, handler = {}) {
       }
     }
   };
-  const visibility = [];
+  const visibility = [], buttons = [];
   global.document = {
     hidden: false,
     addEventListener(name, cb) { visibility.push(cb); },
+    createElement(tag) {
+      const element = {isConnected:true, append(){}, setAttribute(){}};
+      if (tag === "button") buttons.push(element);
+      return element;
+    },
     createDocumentFragment() { return {append(){}}; }
   };
   global.confirm = () => true;
@@ -108,7 +113,8 @@ function fixture(t, handler = {}) {
     const nodes = new Map();
     const node = id => {
       if (!nodes.has(id)) nodes.set(id, {
-        hidden:true, addEventListener(name, cb) { this[name] = cb; }, replaceChildren(){}, textContent:""
+        hidden:true, addEventListener(name, cb) { this[name] = cb; }, replaceChildren(){}, textContent:"",
+        focus(){}, scrollIntoView(){}, toggleAttribute(){}
       });
       return nodes.get(id);
     };
@@ -121,7 +127,9 @@ function fixture(t, handler = {}) {
         if (url.endsWith("/read")) { calls.read++; return sendRead ? sendRead(calls.read, report) : report; }
         calls.revoke++;
         return {status:204};
-      }, clearOfx(){}, ofxVersion:() => 0, hasReview:() => false, render(){}
+      }, clearOfx:handler.clearOfx ?? (() => {}), ofxVersion:handler.ofxVersion ?? (() => 0),
+      hasReview:handler.hasReview ?? (() => false),
+      loadReview:async () => {}, render:handler.render
     });
     panels.push(ui);
     return {ui, node, calls, identity};
@@ -131,7 +139,7 @@ function fixture(t, handler = {}) {
     global.document = previousDocument; global.BroadcastChannel = previousChannel; global.confirm = previousConfirm;
   });
   return {
-    panel, messages, subscribers, expiresAt,
+    panel, messages, subscribers, expiresAt, buttons,
     async advance(ms) { t.mock.timers.tick(ms); await wait(); },
     async hide(hidden) { global.document.hidden = hidden; visibility.forEach(cb => cb()); await wait(); }
   };
@@ -200,6 +208,114 @@ test("agenda no celular mantém o horário ao voltar cedo e tenta uma leitura ap
   await env.advance(45 * minute);
   assertAgendaCleared(node);
   assert.equal(calls.read, 2);
+});
+
+test("preparo no celular aguarda a leitura sem perder as escolhas feitas durante a consulta", async t => {
+  let finish, setReady, validate, version = 1;
+  const env = fixture(t, {
+    ofxVersion: () => version,
+    fetchStatus: (n, state) => mobileStatus(state),
+    sendRead(n, report) {
+      if (n > 1) return new Promise(resolve => { finish = () => resolve(report); });
+      return {ok:true, json:async () => ({...await report.json(), sources:[{
+        bank:"rico", state:"OK", from:"2026-11-22", to:"2026-12-21", updatedAt:new Date().toISOString(),
+        accounts:[{key:"account_" + "a".repeat(32), card:false, pending:0, movements:[row]}]
+      }]})};
+    },
+    render(rows, card, current, message, button, source, check, updateReady) {
+      validate = check; setReady = updateReady; setReady(true);
+    }
+  });
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.buttons[0].onclick();
+  const prepare = node("ofx-prepare");
+  assert.equal(prepare.disabled, false);
+  await env.advance(60 * minute);
+  assert.equal(prepare.disabled, true);
+  assert.match(node("ofx-message").textContent, /Aguarde/);
+  setReady(false); setReady(true);
+  assert.equal(prepare.disabled, true);
+  finish(); await wait();
+  assert.equal(prepare.disabled, false);
+  assert.doesNotMatch(node("ofx-message").textContent, /Aguarde/);
+  assert.equal(await validate(), true);
+  assert.equal(calls.read, 2);
+  const refreshing = node("passport-read").click(); await wait();
+  setReady(false);
+  finish(); await refreshing;
+  assert.equal(prepare.disabled, true);
+  const replaced = node("passport-read").click(); await wait();
+  version++;
+  prepare.disabled = false;
+  node("ofx-message").textContent = "Revisão de outro extrato";
+  finish(); await replaced;
+  assert.equal(prepare.disabled, false);
+  assert.equal(node("ofx-message").textContent, "Revisão de outro extrato");
+});
+
+test("trocar de conta no celular preserva escolhas feitas depois da confirmação de descarte", async t => {
+  let finish, version = 0, active = null, decisions = "", confirmations = 0;
+  const env = fixture(t, {
+    ofxVersion:() => version, hasReview:() => active !== null,
+    clearOfx() { version++; active = null; decisions = ""; },
+    fetchStatus(n, state) {
+      if (n === 3) return new Promise(resolve => { finish = () => resolve(mobileStatus(state)); });
+      return mobileStatus(state);
+    },
+    sendRead(n, report) {
+      return {ok:true, json:async () => ({...await report.json(), sources:[{
+        bank:"rico", state:"OK", from:"2026-11-22", to:"2026-12-21", updatedAt:new Date().toISOString(),
+        accounts:["a", "b"].map(key => ({key:"account_" + key.repeat(32), card:false, pending:0,
+          movements:[{...row, id:"ofx_" + key.repeat(32)}]}))
+      }]})};
+    },
+    render(rows) { active = rows[0].id; }
+  });
+  global.confirm = () => { confirmations++; return true; };
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.buttons[0].onclick();
+  const first = active;
+  decisions = "EXPENSE";
+  const switching = env.buttons[1].onclick(); await wait();
+  assert.equal(confirmations, 1);
+  decisions = "OWN_TRANSFER";
+  node("ofx-rows").change?.();
+  finish(); await switching;
+  assert.equal(active, first);
+  assert.equal(decisions, "OWN_TRANSFER");
+  assert.match(node("passport-message").textContent, /escolhas mudaram/);
+  await env.buttons[1].onclick();
+  assert.equal(confirmations, 2);
+  assert.equal(active, "ofx_" + "b".repeat(32));
+  assert.equal(decisions, "");
+  assert.equal(calls.read, 1);
+});
+
+test("o resumo anterior fica protegido enquanto o celular aguarda a nova verificação", async t => {
+  let finish;
+  const env = fixture(t, {fetchStatus(n, state) {
+    if (n >= 2) return new Promise(resolve => { finish = () => resolve(mobileStatus(state)); });
+    return mobileStatus(state);
+  }});
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  assert.match(node("passport-message").textContent, /Consulta da Clara em/);
+  await env.hide(true);
+  assert.doesNotMatch(node("passport-message").textContent, /Consulta da Clara|Confira cada conta|\d/);
+  await env.hide(false);
+  assert.equal(node("passport-last-check").textContent, "Aguardando verificação");
+  assert.equal(node("passport-message").textContent, "Verificando conexão…");
+  finish(); await wait();
+  assert.match(node("passport-message").textContent, /Conexão local ativa/);
+  assert.equal(node("passport-last-check").textContent, agendaTime(Date.now()));
+  const check = node("passport-status").click();
+  assert.equal(node("passport-message").textContent, "Verificando conexão…");
+  for (const field of agendaFields) assert.doesNotMatch(node(field).textContent, /\d/);
+  finish(); await check;
+  assert.equal(node("passport-last-check").textContent, agendaTime(Date.now()));
+  assert.equal(calls.read, 1);
 });
 
 test("falha no status ao voltar ao celular protege horários e preserva a próxima tentativa", async t => {
@@ -334,6 +450,7 @@ test("retorno durante leitura ou verificação exige uma confirmação posterior
   read(); await wait();
   assert.equal(calls.status, 2);
   assert.equal(node("passport-results").hidden, true);
+  assert.equal(node("passport-message").textContent, "Verificando conexão…");
   await env.hide(true); await env.hide(false);
   confirm(); await wait();
   assert.equal(node("passport-results").hidden, false);
