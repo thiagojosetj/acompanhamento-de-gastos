@@ -41,3 +41,17 @@ test("review card purchases explicitly and leave card credits and payments outsi
   assert.throws(() => csv([purchase, debit],["CARD_PURCHASE","EXPENSE"]));
   assert.throws(() => csv([debit],["CARD_PURCHASE"]));
 });
+
+test("issuer-qualified purchases reject duplicate IDs, mixed generations and invalid qualifiers", () => {
+  const old = {...debit, id:"ofx_card_" + "a".repeat(32)};
+  const scoped = {...old, id:old.id + "_" + "b".repeat(32)};
+  const otherIssuer = {...old, id:old.id + "_" + "c".repeat(32)};
+  assert.ok(csv([scoped], ["CARD_PURCHASE"]).includes(scoped.id));
+  assert.equal(csv([scoped, otherIssuer], ["CARD_PURCHASE","CARD_PURCHASE"]).split("\n").length, 3);
+  for (const other of [old, scoped]) assert.throws(() => csv([scoped, other], ["CARD_PURCHASE","CARD_PURCHASE"]));
+  assert.throws(() => csv([old, scoped], ["CARD_PURCHASE","CARD_PURCHASE"]));
+  for (const suffix of ["b", "B".repeat(32), "c".repeat(33), "x".repeat(32)]) {
+    assert.throws(() => csv([{...old, id:old.id + "_" + suffix}], ["CARD_PURCHASE"]));
+  }
+  assert.throws(() => csv([scoped], ["EXPENSE"]));
+});

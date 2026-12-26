@@ -3700,6 +3700,7 @@ byId("ofx-file").addEventListener("change", async () => {
       ENCODING: "Confira a codificação declarada do arquivo. Use UTF-8 ou Windows-1252.",
       DATE: "Confira as datas e o período do extrato.",
       FITID: "Falta um identificador único ou há identificadores repetidos.",
+      CARD_ISSUER: "O cartão tem identificação parcial e o arquivo não informa o emissor nem a chave. Confira os lançamentos manualmente ou use um OFX com identificação do emissor.",
       AMOUNT: "O valor ou o sinal diverge do tipo de movimento. Confira os centavos.",
       DESCRIPTION: "Confira as descrições. Use até 120 caracteres sem aspas ou vírgulas.",
       CRYPTO: "Use o acesso privado HTTPS ou o endereço local do aplicativo."
@@ -3909,6 +3910,7 @@ function matchesCsvPreview(rows, body) {
   return rows.every((row, index) => {
     if (!row || !["NEW", "REPEATED", "CONFLICT"].includes(row.state)
         || typeof row.possibleDuplicate !== "boolean" || (row.possibleDuplicate && row.state !== "NEW")
+        || (row.state === "REPEATED" ? typeof row.matchesCurrent !== "boolean" : row.matchesCurrent !== undefined)
         || typeof row.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(row.id) || ids.has(row.id)
         || typeof row.date !== "string" || !validBalanceDate(row.date)
         || typeof row.description !== "string" || !row.description || row.description.length > 120 || /[,"]/.test(row.description)
@@ -3980,7 +3982,7 @@ byId("csv-preview").addEventListener("click", async () => {
   try {
     const key = "gastos-ledger-operation:" + owner;
     const pending = localStorage.getItem(key);
-    const headers = {...await csrf(), "Content-Type": "text/csv"};
+    const headers = {...await csrf(), "Content-Type": "text/csv", "X-Clara-Pocket": "3"};
     if (!current()) return;
     const response = await fetchLedger("/api/manual-csv/preview", {method: "POST", headers, body, cache: "no-store"});
     if (!current()) return;
@@ -3998,7 +4000,8 @@ byId("csv-preview").addEventListener("click", async () => {
     }
     const items = rows.map((row, index) => {
       const item = document.createElement("li");
-      const state = row.state === "NEW" ? "novo" : row.state === "REPEATED" ? "já importado" : "conflito";
+      const state = row.state === "NEW" ? "novo" : row.state === "CONFLICT" ? "conflito"
+        : row.matchesCurrent ? "já importado" : "já importado · lançamento alterado no diário";
       item.textContent = `${row.id} · ${row.date} · ${row.description} · ${formatCents(row.amountMinor)} · ${kinds[row.kind]} · ${state}`;
       if (row.accountId) {
         item.textContent += row.state === "NEW"
@@ -4029,7 +4032,13 @@ byId("csv-preview").addEventListener("click", async () => {
       return item;
     });
     byId("csv-list").replaceChildren(...items);
-    if (rows.some((row) => row.state === "CONFLICT")) { byId("csv-message").textContent = "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar."; return; }
+    if (rows.some((row) => row.state === "CONFLICT")) {
+      const card = rows.some(row => row.state === "CONFLICT" && /^ofx_card_[a-f0-9]{32}(?:_[a-f0-9]{32})?$/.test(row.id));
+      byId("csv-message").textContent = card
+        ? "Confira o cartão e o histórico antes de importar. O movimento pode ter sido importado sem identificação do emissor, alterado ou excluído. Deixe de fora as linhas em conflito."
+        : "Há IDs com dados divergentes ou lançamentos excluídos. Corrija antes de importar.";
+      return;
+    }
     if (!canConfirm) { byId("csv-message").textContent = "Há uma operação pendente. Atualize o mês ou retome o conteúdo original antes de importar."; return; }
     const duplicates = rows.some(row => row.possibleDuplicate);
     const requiresAcknowledgement = duplicates && !pending;

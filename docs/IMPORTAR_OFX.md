@@ -7,6 +7,8 @@
 
 A barra mostra quantos movimentos você já revisou, incluindo os que decidiu deixar de fora. No fim da lista, **Ir ao primeiro movimento sem escolha** leva ao primeiro campo pendente. Se excluir todos os movimentos, o lote permanece desativado.
 
-Ao repetir o mesmo arquivo, os identificadores ajudam a reconhecer os movimentos. Se o banco alterar os identificadores ou os dados de identificação da conta, ou se um lançamento veio de outro formato, compare antes de confirmar. Nunca publique seu extrato em issues, commits ou diagnósticos.
+Ao repetir o mesmo arquivo, os identificadores ajudam a reconhecer os movimentos. Dois cartões de emissores diferentes podem ter os mesmos dígitos finais e o mesmo número de movimento. A Clara usa o emissor informado no OFX para separá-los. Se o arquivo trouxer só parte do cartão sem emissor nem chave, use um extrato que identifique a instituição ou confira os movimentos manualmente.
+
+Se já existir uma importação sem emissor e a Clara não conseguir confirmar a origem, a prévia indica conflito e bloqueia o lote. Compare com o lançamento anterior e escolha **Deixar de fora** para a linha em dúvida antes de preparar novamente. Se o banco alterar os identificadores, ou se um lançamento veio de outro formato, compare antes de confirmar. Consulte a [regra de identificação do cartão](OFX.md#identidade-e-histórico-do-cartão). Nunca publique seu extrato em issues, commits ou diagnósticos.
 
 O teste do navegador usa somente o exemplo inventado em `scripts/panel/synthetic-statement.xml`. Para experimentar, salve uma cópia com extensão `.ofx` e use a prévia descartável. Julho de 2026 deve mostrar R$ 12,34 em despesa e R$ 150,00 em receita se escolher esses tipos.

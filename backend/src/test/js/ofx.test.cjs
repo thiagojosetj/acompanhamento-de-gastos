@@ -132,6 +132,66 @@ function cardStatement(rows = transaction(), {currency = "BRL", account = "card-
     leaf("TRNUID", "0") + status + aggregate("CCSTMTRS", leaf("CURDEF", currency) + card + list))));
 }
 
+function signedCard(body, {org = "", fid = "", bid = ""}) {
+  const status = aggregate("STATUS", leaf("CODE", "0") + leaf("SEVERITY", "INFO"));
+  const fi = (org ? leaf("ORG", org) : "") + (fid ? leaf("FID", fid) : "");
+  const signon = aggregate("SIGNONMSGSRSV1", aggregate("SONRS", status
+    + (fi ? aggregate("FI", fi) : "") + (bid ? leaf("INTU.BID", bid) : "")));
+  return body.replace("<OFX>", "<OFX>" + signon);
+}
+
+test("same partial card and FITID from distinct issuers prepare separate purchases with stable legacy keys", async () => {
+  const read = async (issuer, options = {}, row = {}) => parse(bytes(xml(signedCard(
+    cardStatement(transaction(row), {account:"7890", ...options}), issuer))));
+  const first = {org:"Banco Fictício", fid:"fake-A"};
+  const result = await read(first);
+  const id = result.transactions[0].id;
+  const oldHash = require("node:crypto").createHash("sha256")
+    .update(JSON.stringify(["clara-ofx-card-v1", "7890", "", "fake-1"])).digest("hex").slice(0, 32);
+  assert.match(id, /^ofx_card_[a-f0-9]{32}_[a-f0-9]{32}$/);
+  assert.equal(id.slice(0, 41), "ofx_card_" + oldHash);
+  const key = async (...args) => (await read(...args)).transactions[0].id;
+  assert.equal(id, await key(first));
+  assert.equal(id, await key({org:" BANCO  FICTÍCIO ", fid:"fake-A", bid:"extra"}));
+  assert.equal(id, await key(first, {}, {name:"Nome revisado", amount:"-15.42", date:"20260614"}));
+  for (const issuer of [{...first, fid:"fake-B"}, {...first, org:"Outro banco"}]) {
+    const second = await key(issuer);
+    assert.notEqual(id, second);
+    assert.equal(second.slice(0, 41), id.slice(0, 41));
+  }
+  for (const account of [{account:"7891"}, {key:"card-key"}]) assert.notEqual(id, await key(first, account));
+  assert.notEqual(id, await key(first, {}, {id:"fake-2"}));
+  assert.notEqual(await key({bid:"issuer-A"}), await key({bid:"issuer-B"}));
+  assert.notEqual(await key({org:"Shared", bid:"issuer-A"}), await key({org:"Shared", bid:"issuer-B"}));
+  assert.notEqual(await key({fid:"issuer-A"}), await key({fid:"issuer-B"}));
+  assert.notEqual(await key({org:"issuer-A"}), await key({org:"issuer-B"}));
+  const prepared = require("../../main/resources/static/ofx-review.js").csv(result.transactions, ["CARD_PURCHASE"]);
+  assert.equal(prepared.split("\n")[1], id + ",2026-06-12,Café,1234,CARD_PURCHASE");
+  assert.doesNotMatch(JSON.stringify(result) + prepared, /fake-1|fake-A|Banco Fictício/);
+});
+
+test("SGML and XML identify the same issuer despite the optional vendor code", async () => {
+  const body = signedCard(cardStatement(undefined, {account:"7890"}), {org:"Fictícia", fid:"issuer-1"});
+  const sgml = body.replace(/<\/(ORG|FID|ACCTID|DTPOSTED|TRNTYPE|TRNAMT|FITID|NAME)>/g, "");
+  const header = "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\nENCODING:UTF-8\nCHARSET:NONE\n";
+  const vendor = body.replace("</SONRS>", "<INTU.BID>extra</INTU.BID></SONRS>");
+  assert.deepEqual(await parse(bytes(header + sgml)), await parse(bytes(xml(vendor))));
+  await bad(bytes(xml(body.replace("</FI>", "<FID>other</FID></FI>"))), "DUPLICATE_FIELD");
+});
+
+test("unidentified partial card needs manual review, while a stable card keeps its original ID", async () => {
+  for (const account of ["7890", "XXXX-7890", "1234XXXX5678"]) {
+    await bad(bytes(xml(cardStatement(undefined, {account}))), "CARD_ISSUER");
+    await bad(bytes(xml(signedCard(cardStatement(undefined, {account}), {}))), "CARD_ISSUER");
+  }
+  for (const options of [{account:"card-fake-abc"}, {account:"7890", key:"key-fake"}]) {
+    const result = await parse(bytes(xml(cardStatement(undefined, options))));
+    const oldHash = require("node:crypto").createHash("sha256")
+      .update(JSON.stringify(["clara-ofx-card-v1", options.account, options.key || "", "fake-1"])).digest("hex");
+    assert.equal(result.transactions[0].id, "ofx_card_" + oldHash.slice(0, 32));
+  }
+});
+
 test("card OFX keeps debits, credits and payments signed without exposing identifiers", async () => {
   const rows = transaction() + transaction({id:"fake-2", type:"CREDIT", amount:"+10.01"})
     + transaction({id:"fake-3", type:"PAYMENT", amount:"27.55"});

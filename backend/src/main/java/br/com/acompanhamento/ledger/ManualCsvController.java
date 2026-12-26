@@ -11,6 +11,7 @@ import java.security.Principal;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -19,11 +20,20 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/manual-csv")
 public class ManualCsvController {
+    private static final Pattern POCKET_ID = Pattern.compile("pocket_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final ManualCsvService service;
     public ManualCsvController(ManualCsvService service) { this.service = service; }
 
     @PostMapping(value = "/preview", consumes = "text/csv")
-    public List<ManualCsvService.Preview> preview(HttpServletRequest request, Principal principal) { return service.preview(principal.getName(), parse(read(request))); }
+    public List<ManualCsvService.Preview> preview(HttpServletRequest request, Principal principal) {
+        List<ManualCsv.Row> rows = parse(read(request));
+        // Older tabs clean every REPEATED pocket entry without checking the current ledger.
+        if (!"3".equals(request.getHeader("X-Clara-Pocket"))
+                && rows.stream().anyMatch(row -> POCKET_ID.matcher(row.id()).matches())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        return service.preview(principal.getName(), rows);
+    }
 
     @PutMapping(value = "/{id}", consumes = "text/csv")
     public ResponseEntity<Void> apply(@PathVariable UUID id, HttpServletRequest request, Principal principal) {

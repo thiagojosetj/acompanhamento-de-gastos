@@ -3832,13 +3832,16 @@ test("lost CSV import keeps only commitment and recovers its receipt after reloa
 });
 
 const csvFirst = {id: "a", date: "2026-01-01", description: "Café <teste>", amountMinor: 123, kind: "EXPENSE", state: "NEW", possibleDuplicate: false};
-const csvSecond = {...csvFirst, id: "b", date: "2026-01-02", amountMinor: 99999999999, kind: "CARD_PURCHASE", state: "REPEATED"};
+const csvSecond = {...csvFirst, id: "b", date: "2026-01-02", amountMinor: 99999999999, kind: "CARD_PURCHASE", state: "REPEATED", matchesCurrent: true};
 const csvBatch = "id,date,description,amount_minor,kind\na,2026-01-01,Café <teste>,123,EXPENSE\nb,2026-01-02,Café <teste>,99999999999,CARD_PURCHASE\n";
 
 function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}) {
   const writes = [], listeners = [];
   const {app, document, storage, sent} = ledgerSessionApp(async (url, options) => {
-    if (url === "/api/manual-csv/preview") return {ok: true, json: async () => rows};
+    if (url === "/api/manual-csv/preview") {
+      extra.onPreview?.(options);
+      return {ok: true, json: async () => rows};
+    }
     if (url.startsWith("/api/manual-csv/") && options.method === "PUT") {
       writes.push(options.body);
       return save();
@@ -3857,6 +3860,17 @@ function csvPanel(rows, save = async () => ({ok: true, status: 204}), extra = {}
 }
 
 const csvKey = "gastos-ledger-operation:" + testOwnerToken;
+
+test("CSV review identifies the updated client when an offline item is staged", async () => {
+  const id = "pocket_00000000-0000-4000-8000-000000000001";
+  let headers;
+  const {enter, preview, field} = csvPanel([csvFirst, {...csvSecond, id}], undefined,
+    {onPreview: options => { headers = options.headers; }});
+  enter(csvBatch.replace("\nb,", "\n" + id + ","));
+  await preview();
+  assert.equal(headers["X-Clara-Pocket"], "3");
+  assert.equal(field("apply").disabled, false);
+});
 
 test("CSV file choice normalizes UTF-8 BOM and CRLF locally, invalidates preview and requires both explicit actions", async () => {
   const {choose, field, sent, preview, apply, writes, storage} = csvPanel([csvFirst, csvSecond]);
@@ -4077,6 +4091,10 @@ for (const [problem, rows] of [
   ["unknown state", [csvFirst, {...csvSecond, state: "OTHER"}]],
   ["unknown duplicate flag", [{...csvFirst, possibleDuplicate: "true"}, csvSecond]],
   ["duplicate flag on repeated", [csvFirst, {...csvSecond, possibleDuplicate: true}]],
+  ["missing comparison on repeated", [csvFirst, {...csvSecond, matchesCurrent: undefined}]],
+  ["non-boolean comparison", [csvFirst, {...csvSecond, matchesCurrent: "true"}]],
+  ["comparison on new", [{...csvFirst, matchesCurrent: true}, csvSecond]],
+  ["comparison on conflict", [csvFirst, {...csvSecond, state: "CONFLICT"}]],
   ["different amount", [csvFirst, {...csvSecond, amountMinor: 99999999998}]],
   ["different description", [csvFirst, {...csvSecond, description: "Outro"}]],
   ["different type", [csvFirst, {...csvSecond, kind: "INCOME"}]],
@@ -4154,8 +4172,32 @@ test("CSV matching pending import can be recovered without editing suspected ent
   assert.deepEqual(writes, [csvBatch]);
 });
 
+test("CSV distinguishes an edited import without blocking an idempotent retry", async () => {
+  const {field, preview, apply, writes} = csvPanel([csvFirst, {...csvSecond, matchesCurrent: false}]);
+  await preview();
+  assert.match(field("list").children[1].textContent, /já importado.*alterado no diário/);
+  assert.equal(field("apply").disabled, false);
+  await apply();
+  assert.deepEqual(writes, [csvBatch]);
+});
+
+test("CSV blocks both versions of an ambiguous OFX card and asks the owner to review the issuer", async () => {
+  const old = "ofx_card_" + "a".repeat(32);
+  for (const id of [old, old + "_" + "b".repeat(32)]) {
+    const card = {...csvSecond, id, state:"CONFLICT", matchesCurrent:undefined};
+    const {field, enter, preview, apply, writes} = csvPanel([csvFirst, card]);
+    enter(csvBatch.replace("\nb,", "\n" + id + ","));
+    await preview();
+    assert.match(field("message").textContent, /cartão.*emissor/);
+    assert.match(field("list").children[1].textContent, /conflito/);
+    assert.equal(field("apply").disabled, true);
+    await apply();
+    assert.deepEqual(writes, []);
+  }
+});
+
 test("CSV confirms exactly the reviewed body once and keeps conflicts visible but disabled", async () => {
-  const rows = [csvFirst, {...csvSecond, state: "CONFLICT"}];
+  const rows = [csvFirst, {...csvSecond, state: "CONFLICT", matchesCurrent: undefined}];
   const {field, preview, apply, writes} = csvPanel(rows);
   await preview();
   assert.equal(field("list").children.length, 2);

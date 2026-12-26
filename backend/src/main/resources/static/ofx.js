@@ -77,6 +77,20 @@
     const st = one(node, "STATUS");
     if (scalar(st, "CODE") !== "0" || scalar(st, "SEVERITY") !== "INFO") fail("STATUS");
   }
+  function cardIssuer(signon) {
+    if (!signon) return null;
+    const response = one(signon, "SONRS"), fi = one(response, "FI", false);
+    const org = scalar(fi, "ORG", false).normalize("NFC").replace(/\s+/gu, " ").toUpperCase();
+    const fid = scalar(fi, "FID", false), bid = scalar(response, "INTU.BID", false);
+    // A vendor code only disambiguates institutions when the OFX FID is absent.
+    if (fid) return ["FI", org, fid];
+    if (bid) return ["INTU.BID", org, bid];
+    return org ? ["ORG", org] : null;
+  }
+  function ambiguousCard(number) {
+    const compact = number.replace(/[_.-]/g, "");
+    return compact.length <= 4 || /^\d{1,11}$/.test(compact) || /x{2,}/i.test(compact);
+  }
   function civilDate(raw) {
     const m = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,3})?(?:\[([+-]?\d{1,2}(?:\.\d{1,2})?)(?::[A-Za-z0-9+-]{1,12})?\])?)?$/.exec(raw);
     if (!m) fail("DATE");
@@ -193,9 +207,11 @@
     const branch = card ? "" : scalar(account, "BRANCHID", false);
     const key = card ? scalar(account, "ACCTKEY", false) : "";
     const number = scalar(account, "ACCTID");
+    const issuer = card ? cardIssuer(signon) : null;
     const validIdentifier = value => /^[A-Za-z0-9._-]{1,80}$/.test(value);
     if ((!card && !validIdentifier(bank)) || !validIdentifier(number)
         || (branch && !validIdentifier(branch)) || (key && !validIdentifier(key))) fail("ACCOUNT");
+    if (card && !issuer && !key && ambiguousCard(number)) fail("CARD_ISSUER");
     const list = one(statement, "BANKTRANLIST");
     const start = civilDate(scalar(list, "DTSTART")), end = civilDate(scalar(list, "DTEND"));
     if (start > end) fail("DATE");
@@ -218,12 +234,17 @@
     const crypto = root.crypto || (typeof require === "function" ? require("node:crypto").webcrypto : null);
     if (!crypto?.subtle) fail("CRYPTO");
     const encoder = new TextEncoder();
+    async function fingerprint(identity) {
+      const material = encoder.encode(JSON.stringify(identity));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
+      return Array.from(digest.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("");
+    }
     const transactions = [];
     for (const row of parsed) {
       const identity = card ? ["clara-ofx-card-v1", number, key, row.fit] : ["clara-ofx-v1", bank, branch, number, row.fit];
-      const material = encoder.encode(JSON.stringify(identity));
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
-      const id = (card ? "ofx_card_" : "ofx_") + Array.from(digest.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("");
+      // Keep the precise pre-issuer key so the ledger can catch ambiguous historical matches.
+      const legacy = (card ? "ofx_card_" : "ofx_") + await fingerprint(identity);
+      const id = issuer ? legacy + "_" + await fingerprint(["clara-ofx-card-v2", issuer, number, key, row.fit]) : legacy;
       transactions.push({id, date: row.date, description: row.description, amountMinor: row.amountMinor, type: row.type});
     }
     if (new Set(transactions.map(row => row.id)).size !== transactions.length) fail("FITID");

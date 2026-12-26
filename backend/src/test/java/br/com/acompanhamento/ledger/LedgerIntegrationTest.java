@@ -1152,7 +1152,7 @@ class LedgerIntegrationTest {
             var row = rows.get(i);
             String state = i == 1 ? "REPEATED" : i == 2 || i == 4 ? "CONFLICT" : "NEW";
             expected.add(new ManualCsvService.Preview(row.id(), row.date().toString(), row.description(),
-                    row.amountMinor(), row.kind().name(), state, i >= 7 && i <= 9));
+                    row.amountMinor(), row.kind().name(), state, i >= 7 && i <= 9, null, i == 1 ? Boolean.FALSE : null));
         }
         assertEquals(expected, manualCsvService.preview(alice, rows));
 
@@ -1175,6 +1175,61 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void pocketPreviewRequiresAnUpdatedPanelEvenForAnIdenticalCopy() throws Exception {
+        String prefix = "id,date,description,amount_minor,kind\n";
+        String row = "pocket_" + UUID.randomUUID() + ",2026-01-15,Synthetic,123,EXPENSE";
+        String other = "pocket_label,2026-01-16,Another,456,INCOME";
+        manualCsvService.apply(alice, UUID.randomUUID(), "initial", ManualCsv.parse(prefix + row));
+        String path = "/api/manual-csv/preview";
+        String mixed = prefix + other + "\n" + row;
+        // A tab from the previous release removes any REPEATED row without checking its current values.
+        mvc.perform(post(path).with(user(alice)).with(csrf()).contentType("text/csv").content(mixed))
+                .andExpect(status().isConflict());
+        mvc.perform(post(path).with(user(alice)).with(csrf()).header("X-Clara-Pocket", "2")
+                .contentType("text/csv").content(prefix + row)).andExpect(status().isConflict());
+        mvc.perform(post(path).with(user(alice)).with(csrf()).contentType("text/csv").content(prefix + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].state").value("NEW"));
+        mvc.perform(post(path).with(user(alice)).with(csrf()).header("X-Clara-Pocket", "3")
+                .contentType("text/csv").content(mixed)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].state").value("REPEATED")).andExpect(jsonPath("$[1].matchesCurrent").value(true));
+        UUID id = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ?", UUID.class, alice);
+        assertEquals(true, ledger.update(id, alice, 0, java.time.LocalDate.of(2026, 1, 15), "Edited", 123, Transaction.Kind.EXPENSE));
+        mvc.perform(post(path).with(user(alice)).with(csrf()).contentType("text/csv").content(prefix + row))
+                .andExpect(status().isConflict());
+        mvc.perform(post(path).with(user(alice)).with(csrf()).header("X-Clara-Pocket", "3")
+                .contentType("text/csv").content(prefix + row)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].state").value("REPEATED")).andExpect(jsonPath("$[0].matchesCurrent").value(false));
+    }
+
+    @Test
+    void csvReimportPreservesEditsAndComparesEachCurrentPocketField() {
+        String key = "pocket_" + UUID.randomUUID();
+        String prefix = "id,date,description,amount_minor,kind\n" + key + ",";
+        var rows = ManualCsv.parse(prefix + "2026-01-15,Synthetic,123,EXPENSE");
+        manualCsvService.apply(alice, UUID.randomUUID(), "initial", rows);
+        UUID id = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = ?",
+                UUID.class, alice, key);
+        long revision = 0;
+        for (String edit : List.of("2026-01-16,Synthetic,123,EXPENSE", "2026-01-15,Edited,123,EXPENSE",
+                "2026-01-15,Synthetic,124,EXPENSE", "2026-01-15,Synthetic,123,INCOME")) {
+            var current = ManualCsv.parse(prefix + edit).getFirst();
+            assertEquals(true, ledger.update(id, alice, revision++, current.date(), current.description(),
+                    current.amountMinor(), current.kind()));
+            manualCsvService.apply(alice, UUID.randomUUID(), "retry", rows);
+            var preview = manualCsvService.preview(alice, rows).getFirst();
+            assertEquals("REPEATED", preview.state());
+            assertEquals(Boolean.FALSE, preview.matchesCurrent());
+            assertEquals("Synthetic", preview.description());
+            assertEquals(123, preview.amountMinor());
+        }
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Long.class, alice));
+        var original = rows.getFirst();
+        assertEquals(true, ledger.update(id, alice, revision, original.date(), original.description(),
+                original.amountMinor(), original.kind()));
+        assertEquals(Boolean.TRUE, manualCsvService.preview(alice, rows).getFirst().matchesCurrent());
+    }
+
+    @Test
     void csvBatchIsAtomicIdempotentOwnerScopedAndCancelable() throws Exception {
         String csv = "id,date,description,amount_minor,kind\na,2026-01-01,Synthetic,123,EXPENSE\nb,2026-01-02,Synthetic,123,EXPENSE\n";
         UUID op = UUID.randomUUID();
@@ -1184,17 +1239,22 @@ class LedgerIntegrationTest {
         mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isNoContent());
         mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isNoContent());
         mvc.perform(put(endpoint).with(user(alice)).with(csrf()).contentType("text/csv").content(csv.replace("123", "124"))).andExpect(status().isConflict());
-        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("REPEATED"));
-        mvc.perform(post("/api/manual-csv/preview").with(user(bob)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("NEW"));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv))
+                .andExpect(jsonPath("$[0].state").value("REPEATED")).andExpect(jsonPath("$[0].matchesCurrent").value(true));
+        mvc.perform(post("/api/manual-csv/preview").with(user(bob)).with(csrf()).contentType("text/csv").content(csv))
+                .andExpect(jsonPath("$[0].state").value("NEW")).andExpect(jsonPath("$[0].matchesCurrent").doesNotHaveJsonPath());
         String conflicting = "id,date,description,amount_minor,kind\nc,2026-01-01,New,12,EXPENSE\na,2026-01-01,Changed,123,EXPENSE\n";
         mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType("text/csv").content(conflicting)).andExpect(status().isConflict());
         org.junit.jupiter.api.Assertions.assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Long.class, alice));
         UUID edited = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'a'", UUID.class, alice);
         UUID removed = jdbc.queryForObject("SELECT transaction_id FROM manual_csv_rows WHERE owner_id = ? AND external_id = 'b'", UUID.class, alice);
         org.junit.jupiter.api.Assertions.assertTrue(ledger.update(edited, alice, 0, java.time.LocalDate.of(2026, 1, 1), "Edited", 456, Transaction.Kind.EXPENSE));
-        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[0].state").value("REPEATED"));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv))
+                .andExpect(jsonPath("$[0].state").value("REPEATED")).andExpect(jsonPath("$[0].matchesCurrent").value(false))
+                .andExpect(jsonPath("$[0].description").value("Synthetic")).andExpect(jsonPath("$[0].amountMinor").value(123));
         org.junit.jupiter.api.Assertions.assertTrue(ledger.delete(removed, alice));
-        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(jsonPath("$[1].state").value("CONFLICT"));
+        mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf()).contentType("text/csv").content(csv))
+                .andExpect(jsonPath("$[1].state").value("CONFLICT")).andExpect(jsonPath("$[1].matchesCurrent").doesNotHaveJsonPath());
         mvc.perform(put("/api/manual-csv/" + UUID.randomUUID()).with(user(alice)).with(csrf()).contentType("text/csv").content(csv)).andExpect(status().isConflict());
         UUID canceled = UUID.randomUUID();
         mvc.perform(put("/api/ledger-operations/" + canceled + "/cancel").with(user(alice)).with(csrf())).andExpect(status().isNoContent());
@@ -1240,7 +1300,8 @@ class LedgerIntegrationTest {
         mvc.perform(post("/api/manual-csv/preview").with(user(alice)).with(csrf())
                 .contentType("text/csv").content(header + "\n" + added))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].accountId").doesNotExist())
-                .andExpect(jsonPath("$[0]", org.hamcrest.Matchers.aMapWithSize(7)));
+                .andExpect(jsonPath("$[0].matchesCurrent").value(true))
+                .andExpect(jsonPath("$[0]", org.hamcrest.Matchers.aMapWithSize(8)));
     }
 
     @Test
@@ -3650,6 +3711,92 @@ class LedgerIntegrationTest {
             jdbc.execute("DROP TRIGGER synthetic_batch_failure ON reconciliation_captures");
             jdbc.execute("DROP FUNCTION synthetic_batch_failure()");
         }
+    }
+
+    private static List<ManualCsv.Row> cardRows(String... ids) {
+        var csv = new StringBuilder("id,date,description,amount_minor,kind");
+        for (String id : ids) csv.append('\n').append(id).append(",2026-06-12,Synthetic purchase,1234,CARD_PURCHASE");
+        return ManualCsv.parse(csv.toString());
+    }
+
+    private void assertCardConflict(String owner, List<ManualCsv.Row> rows) {
+        for (var item : manualCsvService.preview(owner, rows)) {
+            assertEquals("CONFLICT", item.state());
+            assertEquals(null, item.matchesCurrent());
+            assertEquals(false, item.possibleDuplicate());
+        }
+        var conflict = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> manualCsvService.apply(owner, UUID.randomUUID(), "synthetic-conflict", rows));
+        assertEquals(409, conflict.getStatusCode().value());
+    }
+
+    @Test
+    void cardIssuersRemainDistinctButUnqualifiedHistoryRequiresReviewInEitherDirection() {
+        String original = "ofx_card_" + "a".repeat(32);
+        String first = original + "_" + "b".repeat(32), second = original + "_" + "c".repeat(32);
+        manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-old", cardRows(original));
+        assertEquals("REPEATED", manualCsvService.preview(alice, cardRows(original)).getFirst().state());
+        assertCardConflict(alice, cardRows(first));
+        assertCardConflict(alice, cardRows(second));
+        assertEquals("NEW", manualCsvService.preview(bob, cardRows(first)).getFirst().state());
+        manualCsvService.apply(bob, UUID.randomUUID(), "synthetic-first", cardRows(first));
+        var other = manualCsvService.preview(bob, cardRows(second)).getFirst();
+        assertEquals("NEW", other.state());
+        assertEquals(true, other.possibleDuplicate());
+        manualCsvService.apply(bob, UUID.randomUUID(), "synthetic-second", cardRows(second));
+        var both = cardRows(first, second);
+        assertEquals(List.of("REPEATED", "REPEATED"), manualCsvService.preview(bob, both).stream()
+                .map(ManualCsvService.Preview::state).toList());
+        manualCsvService.apply(bob, UUID.randomUUID(), "synthetic-redelivery", both);
+        assertCardConflict(bob, cardRows(original));
+        var different = List.of(new ManualCsv.Row(first, LocalDate.of(2026, 6, 13), "Changed", 2345, Transaction.Kind.CARD_PURCHASE));
+        assertCardConflict(bob, different);
+        assertCardConflict(alice, different);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Integer.class, alice));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM manual_csv_rows WHERE owner_id = ?", Integer.class, bob));
+    }
+
+    @Test
+    void mixedCardGenerationsRollbackWithoutReservingArbitraryManualIds() {
+        String original = "ofx_card_" + "d".repeat(32);
+        String current = original + "_" + "e".repeat(32);
+        assertCardConflict(alice, cardRows(original, current));
+        assertCardConflict(alice, cardRows(current, original));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, alice));
+        var manual = cardRows(original + "_note", original + "_" + "g".repeat(32), original + "x" + "b".repeat(32),
+                original.replace('_', 'x'), current + "1");
+        manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-manual", manual);
+        assertEquals("NEW", manualCsvService.preview(alice, cardRows(original)).getFirst().state());
+        assertEquals("NEW", manualCsvService.preview(alice, cardRows(current)).getFirst().state());
+        manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-qualified", cardRows(current));
+        jdbc.update("UPDATE manual_transactions SET deleted_at = now() WHERE owner_id = ?", alice);
+        assertCardConflict(alice, cardRows(current));
+        assertCardConflict(alice, cardRows(original));
+    }
+
+    @Test
+    void simultaneousLegacyAndQualifiedCardImportsCannotBothCommit() throws Exception {
+        String original = "ofx_card_" + "f".repeat(32);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var attempts = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (String key : List.of(original, original + "_" + "a".repeat(32))) {
+                attempts.add(workers.submit(() -> {
+                    start.await();
+                    try {
+                        manualCsvService.apply(alice, UUID.randomUUID(), "synthetic-race", cardRows(key));
+                        return 204;
+                    } catch (org.springframework.web.server.ResponseStatusException error) {
+                        return error.getStatusCode().value();
+                    }
+                }));
+            }
+            start.countDown();
+            var statuses = new java.util.ArrayList<Integer>();
+            for (var attempt : attempts) statuses.add(attempt.get(20, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(List.of(204, 409), statuses.stream().sorted().toList());
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM manual_transactions WHERE owner_id = ?", Integer.class, alice));
     }
 
     private static String entry(String kind, long amount) {
