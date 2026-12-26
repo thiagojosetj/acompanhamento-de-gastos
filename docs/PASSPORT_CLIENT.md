@@ -42,6 +42,8 @@ O cliente consulta dados previamente sincronizados pela Pluggy. Autorizações d
 
 ## Verificação
 
+A suíte confere a paginação de consentimentos, inclusive os limites de vinte páginas e duzentos itens. Uma autorização mais recente revogada na segunda página impede tanto o início da consulta quanto a devolução de resultados se a revogação aparecer na conferência final. A prova de revogação concorrente libera a leitura pendente mesmo quando uma asserção falha.
+
 Os testes de `PassportClientTest` usam HTTP loopback, dados e credenciais sintéticas. O teste do prazo acumulado avança um relógio monotônico injetado, sem esperar 25 segundos. Nenhum item real foi consultado. Com Java 21, a partir da raiz:
 
 ```powershell

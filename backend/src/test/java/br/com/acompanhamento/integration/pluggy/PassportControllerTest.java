@@ -375,11 +375,14 @@ class PassportControllerTest {
         });
         try (var pool = Executors.newSingleThreadExecutor()) {
             var read = pool.submit(() -> rejects(410, () -> controller.read(USER, request)));
-            assertTrue(entered.await(5, TimeUnit.SECONDS));
-            clock.now = START.plusSeconds(61);
-            rejects(409, () -> controller.read(USER, request()));
-            assertEquals(204, controller.revoke(USER, request()).getStatusCode().value());
-            release.countDown();
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                clock.now = START.plusSeconds(61);
+                rejects(409, () -> controller.read(USER, request()));
+                assertEquals(204, controller.revoke(USER, request()).getStatusCode().value());
+            } finally {
+                release.countDown();
+            }
             read.get(5, TimeUnit.SECONDS);
             assertEquals(1, calls.get());
             assertTrue(controller.status(USER, request).getBody().sources().isEmpty());

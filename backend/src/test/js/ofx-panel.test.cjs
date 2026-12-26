@@ -31,7 +31,7 @@ function panel() {
   };
   document = {createElement: () => new Element(), createTextNode: text => text};
   const context = vm.createContext({byId, document, ClaraOfxReview:review, clearSheet(){},
-    ledgerHasPendingOperation:() => false, csvFileReading:false, window:{confirm:() => true},
+    ledgerHasPendingOperation:() => false, csvFileReading:false, csvPreviewVersion:0, window:{confirm:() => true},
     Option:class {}, Event:class {}});
   vm.runInContext('let ofxVersion = 0, sheetReviewValues = null;\n' + source.slice(
     source.indexOf("function clearOfx("), source.indexOf("const sheetErrors =")), context);
@@ -50,7 +50,7 @@ function panel() {
     byId("ofx-pending-only").checked = checked;
     byId("ofx-pending-only").onchange();
   }
-  return {byId, document, render, choose, filter, clear:() => context.clearOfx()};
+  return {byId, document, context, render, choose, filter, clear:() => context.clearOfx()};
 }
 
 test("filtro conserva a ordem e escolhas originais e permite conferir novamente", async () => {
@@ -141,4 +141,54 @@ test("confirmação positiva prepara somente os movimentos escolhidos; erros pre
   await byId("ofx-prepare").onclick();
   assert.match(byId("csv-input").value, /Movimento fictício 0.*EXPENSE$/);
   assert.equal(byId("csv-input").value.split("\n").length, 2);
+});
+
+test("substituição cancelada dispensa consulta e a autorização é conferida depois do diálogo", async () => {
+  const {byId, context, render, choose} = panel();
+  const csv = byId("csv-input"), calls = [];
+  csv.value = "Rascunho";
+  let active = true;
+  render("Rico · Conta", async () => { calls.push("acesso"); return active; });
+  choose(0, "EXPENSE"); choose(1, "SKIP"); choose(2, "SKIP");
+  const prepare = byId("ofx-prepare").onclick;
+  context.window.confirm = () => { calls.push("cancelar"); return false; };
+  await prepare();
+  assert.deepEqual(calls, ["cancelar"]);
+  context.window.confirm = () => { calls.push("revogar"); active = false; return true; };
+  await prepare();
+  assert.deepEqual(calls, ["cancelar", "revogar", "acesso"]);
+  assert.equal(csv.value, "Rascunho");
+  context.window.confirm = () => { calls.push("aceitar"); active = true; return true; };
+  await prepare();
+  assert.deepEqual(calls.slice(-2), ["aceitar", "acesso"]);
+  assert.match(csv.value, /Movimento fictício 0.*EXPENSE$/);
+});
+
+test("mudanças durante a verificação preservam o CSV e as escolhas atuais", async () => {
+  const {byId, context, render, choose} = panel();
+  const csv = byId("csv-input");
+  let finish;
+  render("Rico · Conta", () => new Promise(resolve => { finish = () => resolve(true); }));
+  choose(0, "EXPENSE"); choose(1, "SKIP"); choose(2, "SKIP");
+  const prepare = byId("ofx-prepare").onclick;
+  for (const change of [
+    () => { csv.value = "Edição posterior"; },
+    () => { context.csvPreviewVersion++; },
+    () => { choose(0, "OWN_TRANSFER"); },
+    () => { context.csvFileReading = true; },
+    () => { context.ledgerHasPendingOperation = () => true; }
+  ]) {
+    const pending = prepare();
+    change();
+    const expected = csv.value;
+    finish(); await pending;
+    assert.equal(csv.value, expected);
+    assert.equal(byId("ofx-actions").hidden, false);
+    context.csvFileReading = false;
+  }
+  assert.equal(byId("ofx-kind-0").value, "OWN_TRANSFER");
+  context.ledgerHasPendingOperation = () => false;
+  const retry = prepare();
+  finish(); await retry;
+  assert.match(csv.value, /Movimento fictício 0.*OWN_TRANSFER$/);
 });

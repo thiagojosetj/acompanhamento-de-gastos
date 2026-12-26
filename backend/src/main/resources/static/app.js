@@ -3419,14 +3419,15 @@ function clearOfx({keepSheet = false, keepSheetReadOptions = false} = {}) {
   byId("ofx-prepare").onclick = null;
 }
 
-function renderOfxReview(transactions, card, current, message, prepare, sourceLabel, validate) {
+function renderOfxReview(transactions, card, current, message, prepare, sourceLabel, validate,
+    setReady = ready => { prepare.disabled = !ready; }) {
     const review = globalThis.ClaraOfxReview;
     const decisions = transactions.map(() => "");
     const next = byId("ofx-next"), progress = byId("ofx-progress");
     const filter = byId("ofx-pending-only"), source = byId("ofx-source");
     source.textContent = typeof sourceLabel === "string" ? sourceLabel : "";
     source.hidden = !source.textContent;
-    let pendingOnly = false;
+    let pendingOnly = false, decisionVersion = 0;
     filter.checked = false;
     progress.max = transactions.length;
     const focusPending = index => {
@@ -3448,7 +3449,7 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
       byId("ofx-count").textContent = pending ? `Sem escolha: ${pending} · No lote: ${selected}`
         : selected ? `No lote: ${selected} · Fora do lote: ${transactions.length-selected}`
         : "Inclua ao menos um movimento para preparar o lote.";
-      prepare.disabled = pending > 0 || selected === 0;
+      setReady(pending === 0 && selected > 0);
       rows.forEach((item, index) => { item.hidden = pendingOnly && !!decisions[index]; });
       byId("ofx-empty").hidden = !pendingOnly || pending > 0;
     };
@@ -3479,6 +3480,7 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
         if (!current()) { select.value = decisions[index]; return; }
         const focused = document.activeElement === select;
         decisions[index] = select.value;
+        decisionVersion++;
         count();
         if (item.hidden && focused) {
           const following = decisions.indexOf("", index + 1);
@@ -3510,9 +3512,24 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
       ? "Cartão de crédito: confirme somente compras. Créditos, estornos e pagamentos ficam fora do lote para evitar duplicação. Preparar não envia nem grava."
       : "Confira cada movimento. Preparar o lote não envia nem grava os lançamentos.";
     let validating = false;
+    // The standalone rehearsal has no editable CSV preview.
+    const draftVersion = () => typeof csvPreviewVersion === "undefined" ? 0 : csvPreviewVersion;
+    const canReplace = () => {
+      if (!ledgerHasPendingOperation() && !csvFileReading && !byId("csv-preview").disabled) return true;
+      message.textContent = "Resolva a operação pendente ou aguarde a leitura do CSV.";
+      return false;
+    };
     prepare.onclick = async () => {
-      if (!current() || prepare.disabled || validating) return;
+      if (!current() || prepare.disabled || validating || !canReplace()) return;
+      const input = byId("csv-input"), original = input.value;
+      const draft = draftVersion(), choices = decisionVersion;
+      let value;
+      try { value = review.csv(transactions, decisions); }
+      catch (error) { message.textContent = error.message; return; }
+      if (original && !window.confirm("Substituir o conteúdo CSV pelos movimentos escolhidos?")) return;
+      if (!current()) return;
       if (validate) {
+        // The owner may revoke access on the PC while the phone shows the confirmation.
         validating = true;
         try {
           if ((await validate()) !== true || !current() || prepare.disabled) return;
@@ -3522,16 +3539,12 @@ function renderOfxReview(transactions, card, current, message, prepare, sourceLa
         } finally {
           validating = false;
         }
+        if (!canReplace()) return;
+        if (input.value !== original || draftVersion() !== draft || decisionVersion !== choices) {
+          message.textContent = "O CSV ou as escolhas mudaram. Confira a revisão e prepare o lote novamente.";
+          return;
+        }
       }
-      if (ledgerHasPendingOperation() || csvFileReading || byId("csv-preview").disabled) {
-        message.textContent = "Resolva a operação pendente ou aguarde a leitura do CSV."; return;
-      }
-      const input = byId("csv-input");
-      let value;
-      try { value = review.csv(transactions, decisions); }
-      catch (error) { message.textContent = error.message; return; }
-      if (input.value && !window.confirm("Substituir o conteúdo CSV pelos movimentos escolhidos?")) return;
-      if (!current()) return;
       input.value = value;
       input.dispatchEvent(new Event("input", {bubbles: true}));
       clearOfx();

@@ -79,11 +79,12 @@
   }
   function create(deps) {
     const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
+    const loadReview = deps.loadReview ?? (async () => { await import("/ofx-review.js"); });
     const minute = 60 * 1000, interval = 60 * minute;
     let generation = 0, running = false, timer = null, expiry = null, deadline = 0, next = null;
     let initialRetry = false, busyRetry = false, channel = null;
     let mobile = false, masked = false, visibilityVersion = 0, resumeQueued = false;
-    let reviewVersion = null, started = false, stopped = false;
+    let reviewVersion = null, reviewReady = false, reviewEdits = 0, started = false, stopped = false;
     let sessionMatches = null, lastAttempt = null, lastCheck = null, nextKind = null, statusConfirmed = false;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
@@ -104,9 +105,10 @@
         return;
       }
       // The phone conceals previously confirmed details until access is verified again.
-      attempt.textContent = masked ? "Aguardando verificação" : lastAttempt === null ? "Nenhuma ainda" : timeLabel(lastAttempt);
-      check.textContent = masked ? "Aguardando verificação" : lastCheck === null ? "Nenhuma ainda" : timeLabel(lastCheck);
-      limit.textContent = masked ? "Aguardando verificação" : timeLabel(deadline) + (statusConfirmed ? "" : " (último prazo confirmado)");
+      const hideDetails = masked || (mobile && !statusConfirmed);
+      attempt.textContent = hideDetails ? "Aguardando verificação" : lastAttempt === null ? "Nenhuma ainda" : timeLabel(lastAttempt);
+      check.textContent = hideDetails ? "Aguardando verificação" : lastCheck === null ? "Nenhuma ainda" : timeLabel(lastCheck);
+      limit.textContent = hideDetails ? "Aguardando verificação" : timeLabel(deadline) + (statusConfirmed ? "" : " (último prazo confirmado)");
       if (running) upcoming.textContent = running === "status" ? "Verificando conexão…" : "Tentativa de leitura em andamento…";
       else if (next === null || next >= deadline) upcoming.textContent = "Sem tentativa prevista antes do fim da autorização";
       else if (next <= Date.now()) upcoming.textContent = "Tentativa pendente nesta aba";
@@ -117,11 +119,21 @@
         upcoming.textContent = label + timeLabel(next);
       }
     }
+    function mobileReview() {
+      return mobile && reviewVersion !== null && reviewVersion === ofxVersion();
+    }
+    function syncPrepare(ready = reviewReady) {
+      if (!mobileReview()) return;
+      reviewReady = ready;
+      byId("ofx-prepare").disabled = !ready || !!running || masked;
+    }
     function cover(lock) {
       if (!mobile) return;
       masked = results.hidden = lock;
-      if (reviewVersion !== null && reviewVersion === ofxVersion()) {
+      if (lock && !stopped) say("Aguardando verificação da conexão.");
+      if (mobileReview()) {
         byId("ofx-actions").toggleAttribute("data-passport-locked", lock);
+        syncPrepare();
       }
     }
     function reset() {
@@ -235,20 +247,25 @@
             const canOpen = () => current() && previous === ofxVersion() && Date.now() < deadline &&
               button.isConnected && !masked && (!mobile || (!document.hidden && stamp === visibilityVersion));
             if (!canOpen()) return;
-            try { await import("/ofx-review.js"); }
+            try { await loadReview(); }
             catch (error) { if (current()) say("Não foi possível abrir a revisão."); return; }
             if (!canOpen()) return;
-            const replacing = hasReview();
+            const replacing = hasReview(), edits = reviewEdits;
             if (replacing && !root.confirm("Descartar a revisão atual para abrir esta conta?")) return;
             if (!canOpen() || (mobile && !(await update(true)))) return;
             if (!canOpen() || replacing !== hasReview()) return;
+            if (edits !== reviewEdits) {
+              say("As escolhas mudaram. Confira a revisão antes de trocar de conta.");
+              return;
+            }
             clearOfx();
             const version = ofxVersion();
             reviewVersion = version;
             const fresh = () => current() && version === ofxVersion() && Date.now() < deadline &&
               !masked && (!mobile || !document.hidden);
             render(rows, account.card, fresh, byId("ofx-message"), byId("ofx-prepare"),
-              [institution, labels[index], dates.period].join(" · "), mobile ? () => update(true) : undefined);
+              [institution, labels[index], dates.period].join(" · "), mobile ? () => update(true) : undefined,
+              mobile ? syncPrepare : undefined);
             byId("ofx-message").textContent += " Comparação feita na consulta. Confira na prévia antes de importar.";
             byId("ofx-kind-0")?.focus({preventScroll:true});
             byId("ofx-actions").scrollIntoView({block: "start"});
@@ -284,6 +301,16 @@
       let verified = false;
       if (!checkOnly) lastAttempt = Date.now();
       running = checkOnly ? "status" : "read";
+      if (mobile) {
+        statusConfirmed = false;
+        say("Verificando conexão…");
+      }
+      const notice = mobileReview() ? byId("ofx-message") : null;
+      const previousNotice = notice?.textContent;
+      if (notice) {
+        syncPrepare();
+        notice.textContent = checkOnly ? "Aguarde a verificação do acesso." : "Aguarde a leitura para preparar o lote.";
+      }
       status.disabled = read.disabled = true; revoke.disabled = false;
       paintAgenda();
       try {
@@ -308,7 +335,7 @@
         paintAgenda();
         if (checkOnly || document.hidden || masked) {
           if (!checkOnly || next === null) defer(0);
-          say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
+          if (!masked) say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
           return !document.hidden && !masked;
         }
         defer(interval);
@@ -339,7 +366,7 @@
           ? "Nenhuma instituição disponível. Confira as orientações abaixo."
           : "Leitura parcial. Confira as orientações das instituições indisponíveis."
           : "Confira cada conta antes de preparar o lote.";
-        say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary);
+        if (!masked) say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary);
       } catch (error) {
         if (current()) {
           if (!verified) statusConfirmed = false;
@@ -359,6 +386,10 @@
       } finally {
         if (current()) {
           running = false; status.disabled = read.disabled = revoke.disabled = false;
+          if (notice && mobileReview()) {
+            notice.textContent = previousNotice;
+            syncPrepare();
+          }
           const resume = resumeQueued && !document.hidden && masked;
           resumeQueued = false;
           if (resume) update(true);
@@ -399,6 +430,8 @@
         }
       }
     }
+    // The shared list can also hold a local OFX or spreadsheet review.
+    byId("ofx-rows").addEventListener("change", () => { reviewEdits++; });
     status.addEventListener("click", () => update(true));
     read.addEventListener("click", () => update(false));
     revoke.addEventListener("click", stop);
