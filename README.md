@@ -68,7 +68,7 @@ A Clara instalada precisa de conexão com o PC e login para consultar o diário 
 
 ## Verificar uma alteração
 
-Use JDK 21, Maven 3.9, Node.js, Python 3, PowerShell 7 e Docker com contêineres Linux. Na raiz da cópia de desenvolvimento, execute o mesmo portão dos PRs.
+Use JDK 21, Maven 3.9, Node.js, Python 3.11 ou mais recente, PowerShell 7 e Docker com contêineres Linux. Consulte a [conferência do Jira](docs/JIRA.md) antes de abrir ou integrar um PR. Na raiz da cópia de desenvolvimento, execute o mesmo portão dos PRs.
 
 ```powershell
 pwsh -NoProfile -File scripts/verify.ps1

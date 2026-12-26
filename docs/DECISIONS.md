@@ -32,3 +32,7 @@ Direção geral aprovada em 2026-12-01; escolhas específicas e versões ainda d
 
 ## ADR-0010 — Cliente Pluggy restrito a sandbox
 **Contexto:** automação bancária desejada e credenciais reais ainda não autorizadas/configuradas. **Decisão:** adaptador interno somente leitura que recusa itens não sandbox; não ligado à interface nem banco. **Por quê:** permite testar protocolo e proteção sem importar dados reais ou duplicados. **Consequências:** nenhum banco real conectado; autorização, credenciais seguras, conciliação e validação por instituição permanecem necessárias. **Alternativas:** integração direta real sem reconciliação, descartada por risco de dados incorretos e privacidade; aguardar toda infraestrutura, que adiaria a verificação técnica.
+
+## ADR-0011 — Leitura pessoal opcional e separada do sandbox
+
+A decisão anterior continua valendo para o cliente de teste. O [serviço pessoal](SERVICO_PASSPORT.md) usa um [leitor próprio](PASSPORT_CLIENT.md), com consentimento, consulta somente de leitura e possibilidade de revogação. O titular escolhe as conexões. Os movimentos consultados passam por revisão e confirmação antes da gravação no diário. A configuração pessoal e a disponibilidade de cada produto financeiro exigem verificação do titular. Os testes de integração usam somente respostas simuladas.

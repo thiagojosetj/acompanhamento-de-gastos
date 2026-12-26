@@ -1,4 +1,8 @@
 $ErrorActionPreference = 'Stop'
+& python -B (Join-Path $PSScriptRoot 'ci/jira_delivery.py') --event
+if ($LASTEXITCODE -ne 0) { throw 'Check the Gastos task in the PR title.' }
+& python -B (Join-Path $PSScriptRoot 'ci/test_jira_delivery.py')
+if ($LASTEXITCODE -ne 0) { throw 'Jira delivery tests failed.' }
 $repo = Split-Path -Parent $PSScriptRoot
 $name = 'codex-gastos-test-' + [guid]::NewGuid().ToString('N')
 try {
