@@ -396,7 +396,7 @@ public final class PassportClient {
         requireValid(budget.expiresAt);
         var request = builder.timeout(Duration.ofNanos(requestNanos(budget))).build();
         budget.remainingNanos();
-        var future = http.sendAsync(request, ignored -> new BoundedResponseBody());
+        var future = http.sendAsync(request, BoundedResponseBody::forResponse);
         HttpResponse<byte[]> response;
         try {
             response = future.get(requestNanos(budget), TimeUnit.NANOSECONDS);

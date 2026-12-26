@@ -239,7 +239,7 @@ public final class PluggySandboxClient {
         var request = builder.build();
         budget.beforeSend.run();
         requireConsentValid(budget);
-        var pending = http.sendAsync(request, ignored -> new BoundedResponseBody());
+        var pending = http.sendAsync(request, BoundedResponseBody::forResponse);
         final HttpResponse<byte[]> response;
         try {
             response = pending.get(requestTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);

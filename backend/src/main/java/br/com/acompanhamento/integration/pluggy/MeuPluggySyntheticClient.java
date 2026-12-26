@@ -184,7 +184,7 @@ final class MeuPluggySyntheticClient {
         if (budget.expires != null && !clock.instant().isBefore(budget.expires)) {
             throw new PluggyException("Personal authorization unavailable");
         }
-        var pending = http.sendAsync(request, ignored -> new BoundedResponseBody());
+        var pending = http.sendAsync(request, BoundedResponseBody::forResponse);
         final HttpResponse<byte[]> response;
         try {
             response = pending.get(requestTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
