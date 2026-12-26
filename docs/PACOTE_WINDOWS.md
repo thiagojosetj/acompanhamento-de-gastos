@@ -12,6 +12,7 @@ Extraia a pasta **Clara** inteira em local de confiança e abra **00-Comece-aqui
 | --- | --- |
 | Começar vazio e apagar os testes ao encerrar | `Abrir-Clara.cmd` |
 | Ensaiar contas fictícias e a agenda sem iniciar o diário | [Testar-Bancos.html](ENSAIO_OFFLINE.md) |
+| Conferir HTTPS, entrada, consulta fictícia e saída pelo telefone | [Configurar-Celular.html](ACESSO_REMOTO.md#diário-persistente-do-pacote-windows) |
 | Criar o diário persistente de testes pela primeira vez | `Criar-Diario.cmd` |
 | Voltar ao diário persistente | `Abrir-Diario.cmd` |
 | Conferir as permissões do Passport sem abrir o diário | `Verificar-Bancos.cmd` |
