@@ -3607,15 +3607,24 @@ byId("sheet-file").addEventListener("change", async () => {
       " movimento(s) para conferir. Escolha explicitamente o banco, a origem e cada coluna.";
   } catch (error) { if (current()) message.textContent = sheetError(error); }
 });
-for (const id of ["sheet-encoding", "sheet-skip-lines"]) {
-  const changed = () => {
+function changeSheetOptions() {
+  if (!sheetReadOptions || sameSheetOptions(sheetReadOptions)) {
     updateSheetOptionsNotice();
-    if (!sheetReadOptions || sameSheetOptions(sheetReadOptions)) return;
-    clearOfx({keepSheetReadOptions: true});
-    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
-  };
-  byId(id).addEventListener("input", changed);
-  byId(id).addEventListener("change", changed);
+    return;
+  }
+  if (sheetReviewValues && !byId("ofx-actions").hidden &&
+      !window.confirm("Alterar as opções de leitura e descartar a planilha e as escolhas da revisão?")) {
+    byId("sheet-encoding").value = sheetReadOptions.encoding;
+    byId("sheet-skip-lines").value = String(sheetReadOptions.skipLines);
+    updateSheetOptionsNotice();
+    return;
+  }
+  clearOfx({keepSheetReadOptions: true});
+  byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+}
+for (const id of ["sheet-encoding", "sheet-skip-lines"]) {
+  byId(id).addEventListener("input", changeSheetOptions);
+  byId(id).addEventListener("change", changeSheetOptions);
 }
 const sheetFields = ["sheet-bank", "sheet-source", "sheet-alias", "sheet-date", "sheet-description", "sheet-amount", "sheet-id"];
 for (const id of sheetFields) {
@@ -3638,8 +3647,7 @@ for (const id of sheetFields) {
 byId("sheet-review").addEventListener("click", async () => {
   if (!sheetTable) return;
   if (!sameSheetOptions(sheetReadOptions)) {
-    clearOfx({keepSheetReadOptions: true});
-    byId("sheet-status").textContent = "Opções alteradas. Escolha o arquivo novamente para conferir a nova leitura.";
+    changeSheetOptions();
     return;
   }
   const readOptions = sheetReadOptions;

@@ -9,7 +9,9 @@ Se o banco produzir texto legado, abra **Opções avançadas de leitura** antes 
 
 O resumo mostra a codificação e o número de linhas iniciais antes da leitura. Após ler, a mensagem confirma quantas linhas foram ignoradas e quantos movimentos foram encontrados. Confira a quantidade de movimentos contra a exportação do banco antes de aceitar a revisão. O parser não identifica automaticamente títulos ou movimentos nas linhas descartadas.
 
-Se alterar a codificação ou a quantidade de linhas iniciais durante ou após a leitura, a tabela, o mapeamento e a revisão daquela leitura são descartados. Escolha novamente o arquivo. A saída do diário e o descarte do fluxo restauram UTF-8 e zero linhas.
+Com a revisão da planilha aberta, mudar a codificação ou o número de linhas iniciais pede confirmação. **Cancelar** restaura as opções anteriores e mantém a planilha, o mapeamento e as escolhas de cada movimento. **Confirmar** descarta essa leitura e mantém as novas opções. Escolha o arquivo novamente e refaça o mapeamento. O CSV já preparado e o diário permanecem intactos.
+
+Se a leitura ainda estiver em andamento ou a revisão não tiver sido aberta, mudar uma dessas opções invalida a leitura sem pedir confirmação. A saída do diário e o descarte do fluxo restauram UTF-8 e zero linhas.
 
 Os limites permanecem 64 KiB do arquivo inteiro, incluindo as linhas ignoradas, e 200 movimentos depois do cabeçalho. O separador continua sendo detectado apenas se houver uma interpretação inequívoca entre ponto e vírgula, vírgula e tabulação. A leitura não grava nem envia o arquivo original; somente o CSV preparado, revisado explicitamente, pode ser conferido no servidor local.
 
