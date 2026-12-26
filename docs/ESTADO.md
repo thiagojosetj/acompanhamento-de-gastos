@@ -1,5 +1,25 @@
 # Estado vivo
 
+## Auditoria entre computadores em 26/12/2026
+
+A referência de trabalho é `main`. O GitHub ainda usa `docs/fundacao` como branch padrão. Confira a [rotina do Jira](JIRA.md) em cada computador e use a cópia limpa de `main` para avançar por `--ff-only`. Preserve os trabalhos locais. A CI confere a chave da tarefa no título. O agente que entrega registra os resultados e relê as tarefas pelo acesso pessoal daquele computador.
+
+Na retomada, a base local recebeu 180 commits até `0ae8d7f`. O histórico de #25 a #104 está conciliado em GAST-51 e GAST-64 a GAST-70. Os PRs [#105](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/105), [#106](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/106), [#107](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/107) e [#108](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/108) integraram a conferência de consentimento, o relógio de teste, o comando do Windows e o guia do celular. O [#109](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/109) acrescentou o procedimento compartilhado do Jira e o [#110](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/110) corrigiu a verificação dos relatórios em Windows e Linux.
+
+O [#111](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/111) revalida a permissão ao preparar movimentos e cobre revogação e paginação. O [#112](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/112) entrou em `1b51084` com a regra de emissor no OFX, a confirmação das opções da planilha e a limpeza do cofre após conferir os lançamentos atuais. Recarregue as abas antigas antes de usar o cofre. Os ensaios usam dados fictícios.
+
+A entrega de GAST-53 (`a43bc74`) e GAST-54 (`ac5a393`) preserva rascunhos de cartão, fatura e parcelas, além de conferir recibos e cancelamentos entre abas. O [ensaio do painel](ENSAIO_PAINEL.md) passou no Edge, com banco descartável. Na validação conjunta passaram 617 testes Java e 624 JavaScript, PMD e a geração do JAR. O PIT registrou 2.632 mutações, com 2.386 detectadas, 188 sobreviventes, 58 sem cobertura e nenhuma acima do prazo. Para identificar o merge desta entrega, confira o primeiro pai da `main` e os vínculos dessas duas tarefas. Os registros de revisão e CI ficam nas tarefas e no PR.
+
+### Próxima conferência
+
+- Comece pela GAST-3. Confira a [recuperação em destino novo](BACKUP.md), a preservação da base em uso e o método de verificação da integridade.
+- Depois siga a GAST-5 no [roteiro de acesso privado](ACESSO_REMOTO.md). Confirme no celular o certificado HTTPS, a entrada de teste, a consulta fictícia e o encerramento da sessão.
+- Mantenha ambas em **Testes** até o aceite do titular. Registre só os resultados, sem contas, endereços, credenciais, arquivos ou dados financeiros. A leitura de contas pessoais também não foi validada. A fila e a agenda continuam desativadas.
+
+**Para continuar neste chat**
+
+> Confira a versão da main e o épico GAST-1. Comece pela próxima evidência da GAST-3 e depois siga a GAST-5. Registre e releia cada resultado confirmado antes de concluir a tarefa.
+
 ## Conferência opcional no Windows em 25/12/2026
 
 A GAST-56 reúne a conferência de consentimento do [PR #105](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/105), integrado em `760f3c7`, o console do [PR #107](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/107) e o atalho de `273a65d`. O empacotador passou a recusar um JAR sem a classe do console. Para conferir o atalho, seguir [o roteiro do Passport](VERIFICAR_PASSPORT.md) sem compartilhar credenciais. A validação de leitura pessoal e os aceites de backup e do telefone continuam pendentes.
