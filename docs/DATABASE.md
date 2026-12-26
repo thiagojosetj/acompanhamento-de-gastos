@@ -152,7 +152,9 @@ Grupos com gasto e estorno que se compensam mantêm o valor zero. Um grupo pode 
 
 ## Evolução mensal de registros manuais
 
-O relatório aceita início e fim inclusivos, no formato `AAAA-MM`, entre os anos 0001 e 9998, com no máximo 12 meses. Para cada mês usa um único snapshot REPEATABLE READ do proprietário e a mesma regra do resumo mensal: despesas e compras no cartão menos estornos ativos na data do estorno, inclusive resultado negativo; receitas separadas. Transferências, pagamentos de fatura, investimentos, previsões, faturas e parcelas não são somados como gasto ou receita. Estornos desfeitos não afetam os totais.
+O relatório consulta o período em uma instrução SQL, agrupando lançamentos ativos por mês e tipo e estornos ativos por mês com `UNION ALL`. Os dois lados filtram pelo proprietário e por limites de data inclusivo e exclusivo. O serviço recebe apenas os grupos, aplica a classificação de tipos do domínio e verifica os limites de `long` nos gastos brutos e nas receitas antes de descontar os estornos. A transação mantém `REPEATABLE READ`.
+
+O relatório aceita início e fim inclusivos, no formato `AAAA-MM`, entre os anos 0001 e 9998, com no máximo 12 meses. O período inteiro usa um único snapshot do proprietário. Cada mês segue a regra do resumo mensal. As despesas e compras no cartão são reduzidas pelos estornos ativos na data do estorno, inclusive se o resultado ficar negativo. As receitas ficam separadas. Transferências, pagamentos de fatura, investimentos, previsões, faturas e parcelas não são somados como gasto ou receita. Estornos desfeitos não afetam os totais.
 
 Mês sem lançamentos ativos e sem estornos ativos é apresentado como ausência de movimentos registrados, com valores ausentes; mês com registros que não afetam os totais ou que se compensam mostra zero. Nenhum desses estados prova cobertura de instituições externas. Os valores do endpoint são strings decimais em centavos BRL e a interface usa BigInt para evitar perda de precisão acima de `Number.MAX_SAFE_INTEGER`; overflow além do intervalo `long` resulta em erro explícito. A API mensal preexistente mantém seu contrato anterior.
 
