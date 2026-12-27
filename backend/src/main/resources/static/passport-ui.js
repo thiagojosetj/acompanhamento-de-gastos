@@ -77,6 +77,11 @@
     });
     return {all, remaining:all.filter(row => row.history !== "IMPORTED"), imported, uncertain};
   }
+  function selection(banks) {
+    if (!Array.isArray(banks) || !banks.length || banks.length > 3 ||
+        new Set(banks).size !== banks.length || !banks.every(bank => ["btg","rico","xp"].includes(bank))) return null;
+    return [...banks].sort().join(",");
+  }
   function create(deps) {
     const {byId, fetchLedger, send, identity, clearOfx, ofxVersion, hasReview, render, unauthorized} = deps;
     const loadReview = deps.loadReview ?? (async () => { await import("/ofx-review.js"); });
@@ -86,7 +91,7 @@
     let mobile = false, masked = false, visibilityVersion = 0, resumeQueued = false;
     let reviewVersion = null, reviewReady = false, reviewEdits = 0, started = false, stopped = false;
     let sessionMatches = null, lastAttempt = null, lastCheck = null, nextKind = null, statusConfirmed = false;
-    let readSummary = "";
+    let readSummary = "", authorizedBanks = null;
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
     const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
@@ -143,6 +148,7 @@
     }
     function reset() {
       generation++; running = false; started = stopped = false; deadline = 0; next = null; clearTimers();
+      authorizedBanks = null;
       sessionMatches = lastAttempt = lastCheck = nextKind = null;
       statusConfirmed = false;
       initialRetry = busyRetry = false;
@@ -182,16 +188,12 @@
       return el;
     }
     function paint(data, current) {
-      if (!data || !validTime(data.checkedAt) || !validTime(data.expiresAt) ||
-          !Array.isArray(data.sources) || data.sources.length > 3) throw new Error();
+      if (!validTime(data.checkedAt) || !validTime(data.expiresAt)) throw new Error();
       const fragment = document.createDocumentFragment();
-      const banks = new Set();
       let unavailable = 0;
       for (const source of data.sources) {
-        if (!source || !["btg","rico","xp"].includes(source.bank) ||
-            !["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
-            source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length) || banks.has(source.bank)) throw new Error();
-        banks.add(source.bank);
+        if (!["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
+            source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length)) throw new Error();
         const section = element("section");
         section.className = "passport-source";
         const institution = {btg:"BTG Pactual", rico:"Rico", xp:"XP Banking"}[source.bank];
@@ -330,6 +332,9 @@
           if (deadline) expire(); else { reset(); started = stopped = true; }
           return;
         }
+        const selected = selection(state.sources);
+        if (!selected || (authorizedBanks !== null && authorizedBanks !== selected)) return suspendSelection();
+        authorizedBanks = selected;
         if (deadline && (mobile !== (state.mobile === true) ||
             (mobile && Date.parse(state.expiresAt) !== deadline))) return expire();
         mobile = state.mobile === true;
@@ -362,6 +367,8 @@
         if (!responseRead.ok) throw new Error();
         const data = await responseRead.json();
         if (!current()) return;
+        if (!Array.isArray(data?.sources) || data.sources.length !== state.sources.length ||
+            selection(data.sources.map(source => source?.bank)) !== authorizedBanks) return suspendSelection();
         if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
         if (Date.now() >= deadline) { expire(); return; }
         const unavailable = paint(data, current);
@@ -406,19 +413,30 @@
         }
       }
     }
-    async function stop() {
-      if (!sessionMatches?.()) { reset(); return; }
-      if (!root.confirm("Encerrar a conexão local e limpar a leitura?")) return;
+    function suspend() {
       generation++; stopped = true; clearTimers(); running = false;
+      authorizedBanks = null;
       lastAttempt = lastCheck = next = nextKind = null;
       paintAgenda();
       clearResults();
-      say("Encerrando conexão local…");
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
       reviewVersion = null;
+      status.disabled = read.disabled = true;
+    }
+    function suspendSelection() {
+      suspend();
+      panel.hidden = false;
+      revoke.disabled = false;
+      say("Não foi possível confirmar as instituições selecionadas. Encerre a conexão local e confira a seleção no computador.");
+    }
+    async function stop() {
+      if (!sessionMatches?.()) { reset(); return; }
+      if (!root.confirm("Encerrar a conexão local e limpar a leitura?")) return;
+      suspend();
+      say("Encerrando conexão local…");
       const current = context();
       if (!current()) return;
-      running = true; status.disabled = read.disabled = revoke.disabled = true;
+      running = true; revoke.disabled = true;
       try {
         const response = await send("/api/passport/revoke", "POST");
         if (!current()) return;

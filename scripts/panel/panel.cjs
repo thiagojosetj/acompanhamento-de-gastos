@@ -1544,7 +1544,8 @@ async function checkPassport(browser, mobile = false) {
       calls.push(action);
       if (url.search || request.postData() || !(await request.headerValue("X-Ledger-Context"))) errors.push("context");
       if (action === "status" && request.method() === "GET") {
-        return route.fulfill({json: {active, mobile, expiresAt, sources: ["btg", "rico", "xp"]}});
+        return route.fulfill({json: active ? {active, mobile, expiresAt, sources:["btg","rico","xp"]}
+          : {active:false, mobile:false, expiresAt:null, sources:[]}});
       }
       if (request.method() !== "POST" || !(await request.headerValue("X-CSRF-TOKEN"))) errors.push("csrf");
       if (action === "read" && active) return route.fulfill({json: {
@@ -1728,7 +1729,7 @@ async function checkPassportTabs(browser) {
       if (!url.pathname.startsWith("/api/passport/")) return route.continue();
       const action = request.method() + " " + url.pathname.split("/").pop();
       calls.push(action);
-      if (action === "GET status") return route.fulfill({json:{active, expiresAt, sources:["rico"]}});
+      if (action === "GET status") return route.fulfill({json:{active, mobile:false, expiresAt:active ? expiresAt : null, sources:active ? ["rico"] : []}});
       if (active && action === "POST read") {
         // The other tab has just consumed the shared minute-long allowance.
         if (++reads > 1) return route.fulfill({status:409});
@@ -1818,7 +1819,7 @@ async function checkPassportClock(browser) {
         }
         if (action === "GET status") {
           if (refuseStatus) return route.fulfill({status:401});
-          return route.fulfill({json:{active:true, mobile:true, expiresAt, sources:banks}});
+          return route.fulfill({json:{active:true, mobile:true, expiresAt, sources:[...banks].reverse()}});
         }
         if (action === "POST read") {
           if (!(await request.headerValue("X-CSRF-TOKEN"))) unexpected.push("missing CSRF");
