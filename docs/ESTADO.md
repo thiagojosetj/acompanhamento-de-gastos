@@ -1,5 +1,13 @@
 # Estado vivo
 
+## GitHub Issues e validação pelo celular em 27/12/2026
+
+O [índice #122](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/122) reúne as referências públicas das tarefas do projeto GAST. A primeira conferência recuperou 70 chaves a partir da documentação, dos commits e dos PRs até #117. As referências GAST-64 a GAST-70 aparecem agrupadas no histórico de #26 a #104. Naquele levantamento, o site pessoal do Jira estava indisponível neste computador. Para retomar, confira o índice atual e a [lista completa no Jira](JIRA.md#conferir-o-github-issues), identifique o escopo de cada chave do grupo e confira se há outras tarefas. Reconcilie títulos, estados e vínculos sem duplicar registros.
+
+Na mesma rodada, foram abertos os PRs [#123](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/123) para o aviso de leitura parcial, [#144](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/144) para diferenciar o cartão do recibo, [#154](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/154) para a ajuda no celular e [#192](https://github.com/thiagojosetj/acompanhamento-de-gastos/pull/192) para conferir as instituições da sessão. Ao recuperar o acesso ao Jira, confira as integrações na `main` e registre as evidências em GAST-53, GAST-57 e GAST-58. A [issue #193](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/193) acompanha as conexões sem produtos informados.
+
+O ensaio conjunto passou em navegador com dados fictícios, incluindo o relógio de duas horas, a recuperação separada, a entrada em origem privada simulada e o encerramento do acesso. O aceite da [recuperação pessoal #118](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/118) e o do [telefone físico #119](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/119) continuam pendentes. Não houve validação com contas reais.
+
 ## Auditoria entre computadores em 26/12/2026
 
 A referência de trabalho é `main`. O GitHub ainda usa `docs/fundacao` como branch padrão. Confira a [rotina do Jira](JIRA.md) em cada computador e use a cópia limpa de `main` para avançar por `--ff-only`. Preserve os trabalhos locais. A CI confere a chave da tarefa no título. O agente que entrega registra os resultados e relê as tarefas pelo acesso pessoal daquele computador.
