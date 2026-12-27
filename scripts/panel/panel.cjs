@@ -672,23 +672,28 @@ async function loseFinanceResponse(page, path, form, message, expected, expected
   assert.equal(status, expectedStatus);
 }
 
+const receiptCard = "Cartão do recibo";
+
 async function checkCardDraft(page) {
   await page.setViewportSize({ width: 320, height: 840 });
 
-  await page.fill("#card-name", "Cartão de ensaio");
+  const card = page.locator("#invoice-card option").filter({ hasText: receiptCard });
+  await page.locator("#invoice-card option").first().waitFor({state:"attached"});
+  assert.equal(await card.count(), 0);
+  await page.fill("#card-name", receiptCard);
   await loseFinanceResponse(page, "/api/manual-cards/*", "#card-form", "#invoice-message", "Resultado não confirmado", 204);
-  await page.fill("#card-name", "Cartão de ensaio ");
+  await page.fill("#card-name", receiptCard + " ");
   await page.click("#invoice-refresh");
   await expectText(page, "#invoice-message", "Cartão anterior confirmado");
-  const card = page.locator("#invoice-card option").filter({ hasText: "Cartão de ensaio" });
   await card.waitFor({ state: "attached" });
   assert.equal(await card.count(), 1);
-  assert.equal(await page.inputValue("#card-name"), "Cartão de ensaio ");
+  assert.equal(await card.textContent(), receiptCard);
+  assert.equal(await page.inputValue("#card-name"), receiptCard + " ");
   await checkWidth(page);
 }
 
 async function checkInvoiceDraft(page) {
-  await page.selectOption("#invoice-card", { label: "Cartão de ensaio" });
+  await page.selectOption("#invoice-card", { label: receiptCard });
   await page.fill("#invoice-start", "2026-10-01");
   await page.fill("#invoice-end", "2026-10-31");
   await page.fill("#invoice-due", "2026-11-08");
@@ -697,9 +702,9 @@ async function checkInvoiceDraft(page) {
   await page.fill("#invoice-total", "1,0");
   await page.click("#invoice-refresh");
   await expectText(page, "#invoice-message", "Operação anterior confirmada");
-  await expectText(page, "#invoice-list", "Cartão de ensaio");
+  await expectText(page, "#invoice-list", receiptCard);
   assert.equal(await page.inputValue("#invoice-total"), "1,0");
-  assert.equal(await page.inputValue("#card-name"), "Cartão de ensaio ");
+  assert.equal(await page.inputValue("#card-name"), receiptCard + " ");
   await checkWidth(page);
 }
 
