@@ -1919,6 +1919,37 @@ async function checkPassportClock(browser) {
   }
 }
 
+async function checkMobileBankHelp(page, selector) {
+  const viewport = page.viewportSize();
+  const writes = [];
+  const observe = request => {
+    if (new URL(request.url()).pathname.startsWith("/api/passport/") && request.method() !== "GET") {
+      writes.push(request.method());
+    }
+  };
+  page.on("request", observe);
+  try {
+    await page.setViewportSize({width:320, height:760});
+    const guide = page.locator(selector);
+    const summary = guide.locator("summary");
+    await summary.waitFor({state:"visible"});
+    assert.equal(await guide.evaluate(node => node.open), false);
+    await summary.focus();
+    await summary.press("Enter");
+    await guide.locator("p").first().waitFor({state:"visible"});
+    assert.ok((await guide.innerText()).includes("Passport"));
+    assert.ok(await guide.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await summary.press("Space");
+    assert.equal(await guide.evaluate(node => node.open), false);
+    assert.deepEqual(writes, []);
+  } finally {
+    page.off("request", observe);
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => scrollTo(0, 0));
+  }
+}
+
 async function run() {
   const engine = process.platform === "win32" ? { channel: "msedge" } : {};
   const browser = await chromium.launch({ ...engine, headless: true, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
@@ -1940,12 +1971,14 @@ async function run() {
     });
     await page.goto(host);
     await checkInstallationAssets(page);
+    await checkMobileBankHelp(page, "#bank-mobile-login-help");
     await page.fill("#username", "qa-ui");
     await page.fill("#password", password);
     await page.press("#password", "Enter");
     await page.waitForSelector("#month");
     await expectText(page, "#expenses", "R$");
     assert.ok(await page.isHidden(".passport-shortcut"));
+    await checkMobileBankHelp(page, "#bank-mobile-help");
     await checkSectionRequests(context);
     await checkSandbox(page);
     for (const check of [checkFilters, checkTransition, checkTransferPaging, checkBreakdown, checkGoalDraft, checkCsv, checkGuide, checkInstallmentChoices, checkCategoryReceipt, checkEntryReceipt, checkNewEntryDraft, checkRetypedEntry, checkCardDraft, checkInvoiceDraft, checkInstallmentDraft, checkObservedCreation, checkRecurrenceDraft, checkFieldEdits]) {
