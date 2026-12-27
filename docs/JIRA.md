@@ -2,6 +2,20 @@
 
 O [épico GAST-1](https://tjprojects.atlassian.net/browse/GAST-1) reúne o histórico comum. Use o quadro **Projetos pessoais** no site pessoal vinculado ao épico. Consulte o [estado do projeto](ESTADO.md) para recuperar as pendências técnicas. As instruções deste repositório valem em todo clone da `main`.
 
+## Conferir o GitHub Issues
+
+O [índice #122](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/122) acompanha o épico GAST-1. Para conferir a cópia integral, consulte também as tarefas concluídas e as que possam estar sem pai no projeto pessoal.
+
+```jql
+project = GAST ORDER BY key ASC
+```
+
+1. Percorra todas as páginas do Jira e compare com as [issues abertas e fechadas](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues?q=is%3Aissue). Confira a chave completa, o escopo e o PR. A busca por GAST-5 também pode encontrar referências a outras tarefas.
+2. Comece o título pela chave completa, como em `GAST-5 · Conferir o acesso privado à Clara em um telefone físico`. Se a referência principal da chave já existir, atualize o registro e verifique a alteração. Um novo defeito da mesma área pode ser acompanhado em issue própria, com referência à original no texto.
+3. Resuma somente o escopo técnico, os critérios observáveis e as evidências públicas. Inclua links para os PRs e commits correspondentes. Mantenha comentários privados, anexos, identificadores financeiros, nomes de pessoas e credenciais fora do GitHub.
+4. Quando só houver histórico do GitHub, identifique a reconstrução e a evidência de entrega. Confira o estado original no Jira quando recuperar o acesso. Uma entrega de código e o aceite pessoal podem ter estados diferentes.
+5. Após a gravação, releia o número, o título, o estado e os links, atualize o índice e confira as pendências. Antes de repetir uma operação interrompida, pesquise de novo. O encerramento da issue no GitHub não altera a tarefa no Jira.
+
 ## Ao trocar de máquina
 
 1. Confira `git worktree list`, `git status --short --branch`, a origem e os PRs abertos. Atualize as referências com `git fetch origin`. Compare `git rev-list --left-right --count main...origin/main`. Se a cópia de `main` estiver limpa e só faltar receber commits, execute nela `git merge --ff-only origin/main`. Preserve alterações locais e branches divergentes. A branch padrão do GitHub pode ser diferente de `main`. Em clone novo sem `main` local, crie uma cópia separada com `git worktree add --track -b main ../gastos-main origin/main`, escolhendo um destino livre. Se a branch já estiver em outra pasta, use a cópia identificada em `git worktree list`.

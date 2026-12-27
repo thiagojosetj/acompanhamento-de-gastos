@@ -1,5 +1,7 @@
 # Coordenação e revisão
 
+Em 27/12/2026, o dono pediu copiar as tarefas do Jira pessoal GAST para o GitHub Issues e autorizou usar o histórico do GitHub para complementar a conferência. O [índice público #122](https://github.com/thiagojosetj/acompanhamento-de-gastos/issues/122) remete às issues e aos aceites pendentes. Consulte a [rotina de conciliação](JIRA.md#conferir-o-github-issues) antes de abrir outra issue para a mesma entrega.
+
 Em 25/12/2026, o dono solicitou manter o Jira em dia nos dois computadores, com commits, PRs, revisão por agentes e integração na `main` para as pendências da auditoria. Use o [procedimento compartilhado](JIRA.md) também ao retomar um clone novo. As duas conferências pessoais e a desativação da fila e da agenda permanecem vigentes.
 
 ## Desenvolvimento manual autorizado nesta sessão
