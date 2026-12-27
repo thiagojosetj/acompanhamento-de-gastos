@@ -27,7 +27,7 @@ test("falha ao encerrar suspende novas consultas mesmo ao voltar para a aba e pe
   let reads = 0, revokes = 0, complete;
   const expiresAt = new Date(Date.now()+7200000).toISOString();
   const ui = create({byId:node, identity:() => ({owner:"owner", session:1, authenticated:true}),
-    fetchLedger:async () => ({ok:true, json:async () => ({active:true,expiresAt})}),
+    fetchLedger:async () => ({ok:true, json:async () => ({active:true,mobile:false,sources:["rico"],expiresAt})}),
     send:async url => {
       if (url.endsWith("/read")) { reads++; return new Promise(resolve => { complete=resolve; }); }
       if (++revokes === 1) throw new Error("offline");
@@ -71,7 +71,7 @@ test("resposta após reset não reaparece nem consulta dados", async () => {
       fetchLedger:() => new Promise(r => { resolve=r; }), send:() => { reads++; },
       clearOfx(){}, ofxVersion:() => 0, hasReview:() => false, render(){}});
     ui.start(); ui.reset();
-    resolve({ok:true,json:async () => ({active:true,expiresAt:new Date(Date.now()+60000).toISOString()})});
+    resolve({ok:true,json:async () => ({active:true,mobile:false,sources:["rico"],expiresAt:new Date(Date.now()+60000).toISOString()})});
     await new Promise(r => setImmediate(r));
     assert.equal(reads, 0);
     assert.equal(node("passport-panel").hidden, true);
@@ -79,6 +79,9 @@ test("resposta após reset não reaparece nem consulta dados", async () => {
 });
 
 const minute = 60_000;
+function available(bank) {
+  return {bank, state:"OK", from:"2026-11-22", to:"2026-12-21", updatedAt:new Date().toISOString(), accounts:[]};
+}
 function fixture(t, handler = {}) {
   const previousDocument = global.document, previousChannel = global.BroadcastChannel, previousConfirm = global.confirm;
   t.mock.timers.enable({apis:["Date", "setTimeout"], now:Date.parse("2026-12-21T12:00:00Z")});
@@ -106,14 +109,16 @@ function fixture(t, handler = {}) {
   };
   global.confirm = () => true;
   const expiresAt = new Date(Date.now() + 120 * minute).toISOString();
-  const state = {ok:true, json:async () => ({active:true, expiresAt})};
-  const report = {ok:true, json:async () => ({checkedAt:new Date().toISOString(), expiresAt, sources:[]})};
+  const state = {ok:true, json:async () => ({active:true, mobile:false, expiresAt, sources:handler.banks ?? ["rico"]})};
+  const report = {ok:true, json:async () => ({
+    checkedAt:new Date().toISOString(), expiresAt, sources:[available("rico")]
+  })};
   const panels = [];
   function panel(fetchStatus = handler.fetchStatus, sendRead = handler.sendRead) {
     const nodes = new Map();
     const node = id => {
       if (!nodes.has(id)) nodes.set(id, {
-        hidden:true, addEventListener(name, cb) { this[name] = cb; }, replaceChildren(){}, textContent:"",
+        hidden:true, addEventListener(name, cb) { this[name] = cb; }, replaceChildren(...children){ this.children = children; }, textContent:"",
         focus(){}, scrollIntoView(){}, toggleAttribute(){}
       });
       return nodes.get(id);
@@ -152,6 +157,89 @@ function assertAgendaCleared(node) {
   assert.equal(node("passport-agenda").hidden, true);
   for (const field of agendaFields) assert.equal(node(field).textContent, "");
 }
+
+for (const sources of [undefined, null, "rico", [], ["rico","rico"], ["outro"], ["xp","btg","rico","xp"]]) {
+  test(`seleção inválida bloqueia a leitura antes do POST: ${JSON.stringify(sources)}`, async t => {
+    const env = fixture(t, {fetchStatus: (n, state) => ({ok:true, json:async () => ({...await state.json(), sources})})});
+    const {ui, node, calls} = env.panel();
+    ui.start(); await wait();
+    await env.advance(60 * minute);
+    assert.deepEqual(calls, {status:1, read:0, revoke:0});
+    assert.match(node("passport-message").textContent, /instituições selecionadas/);
+    assertAgendaCleared(node);
+  });
+}
+
+for (const banks of [["xp"], ["btg","xp"], ["rico","btg","xp"]]) {
+  test(`confirma a seleção em qualquer ordem: ${banks.join(", ")}`, async t => {
+    const env = fixture(t, {
+      banks,
+      fetchStatus(n, state) {
+        return {ok:true, json:async () => ({...await state.json(), sources:n === 1 ? banks : [...banks].reverse()})};
+      },
+      sendRead(n, report) {
+        return {ok:true, json:async () => ({...await report.json(), sources:[...banks].reverse().map(available)})};
+      }
+    });
+    const {ui, node, calls} = env.panel();
+    ui.start(); await wait();
+    await node("passport-status").click();
+    assert.match(node("passport-message").textContent, /Consulta da Clara em/);
+    assert.deepEqual(calls, {status:2, read:1, revoke:0});
+  });
+}
+
+for (const banks of [undefined, [], ["btg"], ["btg","btg"], ["btg","xp"], ["btg","desconhecida"], ["btg","rico","xp"], ["rico",null]]) {
+  test(`descarta o resultado anterior quando o relatório diverge: ${JSON.stringify(banks)}`, async t => {
+    const env = fixture(t, {
+      banks:["btg","rico"],
+      sendRead(n, report) {
+        const selected = n === 1 ? ["btg","rico"] : banks;
+        return {ok:true, json:async () => ({...await report.json(), sources:selected?.map(bank => bank && available(bank))})};
+      }
+    });
+    const {ui, node, calls} = env.panel();
+    ui.start(); await wait();
+    assert.match(node("passport-message").textContent, /Consulta da Clara em/);
+    assert.equal(node("passport-results").children.length, 1);
+    await node("passport-read").click();
+    assert.deepEqual(node("passport-results").children, []);
+    assertAgendaCleared(node);
+    assert.match(node("passport-message").textContent, /instituições selecionadas/);
+    assert.equal(node("passport-read").disabled, true);
+    await env.advance(60 * minute);
+    assert.deepEqual(calls, {status:2, read:2, revoke:0});
+    await node("passport-revoke").click();
+    assert.equal(calls.revoke, 1);
+    assert.match(node("passport-message").textContent, /encerrada/);
+  });
+}
+
+test("troca de instituição no retorno do celular descarta a revisão e o resumo mesmo com o mesmo prazo", async t => {
+  let version = 0, review = null;
+  const env = fixture(t, {
+    ofxVersion:() => version, clearOfx() { version++; review = null; },
+    render(rows) { review = rows; },
+    fetchStatus(n, state) {
+      return {ok:true, json:async () => ({...await state.json(), mobile:true, sources:n >= 3 ? ["xp"] : ["rico"]})};
+    },
+    sendRead(n, report) {
+      const account = {key:"account_" + "a".repeat(32), card:false, pending:0, movements:[row]};
+      return {ok:true, json:async () => ({...await report.json(), sources:[{...available("rico"), accounts:[account]}]})};
+    }
+  });
+  const {ui, node, calls} = env.panel();
+  ui.start(); await wait();
+  await env.buttons[0].onclick();
+  assert.equal(review.length, 1);
+  await env.hide(true); await env.hide(false);
+  assert.equal(review, null);
+  assert.deepEqual(node("passport-results").children, []);
+  assertAgendaCleared(node);
+  assert.match(node("passport-message").textContent, /instituições selecionadas/);
+  await env.advance(60 * minute);
+  assert.deepEqual(calls, {status:3, read:1, revoke:0});
+});
 
 test("agenda usa o horário da tentativa, o horário da consulta e o limite local", async t => {
   let finish;
@@ -296,6 +384,7 @@ test("trocar de conta no celular preserva escolhas feitas depois da confirmaçã
 for (const partial of [true, false]) {
   test(`retomar no celular mantém o resumo de ${partial ? "leitura parcial" : "indisponibilidade total"} sem repetir a leitura`, async t => {
     const env = fixture(t, {
+      banks:["rico","btg"],
       fetchStatus(n, state) { return partial && n === 3 ? {status:401} : mobileStatus(state); },
       sendRead(n, report) {
         const btg = partial ? {bank:"btg", state:"OK", from:"2026-11-22", to:"2026-12-21",
@@ -432,7 +521,7 @@ test("troca de sessão descarta respostas, horários e timers da sessão anterio
 
 test("retomar o celular verifica a permissão sem repetir a leitura e descarta revogação em outro aparelho", async t => {
   const env = fixture(t, {fetchStatus(n, state) {
-    if (n === 3) return {ok:true, json:async () => ({active:false})};
+    if (n === 3) return {ok:true, json:async () => ({active:false, expiresAt:null, sources:[], mobile:false})};
     return mobileStatus(state);
   }});
   const {ui, node, calls} = env.panel();
@@ -451,7 +540,7 @@ test("retomar o celular verifica a permissão sem repetir a leitura e descarta r
 test("sem rede mantém o painel protegido e uma nova autorização não reabre a leitura antiga", async t => {
   const env = fixture(t, {fetchStatus(n, state) {
     if (n === 2) throw Error("offline");
-    if (n === 4) return {ok:true, json:async () => ({active:true, mobile:true,
+    if (n === 4) return {ok:true, json:async () => ({active:true, mobile:true, sources:["rico"],
       expiresAt:new Date(Date.now()+90*minute).toISOString()})};
     return mobileStatus(state);
   }});
@@ -523,7 +612,7 @@ test("falha inicial recupera após um minuto e retorna ao intervalo de uma hora"
 });
 test("sem autorização não consulta novamente e falha persistente não faz sondagem contínua", async t => {
   const env = fixture(t);
-  const inactive = env.panel(() => ({ok:true, json:async () => ({active:false})}));
+  const inactive = env.panel(() => ({ok:true, json:async () => ({active:false, expiresAt:null, sources:[], mobile:false})}));
   inactive.ui.start(); await wait();
   const offline = env.panel(() => { throw Error("offline"); });
   offline.ui.start(); await wait();

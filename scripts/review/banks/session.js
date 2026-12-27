@@ -27,7 +27,9 @@ function source(name, index, descriptions) {
     accounts:[{card,key:"account_" + String(index).padStart(32,"0"),movements,pending:0}]};
 }
 function status() {
-  return {ok:true, json:async () => ({active:active(), mobile:true, expiresAt:instant(deadline)})};
+  return {ok:true, json:async () => active()
+    ? {active:true, mobile:true, expiresAt:instant(deadline), sources:["btg","rico","xp"]}
+    : {active:false, mobile:false, expiresAt:null, sources:[]}};
 }
 function count() {
   byId("reads").textContent = String(reads);
