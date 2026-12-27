@@ -1,5 +1,7 @@
 # Acesso remoto privado: preparação
 
+Na tela de entrada, abra **Primeiro acesso aos bancos no celular** para localizar a prévia e o roteiro do pacote. Após entrar, **Como consultar bancos no celular?** fica abaixo da navegação e explica a escolha do iniciador. As duas ajudas são estáticas e ficam recolhidas por padrão.
+
 ## O que foi preparado
 
 A alternativa proposta é usar **Tailscale Serve** para encaminhar HTTPS somente dentro de uma rede privada Tailscale até o aplicativo que continua em `127.0.0.1:8080`. O telefone e o computador precisam estar ligados e conectados à mesma rede Tailscale autorizada. O computador permanece responsável por executar o aplicativo e o banco; isso não é hospedagem em nuvem nem disponibiliza o app quando ele está desligado.

@@ -448,6 +448,11 @@
 .app-shell:has(#passport-panel:not([hidden])) #panel-nav .passport-shortcut {
   display: inline-flex; background: #e6f3eb; color: #245b40; border-radius: 8px;
 }
+#bank-mobile-help { margin-top: 0; }
+.bank-guide summary:focus-visible { outline: 3px solid var(--green-text); outline-offset: 2px; }
+#bank-mobile-help ol { margin: .5rem 0; padding-inline-start: 1.4rem; }
+#bank-mobile-help li + li { margin-top: .4rem; }
+.bank-guide { overflow-wrap: anywhere; }
 .passport-panel p, .passport-source time, .passport-source small {
   display: block; color: var(--secondary-text); line-height: 1.5; font-size: 14px; margin: .35rem 0;
 }

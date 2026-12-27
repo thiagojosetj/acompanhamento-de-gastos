@@ -34,6 +34,11 @@
         <p id="install-result" role="status"></p>
         <p>Para anotar com o PC desligado, abra a Clara pelo ícone, entre no diário e escolha <strong>Mais seções → Captura offline</strong>. Prepare o cofre antes de desconectar.</p>
       </details>
+      <details id="bank-mobile-login-help" class="install-guide bank-guide">
+        <summary>Primeiro acesso aos bancos no celular</summary>
+        <p>Para praticar offline, abra <code>Testar-Bancos.html</code> com exemplos fictícios. No PC, <code>Configurar-Celular.html</code> orienta a preparação da rede privada e do diário.</p>
+        <p>Confira o endereço HTTPS exibido no PC e o certificado antes de entrar. Pare se houver alerta. Use aqui apenas o usuário e a senha da Clara. Digite as chaves do Passport somente na janela do iniciador no PC.</p>
+      </details>
       <p class="privacy-note">Seus dados financeiros não são carregados nesta tela.</p>
     </div>
   </div>
@@ -110,6 +115,16 @@
           </div>
         </details>
       </nav>
+      <details id="bank-mobile-help" class="install-guide bank-guide">
+        <summary>Como consultar bancos no celular?</summary>
+        <p><code>Abrir-Celular.cmd</code> dá acesso ao diário pelo telefone. <code>Abrir-Bancos.cmd</code> permite consultar bancos só no PC. Para combinar os dois, siga estes passos.</p>
+        <ol>
+          <li>Em um perfil separado do Windows, teste a recuperação e o acesso privado com <code>Abrir-Celular.cmd</code> usando apenas dados fictícios. Confira um lançamento no telefone, toque em <strong>Sair</strong> e encerre o teste no PC.</li>
+          <li>Volte ao perfil pessoal e confira a recuperação em destino novo, preservando o diário original. Revise as permissões da rede privada e confirme a leitura no PC antes de prosseguir.</li>
+          <li>Feche a sessão no PC e abra <code>Abrir-Bancos-Celular.cmd</code>. Esse modo usa seu diário pessoal. Autorize separadamente o acesso privado e a consulta bancária se concordar com ambos. Informe as chaves do Passport somente na janela do iniciador no PC.</li>
+          <li>No telefone, confira o endereço HTTPS e o certificado. Pare se houver alerta. Entre com o login da Clara da nova sessão e procure <strong>Bancos conectados</strong>.</li>
+        </ol>
+      </details>
       <details id="expense-composition">
         <summary id="composition-heading">Como o gasto líquido foi calculado</summary>
         <p id="composition-status" role="status"></p>
