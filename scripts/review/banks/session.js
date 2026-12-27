@@ -24,7 +24,10 @@ function source(name, index, descriptions) {
     date:day(i + 1), description, amountMinor:String(value), type:value < 0 ? "DEBIT" : "CREDIT", history:"NEW"
   }));
   return {bank:name, state:"OK", from:day(29), to:day(0), updatedAt:instant(now()-600000),
-    accounts:[{card,key:"account_" + String(index).padStart(32,"0"),movements,pending:0}]};
+    accounts:selected === "products" && name === "btg" ? [] : [{
+      card, key:"account_" + String(index).padStart(32,"0"),
+      movements:selected === "products" && name === "rico" ? [] : movements, pending:0
+    }]};
 }
 function status() {
   return {ok:true, json:async () => active()

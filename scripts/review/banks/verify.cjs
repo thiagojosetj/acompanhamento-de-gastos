@@ -48,6 +48,13 @@ async function verify(file) {
       await contains("#passport-message", key === "all" ? "Nenhuma instituição" : "Leitura parcial");
       assert.equal(await page.locator("#passport-results button").count(), key === "all" ? 0 : 2);
     }
+    await page.selectOption("#scenario", "products");
+    await contains("#passport-message", "Confira os produtos no Passport");
+    const sections = page.locator("#passport-results .passport-source");
+    await contains("#passport-results .passport-source:first-child", "Nenhuma conta ou cartão informado");
+    assert.match(await sections.nth(1).innerText(), /Nenhum movimento confirmado/);
+    assert.equal(await sections.nth(2).locator("button").count(), 1);
+    assert.equal(await page.locator("#passport-results button").count(), 1);
     await page.selectOption("#scenario", "ok");
     await page.locator("#passport-results button").first().tap();
     await visible("#ofx-kind-0");
