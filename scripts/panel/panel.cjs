@@ -1786,6 +1786,9 @@ async function checkPassportClock(browser) {
       let refuseStatus = false;
       const lastCheck = "#passport-last-check", lastAttempt = "#passport-last-attempt", next = "#passport-next-attempt";
       const agenda = "#passport-agenda", results = "#passport-results", message = "#passport-message";
+      const ricoWarning = page.locator(results + " .passport-source")
+        .filter({has:page.getByRole("heading", {name:"Rico", exact:true})}).locator(".passport-warning")
+        .filter({hasText:"renove a autorização no banco"});
       const timeLabel = time => page.evaluate(value => new Date(value).toLocaleString("pt-BR", {
         dateStyle:"short", timeStyle:"short"
       }), time);
@@ -1874,7 +1877,8 @@ async function checkPassportClock(browser) {
         assert.deepEqual(calls, beforeHour);
         await page.clock.fastForward(1);
         await visibleText(message, "Leitura parcial");
-        await visibleText(results + " .passport-warning", "renove a autorização no banco");
+        const partialSummary = await page.textContent(message);
+        await ricoWarning.waitFor({state:"visible"});
         const second = await timeLabel(start + hour);
         assert.equal(await page.textContent(lastCheck), second);
         assert.equal(await page.textContent(lastAttempt), second);
@@ -1883,12 +1887,14 @@ async function checkPassportClock(browser) {
         assert.deepEqual(calls, afterHour);
 
         await visibility(true);
+        assert.equal(await page.textContent(message), "Aguardando verificação da conexão.");
         await page.clock.fastForward(30 * minute);
         assert.deepEqual(calls, afterHour);
         await visibility(false);
         await visibleText(next, "Sem tentativa prevista antes do fim da autorização");
+        assert.equal(await page.textContent(message), partialSummary);
         assert.equal(await page.textContent(lastCheck), second);
-        await visibleText(results + " .passport-warning", "renove a autorização no banco");
+        await ricoWarning.waitFor({state:"visible"});
         await page.clock.fastForward(30 * minute);
         await visibleText(message, "encerrada");
         await page.clock.fastForward(5 * minute);

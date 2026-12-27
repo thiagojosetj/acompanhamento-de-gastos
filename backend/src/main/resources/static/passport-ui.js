@@ -86,6 +86,7 @@
     let mobile = false, masked = false, visibilityVersion = 0, resumeQueued = false;
     let reviewVersion = null, reviewReady = false, reviewEdits = 0, started = false, stopped = false;
     let sessionMatches = null, lastAttempt = null, lastCheck = null, nextKind = null, statusConfirmed = false;
+    let readSummary = "";
     const panel = byId("passport-panel"), results = byId("passport-results");
     const message = byId("passport-message");
     const status = byId("passport-status"), read = byId("passport-read"), revoke = byId("passport-revoke");
@@ -136,6 +137,10 @@
         syncPrepare();
       }
     }
+    function clearResults() {
+      readSummary = "";
+      results.replaceChildren();
+    }
     function reset() {
       generation++; running = false; started = stopped = false; deadline = 0; next = null; clearTimers();
       sessionMatches = lastAttempt = lastCheck = nextKind = null;
@@ -143,7 +148,7 @@
       initialRetry = busyRetry = false;
       mobile = masked = resumeQueued = results.hidden = false;
       if (channel) { channel.close(); channel = null; }
-      panel.hidden = true; results.replaceChildren(); say("");
+      panel.hidden = true; clearResults(); say("");
       paintAgenda();
       status.disabled = read.disabled = revoke.disabled = false;
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
@@ -335,7 +340,7 @@
         paintAgenda();
         if (checkOnly || document.hidden || masked) {
           if (!checkOnly || next === null) defer(0);
-          if (!masked) say("Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
+          if (!masked) say(readSummary || "Conexão local ativa até " + new Date(deadline).toLocaleTimeString("pt-BR") + ".");
           return !document.hidden && !masked;
         }
         defer(interval);
@@ -345,7 +350,7 @@
         if (responseRead.status === 401) { reset(); unauthorized?.(); return; }
         if (responseRead.status === 410) { expire(); return; }
         if (responseRead.status === 409) {
-          results.replaceChildren();
+          clearResults();
           if (busyRetry) defer(interval);
           else defer(minute, "busy");
           busyRetry = !busyRetry;
@@ -366,7 +371,8 @@
           ? "Nenhuma instituição disponível. Confira as orientações abaixo."
           : "Leitura parcial. Confira as orientações das instituições indisponíveis."
           : "Confira cada conta antes de preparar o lote.";
-        if (!masked) say("Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary);
+        readSummary = "Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary;
+        if (!masked) say(readSummary);
       } catch (error) {
         if (current()) {
           if (!verified) statusConfirmed = false;
@@ -375,7 +381,7 @@
             say("Não foi possível confirmar o acesso. Use Verificar conexão para retomar a revisão.");
             focusRetry = reviewVersion !== null && reviewVersion === ofxVersion();
           } else {
-            results.replaceChildren(); say("Não foi possível consultar a conexão. Tente novamente.");
+            clearResults(); say("Não foi possível consultar a conexão. Tente novamente.");
           }
           if (!deadline) {
             if (initialRetry) next = null;
@@ -406,7 +412,7 @@
       generation++; stopped = true; clearTimers(); running = false;
       lastAttempt = lastCheck = next = nextKind = null;
       paintAgenda();
-      results.replaceChildren();
+      clearResults();
       say("Encerrando conexão local…");
       if (reviewVersion !== null && reviewVersion === ofxVersion()) clearOfx();
       reviewVersion = null;

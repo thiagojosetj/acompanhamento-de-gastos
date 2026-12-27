@@ -293,6 +293,38 @@ test("trocar de conta no celular preserva escolhas feitas depois da confirmaçã
   assert.equal(calls.read, 1);
 });
 
+for (const partial of [true, false]) {
+  test(`retomar no celular mantém o resumo de ${partial ? "leitura parcial" : "indisponibilidade total"} sem repetir a leitura`, async t => {
+    const env = fixture(t, {
+      fetchStatus(n, state) { return partial && n === 3 ? {status:401} : mobileStatus(state); },
+      sendRead(n, report) {
+        const btg = partial ? {bank:"btg", state:"OK", from:"2026-11-22", to:"2026-12-21",
+          updatedAt:"2026-12-21T11:59:00Z", accounts:[]} : {bank:"btg", state:"UNAVAILABLE", accounts:[]};
+        const rico = {bank:"rico", state:"UNAVAILABLE", nextStep:"CONSENT", accounts:[]};
+        return {ok:true, json:async () => ({...await report.json(), sources:[btg, rico]})};
+      }
+    });
+    const {ui, node, calls} = env.panel();
+    const message = node("passport-message");
+    ui.start(); await wait();
+    assert.match(message.textContent, partial ? /Leitura parcial/ : /Nenhuma instituição disponível/);
+    const summary = message.textContent;
+    await env.hide(true);
+    assert.equal(message.textContent, "Aguardando verificação da conexão.");
+    await env.advance(minute);
+    await env.hide(false);
+    assert.equal(message.textContent, summary);
+    assert.deepEqual(calls, {status:2, read:1, revoke:0});
+
+    await env.hide(true);
+    if (partial) await env.hide(false);
+    else { await env.advance(119 * minute); await env.hide(false); }
+    assertAgendaCleared(node);
+    assert.equal(message.textContent.includes(summary), false);
+    assert.deepEqual(calls, {status:partial ? 3 : 2, read:1, revoke:0});
+  });
+}
+
 test("o resumo anterior fica protegido enquanto o celular aguarda a nova verificação", async t => {
   let finish;
   const env = fixture(t, {fetchStatus(n, state) {
@@ -308,7 +340,7 @@ test("o resumo anterior fica protegido enquanto o celular aguarda a nova verific
   assert.equal(node("passport-last-check").textContent, "Aguardando verificação");
   assert.equal(node("passport-message").textContent, "Verificando conexão…");
   finish(); await wait();
-  assert.match(node("passport-message").textContent, /Conexão local ativa/);
+  assert.match(node("passport-message").textContent, /Consulta da Clara em/);
   assert.equal(node("passport-last-check").textContent, agendaTime(Date.now()));
   const check = node("passport-status").click();
   assert.equal(node("passport-message").textContent, "Verificando conexão…");
@@ -468,6 +500,8 @@ test("a volta durante verificação não recupera dados depois de encerrar a con
   await env.hide(true); await env.hide(false);
   await node("passport-revoke").click();
   finish(); await wait();
+  await env.advance(60 * minute);
+  assertAgendaCleared(node);
   assert.match(node("passport-message").textContent, /encerrada/);
   assert.deepEqual(calls, {status:2, read:1, revoke:1});
 });
