@@ -381,6 +381,26 @@ test("trocar de conta no celular preserva escolhas feitas depois da confirmaçã
   assert.equal(calls.read, 1);
 });
 
+for (const hasCard of [false, true]) {
+  test(hasCard ? "cartão sem movimentos não é fonte sem produtos" : "todas as fontes disponíveis sem produtos", async t => {
+    const env = fixture(t, {
+      banks:["btg","xp"],
+      sendRead(n, report) {
+        const sources = [available("btg"), available("xp")];
+        if (hasCard) sources[1].accounts.push({key:"account_" + "b".repeat(32), card:true, pending:1, movements:[]});
+        return {ok:true, json:async () => ({...await report.json(), sources})};
+      }
+    });
+    const {ui, node} = env.panel();
+    ui.start(); await wait();
+    const summary = node("passport-message").textContent;
+    assert.match(summary, hasCard ? /Há instituição disponível/ : /Nenhuma conta ou cartão informado/);
+    assert.match(summary, /Confira os produtos no Passport/);
+    assert.doesNotMatch(summary, /indisponível|parcial|lote|permissão|Rico|XP|account_|R\$|gasto zero/);
+    assert.equal(env.buttons.length, 0);
+  });
+}
+
 for (const partial of [true, false]) {
   test(`retomar no celular mantém o resumo de ${partial ? "leitura parcial" : "indisponibilidade total"} sem repetir a leitura`, async t => {
     const env = fixture(t, {
@@ -398,6 +418,9 @@ for (const partial of [true, false]) {
     ui.start(); await wait();
     assert.match(message.textContent, partial ? /Leitura parcial/ : /Nenhuma instituição disponível/);
     const summary = message.textContent;
+    if (partial) assert.match(summary, /Há instituição disponível sem conta ou cartão informado/);
+    else assert.doesNotMatch(summary, /produtos|conta ou cartão/);
+    assert.doesNotMatch(summary, /lote/);
     await env.hide(true);
     assert.equal(message.textContent, "Aguardando verificação da conexão.");
     await env.advance(minute);

@@ -190,7 +190,7 @@
     function paint(data, current) {
       if (!validTime(data.checkedAt) || !validTime(data.expiresAt)) throw new Error();
       const fragment = document.createDocumentFragment();
-      let unavailable = 0;
+      let unavailable = 0, emptySources = 0, reviewable = false;
       for (const source of data.sources) {
         if (!["OK","UNAVAILABLE"].includes(source.state) || !Array.isArray(source.accounts) ||
             source.accounts.length > 10 || (source.state !== "OK" && source.accounts.length)) throw new Error();
@@ -216,7 +216,10 @@
           warning.className = "passport-warning";
           section.append(warning);
         }
-        if (!source.accounts.length) section.append(element("p", "Nenhuma conta informada nesta leitura."));
+        if (!source.accounts.length) {
+          emptySources++;
+          section.append(element("p", "Nenhuma conta ou cartão informado nesta leitura. Confira no Passport quais produtos estão vinculados a esta instituição."));
+        }
         if (source.accounts.some(a => !a || typeof a.key !== "string" || !/^account_[a-f0-9]{32}$/.test(a.key) ||
             typeof a.card !== "boolean" || !Number.isSafeInteger(a.pending) || a.pending < 0)) throw new Error();
         const labels = accountLabels(source.accounts);
@@ -240,6 +243,7 @@
             section.append(box);
             return;
           }
+          reviewable = true;
           const {all, remaining, imported, uncertain} = options;
           box.append(element("p", all.length === 1 ? "1 movimento confirmado" : all.length + " movimentos confirmados"));
           if (imported) box.append(element("p", imported === 1 ? "1 já constava no diário" : imported + " já constavam no diário"));
@@ -295,7 +299,7 @@
         fragment.append(section);
       }
       results.replaceChildren(fragment);
-      return unavailable;
+      return {unavailable, emptySources, reviewable};
     }
     async function update(checkOnly) {
       if (running || stopped || document.hidden) return;
@@ -371,13 +375,18 @@
             selection(data.sources.map(source => source?.bank)) !== authorizedBanks) return suspendSelection();
         if (validTime(data.expiresAt) && Date.parse(data.expiresAt) < deadline) arm(data.expiresAt);
         if (Date.now() >= deadline) { expire(); return; }
-        const unavailable = paint(data, current);
+        const {unavailable, emptySources, reviewable} = paint(data, current);
         lastCheck = data.checkedAt;
         defer(interval);
-        const summary = unavailable ? unavailable === data.sources.length
+        const notices = [];
+        if (unavailable) notices.push(unavailable === data.sources.length
           ? "Nenhuma instituição disponível. Confira as orientações abaixo."
-          : "Leitura parcial. Confira as orientações das instituições indisponíveis."
-          : "Confira cada conta antes de preparar o lote.";
+          : "Leitura parcial. Confira as orientações das instituições indisponíveis.");
+        if (emptySources) notices.push(emptySources === data.sources.length
+          ? "Nenhuma conta ou cartão informado nesta leitura. Confira os produtos no Passport."
+          : "Há instituição disponível sem conta ou cartão informado. Confira os produtos no Passport.");
+        if (reviewable) notices.push("Confira cada conta ou cartão antes de preparar o lote.");
+        const summary = notices.join(" ") || "Confira os detalhes das contas e cartões abaixo.";
         readSummary = "Consulta da Clara em " + new Date(data.checkedAt).toLocaleString("pt-BR") + ". " + summary;
         if (!masked) say(readSummary);
       } catch (error) {
